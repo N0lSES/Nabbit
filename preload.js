@@ -1,0 +1,75 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  pickFile: (filters) => ipcRenderer.invoke('pick-file', filters),
+  pickFiles: (filters) => ipcRenderer.invoke('pick-files', filters),
+  pathForFile: (file) => webUtils.getPathForFile(file), // for drag-and-drop
+  pickFolder: (opts) => ipcRenderer.invoke('pick-folder', opts),
+  defaultFolder: () => ipcRenderer.invoke('default-folder'),
+  showItem: (p) => ipcRenderer.invoke('show-item', p),
+  openExternal: (url) => ipcRenderer.invoke('open-external', url),
+  // Downloader
+  videoInfo: (url) => ipcRenderer.invoke('dl-info', url),
+  cancelVideoInfo: () => ipcRenderer.invoke('dl-info-cancel'),
+  musicSearch: (query, type, provider) => ipcRenderer.invoke('mu-search', query, type, provider),
+  musicInfo: (url) => ipcRenderer.invoke('mu-info', url),
+  musicArtist: (url) => ipcRenderer.invoke('mu-artist', url),
+  musicBetter: (req) => ipcRenderer.invoke('mu-better', req),
+  musicSource: (url) => ipcRenderer.invoke('mu-source', url),
+  musicFindYtm: (want) => ipcRenderer.invoke('mu-find-ytm', want),
+  cpScan: (paths) => ipcRenderer.invoke('cp-scan', paths),
+  cpSize: (p) => ipcRenderer.invoke('cp-size', p),
+  trimProbe: (file) => ipcRenderer.invoke('trim-probe', file),
+  trimKeyframes: (file) => ipcRenderer.invoke('trim-keyframes', file),
+  trimWaveform: (file, bins) => ipcRenderer.invoke('trim-waveform', file, bins),
+  trimSnapshot: (file, t) => ipcRenderer.invoke('trim-snapshot', file, t),
+  trimScrubAudio: (file) => ipcRenderer.invoke('trim-scrub-audio', file),
+  trimPreview: (file) => ipcRenderer.invoke('trim-preview', file),
+  onTrimPreviewProgress: (cb) => ipcRenderer.on('trim-preview-progress', (_e, p) => cb(p)),
+  // Music player (streaming)
+  streamOpen: (url, quality, opts) => ipcRenderer.invoke('stream-open', url, quality, opts),
+  streamPrefetch: (url, quality) => ipcRenderer.invoke('stream-prefetch', url, quality),
+  streamWarm: (url, quality) => ipcRenderer.invoke('stream-warm', url, quality),
+  streamLyrics: (meta) => ipcRenderer.invoke('stream-lyrics', meta),
+  streamCacheInfo: () => ipcRenderer.invoke('stream-cache-info'),
+  streamCacheClear: () => ipcRenderer.invoke('stream-cache-clear'),
+  onStreamCached: (cb) => ipcRenderer.on('stream-cached', (_e, key) => cb(key)),
+  runJob: (type, opts, title) => ipcRenderer.invoke('run-job', type, opts, title),
+  onJobAdded: (cb) => ipcRenderer.on('job-added', (_e, d) => cb(d)),
+  cancelJob: (id) => ipcRenderer.invoke('cancel-job', id),
+  onProgress: (cb) => ipcRenderer.on('job-progress', (_e, d) => cb(d)),
+  onStatus: (cb) => ipcRenderer.on('job-status', (_e, d) => cb(d)),
+  onLog: (cb) => ipcRenderer.on('job-log', (_e, d) => cb(d)),
+  onDone: (cb) => ipcRenderer.on('job-done', (_e, d) => cb(d)),
+  // Theme: 'system' | 'light' | 'dark'
+  getTheme: () => ipcRenderer.invoke('theme-get'),
+  windowTitle: () => ipcRenderer.invoke('window-title'),
+  setTheme: (mode) => ipcRenderer.invoke('theme-set', mode),
+  // Explorer right-click menu (Windows)
+  shellMenuGet: () => ipcRenderer.invoke('shell-menu-get'),
+  shellMenuSet: (on) => ipcRenderer.invoke('shell-menu-set', on),
+  setHwAccel: (v) => ipcRenderer.invoke('hwaccel-set', v),
+  // Settings page
+  settingsGet: () => ipcRenderer.invoke('settings-get'),
+  settingsSet: (patch) => ipcRenderer.invoke('settings-set', patch),
+  onSettings: (cb) => ipcRenderer.on('settings-changed', (_e, d) => cb(d)),
+  onWindowBlur: (cb) => ipcRenderer.on('window-blur', (_e, on) => cb(on)),
+  winControl: (action) => ipcRenderer.invoke('win-control', action),
+  onWinState: (cb) => ipcRenderer.on('win-state', (_e, st) => cb(st)),
+  // Tray menu: open a tool
+  onNav: (cb) => ipcRenderer.on('nav', (_e, d) => cb(d)),
+  // Jobs popup (src/jobs.html)
+  onJobsSnapshot: (cb) => ipcRenderer.on('jobs-snapshot', (_e, d) => cb(d)),
+  jobsPopupClose: () => ipcRenderer.invoke('jobs-popup-close'),
+  jobsPopupOpenApp: () => ipcRenderer.invoke('jobs-popup-open-app'),
+  jobsPopupSize: (h) => ipcRenderer.invoke('jobs-popup-size', h),
+  // Browser extension
+  onExtOpen: (cb) => ipcRenderer.on('ext-open', (_e, d) => cb(d)),
+  extClients: () => ipcRenderer.invoke('ext-clients'),
+  extForget: () => ipcRenderer.invoke('ext-forget'),
+  // Converter
+  convPresets: () => ipcRenderer.invoke('conv-presets'),
+  convEditPresets: () => ipcRenderer.invoke('conv-edit-presets'),
+  convResetPresets: () => ipcRenderer.invoke('conv-reset-presets'),
+  convEngine: () => ipcRenderer.invoke('conv-engine'),
+});

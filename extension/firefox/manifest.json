@@ -1,0 +1,98 @@
+{
+  "manifest_version": 3,
+  "name": "Nabbit",
+  "version": "0.5.0",
+  "description": "Send the page you're on, or any link, to the Nabbit app's Video or Music Downloader.",
+  "icons": {
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png"
+  },
+  "action": {
+    "default_title": "Nabbit",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "48": "icons/icon-48.png",
+      "96": "icons/icon-96.png"
+    }
+  },
+  "background": {
+    "scripts": [
+      "api.js",
+      "background.js"
+    ]
+  },
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "activeTab",
+    "notifications"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "commands": {
+    "send-video": {
+      "suggested_key": {
+        "default": "Alt+Shift+V"
+      },
+      "description": "Send this page to the Video Downloader"
+    },
+    "send-music": {
+      "suggested_key": {
+        "default": "Alt+Shift+M"
+      },
+      "description": "Send this page to the Music Downloader"
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "nabbit@nabbit.app",
+      "strict_min_version": "115.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "content/common.js",
+        "content/menu.js",
+        "content/youtube.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://soundcloud.com/*"
+      ],
+      "js": [
+        "content/common.js",
+        "content/menu.js",
+        "content/soundcloud.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "fonts/SpaceMono-Regular.ttf",
+        "fonts/SpaceMono-Bold.ttf"
+      ],
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://soundcloud.com/*"
+      ]
+    }
+  ]
+}
