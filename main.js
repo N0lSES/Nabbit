@@ -1247,7 +1247,7 @@ async function applyPost(job, downloaded, post, tmpTag, span) {
 }
 
 // ---------- Music extras: cover art + lyrics ----------
-const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.3.4'} (desktop media toolbox)`;
+const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.3.5'} (desktop media toolbox)`;
 
 // yt-dlp args to save each track's thumbnail (as JPEG) into a temporary folder, plus cleanup.
 function musicExtras(o) {
@@ -1472,14 +1472,21 @@ const tools = {
   // <Nabbit Music folder>\Playlist\<name>. → the song files, in the playlist's order (Player mode then
   // makes the Nabbit playlist of them, with the songs you already had).
   async playlist(job, o) {
-    const rows = (Array.isArray(o.rows) ? o.rows : []).filter((r) => r && typeof r.url === 'string' && /^https:\/\//.test(r.url)).slice(0, 1000);
+    const rows = (Array.isArray(o.rows) ? o.rows : []).filter((r) => r && typeof r.url === 'string' && /^https:\/\//.test(r.url)).slice(0, 10000);
     if (!rows.length) throw new Error('No songs to download.');
     const outDir = path.join(musicDownloadDir(), 'Playlist', music.safeName(o.name, 'Playlist'));
     fs.mkdirSync(outDir, { recursive: true });
     const n = rows.length, files = [], failed = [];
+    // Picks up where it left off: each song saved is noted in the folder (.nabbit-playlist.json), so
+    // running the same playlist again (after a cancel, a crash, more songs added) skips those.
+    const notes = path.join(outDir, '.nabbit-playlist.json');
+    let done = {};
+    try { done = JSON.parse(fs.readFileSync(notes, 'utf8')) || {}; } catch { done = {}; }
+    let skipped = 0;
     for (let i = 0; i < n; i++) {
       if (job.cancelled) throw new Error('Cancelled');
       const r = rows[i];
+      if (done[r.url] && isFile(done[r.url])) { files.push(done[r.url]); skipped++; job.progress(((i + 1) / n) * 100); continue; }
       // The same job, its bar and status showing this song's part.
       const sub = Object.create(job);
       sub.progress = (p) => job.progress(((i + Math.max(0, Math.min(100, p)) / 100) / n) * 100);
@@ -1499,15 +1506,19 @@ const tools = {
           if (!/Requested format is not available|format.*not available/i.test(e.message)) break; // only a missing stream is worth the other one
         }
       }
-      if (song) files.push(song);
-      else {
+      if (song) {
+        files.push(song);
+        done[r.url] = song;
+        try { fs.writeFileSync(notes, JSON.stringify(done)); } catch { /* not kept */ }
+      } else {
         job.log(`Couldn't download ${[r.artist, r.title].filter(Boolean).join(' - ') || r.url}${err ? `: ${err.message}` : ''}`);
         failed.push(r.title || r.url);
       }
       job.progress(((i + 1) / n) * 100);
     }
     if (!files.length) throw new Error(`None of the songs downloaded${failed.length ? ` (${failed.length} failed)` : ''}.`);
-    job.status(failed.length ? `Done · ${failed.length} of ${n} failed` : 'Done');
+    job.status(`Done${skipped ? ` · ${skipped} already there` : ''}${failed.length ? ` · ${failed.length} of ${n} failed` : ''}`);
+    if (skipped) job.log(`${skipped} song${skipped === 1 ? ' was' : 's were'} already downloaded (from an earlier run): skipped.`);
     return files;
   },
 
@@ -1515,7 +1526,7 @@ const tools = {
   async album(job, o) {
     if (typeof o.url !== 'string' || !/^https?:\/\//i.test(o.url)) throw new Error('Invalid album link.');
     // A list rebuilt from YouTube Music songs (a DRM service's playlist): each song's own link.
-    const urls = Array.isArray(o.urls) ? o.urls.filter((u) => typeof u === 'string' && /^https:\/\/[^\s]+$/.test(u)).slice(0, 1000) : null;
+    const urls = Array.isArray(o.urls) ? o.urls.filter((u) => typeof u === 'string' && /^https:\/\/[^\s]+$/.test(u)).slice(0, 10000) : null;
     if (typeof o.outDir !== 'string' || !fs.existsSync(o.outDir)) throw new Error('Choose a folder to save to.');
     const fmt = music.albumFormat(o.format);
     const post = fmt.post ? parsePost({ ...fmt.post, audioKbps: o.audioKbps, sampleBits: o.sampleBits, sampleRate: o.sampleRate }) : null;
@@ -5473,7 +5484,7 @@ ipcMain.handle('plc-accounts', () => ({ ytmusic: ytmAccountInfo(), soundcloud: s
 // Makes the playlist. → { url } (YouTube Music / SoundCloud) or { file }. (A Nabbit playlist is made by Player mode.)
 ipcMain.handle('plc-create', async (_e, target, o = {}) => {
   const name = String(o.name || 'Playlist').trim().slice(0, 150) || 'Playlist';
-  const rows = (Array.isArray(o.rows) ? o.rows : []).slice(0, 5000);
+  const rows = (Array.isArray(o.rows) ? o.rows : []).slice(0, 10000);
   if (target === 'ytmusic') {
     const ids = [...new Set(rows.map((r) => plc.videoIdOf(r.url)).filter(Boolean))];
     if (!ids.length) throw new Error('No songs to add.');
@@ -6333,7 +6344,7 @@ async function drmFallback(url) {
     if (row) return { ...(await muInfo(row.url)), via, hint: row };
   }
   // A playlist (or an album YouTube Music doesn't have as one): every song found one by one.
-  const tracks = (meta.tracks || []).slice(0, 2000);
+  const tracks = (meta.tracks || []).slice(0, 10000);
   if (!tracks.length) throw new Error(`${site} uses DRM, and its page didn't list the songs. Search for them instead.`);
   const rows = await findEachOnYtm(tracks);
   const entries = tracks.map((t, i) => ({ index: i + 1, url: rows[i] ? rows[i].url : null, title: rows[i] ? rows[i].title : t.title,

@@ -20,7 +20,7 @@ function parseTextList(text) {
     if (ti >= 0) {
       const cell = (v) => String(v == null ? '' : v).trim();
       return lines.slice(1).map((l) => splitCsv(l, sep)).map((c) => ({ title: cell(c[ti]), artist: ai >= 0 ? cell(String(c[ai] || '').split(/[;,]/)[0]) : '', album: al >= 0 ? cell(c[al]) : '' }))
-        .filter((t) => t.title).slice(0, 2000);
+        .filter((t) => t.title).slice(0, 10000);
     }
   }
   return lines.map((l) => l.replace(/^\s*(?:\d{1,4}[.)\]:]|[-*•])\s+/, '')).map((l) => {
@@ -31,7 +31,7 @@ function parseTextList(text) {
     m = /^(.+?)\s+by\s+(.+)$/i.exec(l);
     if (m) return { title: clean(m[1]), artist: clean(m[2]) };
     return { title: clean(l), artist: '' };
-  }).filter((t) => t.title && !/^https?:\/\//i.test(t.title)).slice(0, 2000);
+  }).filter((t) => t.title && !/^https?:\/\//i.test(t.title)).slice(0, 10000);
 }
 const clean = (s) => String(s == null ? '' : s).replace(/^"|"$/g, '').replace(/""/g, '"').trim();
 function splitCsv(line, sep) {

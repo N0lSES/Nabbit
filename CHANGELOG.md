@@ -2,6 +2,15 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.3.5
+
+### 🐛 Fixes
+- **Big playlists** converted to a Nabbit playlist stopped downloading at 1,000 songs: now up to 10,000
+- Longer limits elsewhere too: pasted song lists, album downloads and Spotify links go up to 10,000 songs
+
+### ✨ New
+- **Playlist downloads pick up where they left off:** run the same playlist again (after a cancel, a crash, or new songs added) and the songs already downloaded are skipped
+
 ## 0.3.4
 
 (0.3.3 was never posted: its fixes are here.)
