@@ -11,3 +11,6 @@ Thumbs.db
 vsthost/vst3sdk/
 vsthost/build/
 bin/nabbit-vsthost.exe
+
+# The release watcher's request file (release-watch.bat)
+.nabbit-release

@@ -2,7 +2,9 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
-## 0.3.3
+## 0.3.4
+
+(0.3.3 was never posted: its fixes are here.)
 
 ### 🐛 Fixes
 - **YouTube Music playlists** pasted into the Music Downloader are now read in full, not just the first 100 songs

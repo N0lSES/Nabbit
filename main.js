@@ -1247,7 +1247,7 @@ async function applyPost(job, downloaded, post, tmpTag, span) {
 }
 
 // ---------- Music extras: cover art + lyrics ----------
-const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.3.3'} (desktop media toolbox)`;
+const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.3.4'} (desktop media toolbox)`;
 
 // yt-dlp args to save each track's thumbnail (as JPEG) into a temporary folder, plus cleanup.
 function musicExtras(o) {
