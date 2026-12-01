@@ -1,0 +1,13 @@
+{
+  "name": "voidsignal.exe \u00b7 amber",
+  "author": "Lumi",
+  "description": "signal established. welcome to the void.",
+  "base": "dark",
+  "family": "voidsignal.exe",
+  "preset": "Amber",
+  "vars": {
+    "--mono": "'Space Mono', 'Cascadia Mono', Consolas, monospace",
+    "--display": "'Michroma', 'Bahnschrift', sans-serif",
+    "--pixel": "'Silkscreen', 'Space Mono', monospace"
+  }
+}

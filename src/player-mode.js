@@ -1103,12 +1103,16 @@
     paintVideo();
     // The next two songs' loops are made now (one after the other), so they're ready when those start;
     // the videos of the ten after them are looked up, so jumping ahead needs only the clip.
+    // Not straight away, and one at a time with a breather between: the song that just started (and
+    // its own loop showing up) comes first, so the work ahead never makes it stutter.
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms));
     (async () => {
+      await nap(6000);
       for (let k = 1; k <= 12; k++) {
         if (current !== t) return;
         const nx = queue[qi + k];
         // A streamed song waits for its details (its own artist), found when it's fetched ahead.
-        if (nx && nx.playable && nx.title && (!nx.stream || nx.detailsIn)) await loopAsk(nx, k > 2).catch(() => {});
+        if (nx && nx.playable && nx.title && (!nx.stream || nx.detailsIn)) { await loopAsk(nx, k > 2).catch(() => {}); await nap(k > 2 ? 1500 : 800); }
       }
     })();
   }

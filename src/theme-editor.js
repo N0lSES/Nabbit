@@ -72,7 +72,8 @@
   async function save() {
     if (!ed) return;
     try {
-      await api.extThemeSave(ed.id, ed.json, ed.css);
+      const r = await api.extThemeSave(ed.id, ed.json, ed.css);
+      if (typeof r === 'string') ed.id = r; // a theme that came with Nabbit: saved as your own copy, which is used from now on
       await api.extThemeSet(ed.id); // and use it
       ed.dirty = false; box.classList.remove('dirty');
       if (P().paintSettings) await P().paintSettings();
@@ -211,7 +212,7 @@
   const sync = () => {
     const id = sel.value, t = (P().list && P().list() || { themes: [] }).themes.find((x) => x.id === id);
     const ok = !!id && !!t;
-    if (edit) { edit.disabled = !ok; edit.title = ok ? 'Change this theme’s colours, fonts and background, and see it as you go' : 'Nabbit’s own look can’t be changed here: start a new theme from these colours'; }
+    if (edit) { edit.disabled = !ok; edit.title = !ok ? 'Nabbit’s own look can’t be changed here: start a new theme from these colours' : t.builtin ? 'This theme comes with Nabbit: change it, and saving makes your own copy' : 'Change this theme’s colours, fonts and background, and see it as you go'; }
     if (shareBtn) shareBtn.disabled = !ok || !!t.error;
   };
   sel.addEventListener('themes-listed', sync);

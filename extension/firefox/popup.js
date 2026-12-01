@@ -1,7 +1,11 @@
 const $ = (id) => document.getElementById(id);
 // Light or dark to match the app (last known theme first, then the app's answer).
-const applyTheme = (t) => document.documentElement.classList.toggle('light', t === 'light');
-browser.storage.local.get('theme').then((t) => applyTheme(t.theme)).catch(() => {});
+// The accent colour too (Settings → Appearance), when you've picked one.
+const applyTheme = (t, accent) => {
+  document.documentElement.classList.toggle('light', t === 'light');
+  if (/^#[0-9a-f]{6}$/i.test(accent || '')) document.documentElement.style.setProperty('--red', accent); else document.documentElement.style.removeProperty('--red');
+};
+browser.storage.local.get(['theme', 'accent']).then((t) => applyTheme(t.theme, t.accent)).catch(() => {});
 const VIEWS = ['v-loading', 'v-perm', 'v-offline', 'v-pair', 'v-ready', 'v-signin'];
 let tab = null;
 
@@ -23,8 +27,8 @@ async function refresh() {
   if (!(await browser.permissions.contains(ORIGINS))) return view('v-perm', 'wait');
   try {
     const st = await nabbitStatus();
-    applyTheme(st.theme);
-    browser.storage.local.set({ theme: st.theme }).catch(() => {});
+    applyTheme(st.theme, st.accent);
+    browser.storage.local.set({ theme: st.theme, accent: st.accent || '' }).catch(() => {});
     if (!st.paired) return view('v-pair', 'wait');
     const wants = (st.wants || []).filter((w) => SIGNIN[w]);
     if (wants.length) return showSignin(wants);

@@ -3,6 +3,14 @@ const { app, BrowserWindow, ipcMain, dialog, shell, net, Menu, Tray, nativeImage
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+// Work done in the background (loops, music videos, covers, waveforms, loudness, the game watch): below
+// normal priority, so it never takes the CPU from the song playing or the window (no stutters).
+function bgPrio(child) {
+  try { if (child && child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* as it is */ }
+  return child;
+}
+const bgSpawn = (...a) => bgPrio(spawn(...a));
+const bgExecFile = (...a) => bgPrio(execFile(...a));
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 // Renames a file, waiting out Windows' brief locks on a file just written (antivirus, search indexing,
@@ -640,6 +648,7 @@ ipcMain.handle('settings-set', async (_e, patch = {}) => {
   settingsChanged();
   return settingsView();
 });
+const extAccent = () => (/^#[0-9a-f]{6}$/i.test(readSettings().accent || '') ? readSettings().accent : '');
 // The accent colour (Settings → Appearance) in the Jobs window too.
 let jobsAccentKey = null;
 async function accentToJobs() {
@@ -724,8 +733,9 @@ function startBridge() {
       });
       return response === 0;
     },
-    options: () => ({ ...quick.options(), theme: currentTheme() }),
+    options: () => ({ ...quick.options(), theme: currentTheme(), accent: extAccent() }),
     theme: () => currentTheme(),
+    accent: () => extAccent(), // the accent colour (Settings → Appearance), so the extension matches
     // Signing in from your browser (Player → YouTube Music / SoundCloud): only while asked for.
     wants: () => [...signinWaits.keys()],
     session: (req) => takeSession(req),
@@ -1247,7 +1257,7 @@ async function applyPost(job, downloaded, post, tmpTag, span) {
 }
 
 // ---------- Music extras: cover art + lyrics ----------
-const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.3.5'} (desktop media toolbox)`;
+const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.3.6'} (desktop media toolbox)`;
 
 // yt-dlp args to save each track's thumbnail (as JPEG) into a temporary folder, plus cleanup.
 function musicExtras(o) {
@@ -2063,7 +2073,7 @@ const libView = () => {
 };
 function probeJson(file) {
   return new Promise((resolve) => {
-    execFile(FFPROBE, ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', file], { windowsHide: true, maxBuffer: 8 << 20, timeout: 20000 }, (err, out) => {
+    bgExecFile(FFPROBE, ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', file], { windowsHide: true, maxBuffer: 8 << 20, timeout: 20000 }, (err, out) => {
       if (err) return resolve(null);
       try { resolve(JSON.parse(out)); } catch { resolve(null); }
     });
@@ -2321,7 +2331,7 @@ async function searchMusicVideo({ title, artist, duration, url }, skip = []) {
   if (titles[0] && titles[0].toLowerCase() !== title.toLowerCase()) queries.push(`${artist} ${titles[0]} MV`);
   let answered = false, err = null;
   for (const q of queries) {
-    const json = await ytDlpJson(`ytsearch8:${q.trim()}`, ['--flat-playlist'], 60000, { shared: false }).catch((e) => { err = e; return null; });
+    const json = await ytDlpJson(`ytsearch8:${q.trim()}`, ['--flat-playlist'], 60000, { shared: false, bg: true }).catch((e) => { err = e; return null; });
     if (json) answered = true;
     const found = json && libCore.pickMusicVideo(json.entries || [], want, skip);
     if (found) return { ...found.pick, synced: found.synced };
@@ -2412,7 +2422,7 @@ async function ytVideoFile(rawId, progKey) {
     if (ytvChild && ytvFor !== id) { try { ytvChild.kill(); } catch { /* gone */ } }
     ytvFor = id;
     await new Promise((resolve, reject) => {
-      const child = spawn(ytDlpPath(), ['--newline', '--no-playlist', '--ffmpeg-location', FFMPEG, '-N', '4', '--http-chunk-size', '10M',
+      const child = bgSpawn(ytDlpPath(), ['--newline', '--no-playlist', '--ffmpeg-location', FFMPEG, '-N', '4', '--http-chunk-size', '10M',
         '-f', 'bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720]+ba/b[height<=720]/b',
         '--merge-output-format', 'mp4', '-P', dir, '-o', `${id}.%(ext)s`, '--', `https://www.youtube.com/watch?v=${id}`], { windowsHide: true });
       ytvChild = child;
@@ -2459,8 +2469,8 @@ function loopCut(input, ss, out) {
   // Upright (3:4), from the middle: the panel shows it zoomed to fill the top of the panel.
   const scale = 'fps=30,scale=480:640:force_original_aspect_ratio=increase,crop=480:640,format=yuv420p';
   const blend = `[0:v]${scale},split[a][b];[a]trim=1:${LOOP_S + 1},setpts=PTS-STARTPTS[m];[b]trim=0:1,setpts=PTS-STARTPTS[h];[m][h]xfade=transition=fade:duration=1:offset=${LOOP_S - 1}[v]`;
-  const run = (filter) => new Promise((resolve) => execFile(FFMPEG, ['-v', 'error', '-y', ...(ss ? ['-ss', String(ss)] : []), '-i', input, '-t', String(LOOP_S + 1), '-an',
-    '-filter_complex', filter, '-map', '[v]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-movflags', '+faststart', '-f', 'mp4', tmp],
+  const run = (filter) => new Promise((resolve) => bgExecFile(FFMPEG, ['-v', 'error', '-y', ...(ss ? ['-ss', String(ss)] : []), '-i', input, '-t', String(LOOP_S + 1), '-an',
+    '-filter_complex', filter, '-map', '[v]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-threads', '2', '-movflags', '+faststart', '-f', 'mp4', tmp],
   { windowsHide: true, timeout: 60000 }, (err) => resolve(!err && fs.existsSync(tmp) && fs.statSync(tmp).size > 0)));
   return run(blend).then((ok) => ok || run(`[0:v]${scale},trim=0:${LOOP_S},setpts=PTS-STARTPTS[v]`)).then((ok) => {
     if (!ok) { fs.rm(tmp, { force: true }, () => {}); throw new Error("Couldn't make the loop."); }
@@ -2469,7 +2479,7 @@ function loopCut(input, ss, out) {
 }
 function ytSection(id, from, to, dir) {
   return new Promise((resolve, reject) => {
-    const child = spawn(ytDlpPath(), ['--no-playlist', '--no-part', '--ffmpeg-location', FFMPEG,
+    const child = bgSpawn(ytDlpPath(), ['--no-playlist', '--no-part', '--ffmpeg-location', FFMPEG,
       '-f', 'bv*[height<=720][vcodec^=avc1]/bv*[height<=720]/bv*/b', '--download-sections', `*${from}-${to}`,
       '-P', dir, '-o', 'clip.%(ext)s', '--', `https://www.youtube.com/watch?v=${id}`], { windowsHide: true });
     let err = '';
@@ -2536,6 +2546,16 @@ function loopFoundGet() {
   if (!loopFound) { try { loopFound = JSON.parse(fs.readFileSync(loopFoundFile(), 'utf8')); } catch { loopFound = {}; } }
   return loopFound;
 }
+// Saved a moment later, in the background (several songs looked up in a row write it once).
+let loopFoundTimer = null;
+function loopFoundSave() {
+  clearTimeout(loopFoundTimer);
+  loopFoundTimer = setTimeout(async () => {
+    loopFoundTimer = null;
+    try { await fs.promises.mkdir(path.dirname(loopFoundFile()), { recursive: true }); await fs.promises.writeFile(loopFoundFile(), JSON.stringify(loopFoundGet())); } catch { /* not saved */ }
+  }, 1500);
+}
+app.on('will-quit', () => { if (loopFoundTimer && loopFound) { clearTimeout(loopFoundTimer); try { fs.mkdirSync(path.dirname(loopFoundFile()), { recursive: true }); fs.writeFileSync(loopFoundFile(), JSON.stringify(loopFound)); } catch { /* not saved */ } } });
 const loopSearching = new Map();
 ipcMain.handle('stream-loop', async (_e, meta) => {
   try { return await streamLoop(meta || {}); } catch (e) {
@@ -2557,7 +2577,7 @@ async function streamLoop(meta = {}) {
     }
     yt = await loopSearching.get(k);
     found[k] = { yt, at: Date.now(), v: YT_PICK_V, skip: (found[k] && found[k].skip) || [] };
-    try { fs.mkdirSync(path.dirname(loopFoundFile()), { recursive: true }); fs.writeFileSync(loopFoundFile(), JSON.stringify(found)); } catch { /* not saved */ }
+    loopFoundSave();
   }
   if (!yt) throw new Error('No music video found on YouTube.');
   if (meta.find) return { found: true };
@@ -2569,7 +2589,7 @@ async function streamLoop(meta = {}) {
       const skip = [...new Set([...((found[k] && found[k].skip) || []), yt.id])].slice(-20);
       yt = await searchMusicVideo({ title, artist, duration: Number(meta.duration) || 0, url: meta.url }, skip);
       found[k] = { yt, at: Date.now(), skip, v: YT_PICK_V };
-      try { fs.writeFileSync(loopFoundFile(), JSON.stringify(found)); } catch { /* not saved */ }
+      loopFoundSave();
       if (!yt) throw new Error('No music video that plays here was found on YouTube.');
     }
   }
@@ -2590,7 +2610,7 @@ async function streamYtPick(meta, next) {
   if (!yt) {
     yt = await searchMusicVideo({ title, artist, duration: Number(meta.duration) || 0, url: meta.url }, skip);
     found[k] = { yt, at: Date.now(), skip, v: YT_PICK_V };
-    try { fs.mkdirSync(path.dirname(loopFoundFile()), { recursive: true }); fs.writeFileSync(loopFoundFile(), JSON.stringify(found)); } catch { /* not saved */ }
+    loopFoundSave();
   }
   if (!yt) throw new Error(next ? 'No other music video found.' : 'No music video found on YouTube.');
   return yt;
@@ -2608,6 +2628,20 @@ ipcMain.handle('stream-yt-video', async (_e, meta = {}) => {
     }
   }
 });
+// The loops folder, down to the newest 400: off the main thread's way (async), at most once a minute.
+let loopTidyAt = 0;
+async function loopTidy(dir) {
+  if (Date.now() - loopTidyAt < 60000) return;
+  loopTidyAt = Date.now();
+  try {
+    const names = (await fs.promises.readdir(dir)).filter((n) => n.endsWith('.mp4'));
+    if (names.length <= 400) return;
+    const all = [];
+    for (const n of names) { try { all.push({ n, t: (await fs.promises.stat(path.join(dir, n))).mtimeMs }); } catch { /* gone */ } }
+    all.sort((a, b) => b.t - a.t);
+    for (const x of all.slice(400)) fs.rm(path.join(dir, x.n), { force: true }, () => {});
+  } catch { /* fine */ }
+}
 // Makes the loop (once, even when asked twice) and keeps the newest 400.
 async function loopMade(key, make) {
   const dir = path.join(app.getPath('userData'), 'loops');
@@ -2617,11 +2651,7 @@ async function loopMade(key, make) {
   if (!loopJobs.has(out)) {
     loopJobs.set(out, make(out).finally(() => {
       loopJobs.delete(out);
-      // Keep the newest 400.
-      try {
-        const all = fs.readdirSync(dir).filter((n) => n.endsWith('.mp4')).map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
-        for (const x of all.slice(400)) fs.rm(path.join(dir, x.n), { force: true }, () => {});
-      } catch { /* fine */ }
+      loopTidy(dir); // keep the newest 400
     }));
   }
   await loopJobs.get(out);
@@ -2676,7 +2706,7 @@ async function coverFile(p, size = 360) {
   if (!fs.existsSync(out)) {
     if (!coverJobs.has(out)) {
       coverJobs.set(out, (async () => {
-        const run = (from, args) => new Promise((resolve) => execFile(FFMPEG, ['-v', 'error', '-y', '-i', from, ...args, ...(full ? [] : ['-vf', `scale=${px}:${px}:force_original_aspect_ratio=increase,crop=${px}:${px}`]), '-frames:v', '1', '-q:v', full ? '2' : '4', out],
+        const run = (from, args) => new Promise((resolve) => bgExecFile(FFMPEG, ['-v', 'error', '-y', '-i', from, ...args, ...(full ? [] : ['-vf', `scale=${px}:${px}:force_original_aspect_ratio=increase,crop=${px}:${px}`]), '-frames:v', '1', '-q:v', full ? '2' : '4', out],
           { windowsHide: true, timeout: 20000 }, (err) => resolve(!err && fs.existsSync(out) && fs.statSync(out).size > 0)));
         if (src === p ? await run(p, ['-map', '0:v:0']) : await run(src, [])) return;
         // The chosen image wouldn't open: fall back to the embedded picture, then any image.
@@ -2748,7 +2778,7 @@ function recentThumb(p) {
   const ext = path.extname(p).slice(1).toLowerCase();
   const video = ['mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', 'ogv', 'flv', 'wmv', 'ts', 'gif'].includes(ext);
   const run = (args) => new Promise((resolve) => {
-    execFile(FFMPEG, args, { windowsHide: true, timeout: 20000 }, (err) => resolve(!err && fs.existsSync(out) && fs.statSync(out).size > 0));
+    bgExecFile(FFMPEG, args, { windowsHide: true, timeout: 20000 }, (err) => resolve(!err && fs.existsSync(out) && fs.statSync(out).size > 0));
   });
   const scale = 'scale=160:90:force_original_aspect_ratio=increase,crop=160:90';
   const job = (async () => {
@@ -2895,7 +2925,7 @@ function wavePeaks(file, cacheKey) {
   try { return Promise.resolve(JSON.parse(fs.readFileSync(out, 'utf8'))); } catch { /* not yet */ }
   if (waveJobs.has(out)) return waveJobs.get(out);
   const job = new Promise((resolve, reject) => {
-    const child = spawn(FFMPEG, ['-v', 'error', '-nostdin', '-i', file, '-map', '0:a:0', '-ac', '1', '-c:a', 'pcm_s16le', '-f', 's16le', '-'], { windowsHide: true });
+    const child = bgSpawn(FFMPEG, ['-v', 'error', '-nostdin', '-i', file, '-map', '0:a:0', '-ac', '1', '-c:a', 'pcm_s16le', '-f', 's16le', '-'], { windowsHide: true });
     const chunks = []; // the sum of squares of every 256 samples
     let cur = 0, n = 0, carry = null;
     child.stdout.on('data', (d) => {
@@ -2979,7 +3009,7 @@ function shareThumb(s) {
   const job = new Promise((resolve) => {
     fs.mkdirSync(path.dirname(out), { recursive: true });
     const at = s.duration > 3 ? Math.min(5, s.duration / 3) : 0;
-    execFile(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-y', ...(at ? ['-ss', String(at)] : []), '-i', s.path, '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '4', out],
+    bgExecFile(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-y', ...(at ? ['-ss', String(at)] : []), '-i', s.path, '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '4', out],
       { windowsHide: true, timeout: 30000 }, () => resolve(isFile(out) ? out : null));
   }).finally(() => shareThumbs.delete(out));
   shareThumbs.set(out, job);
@@ -3589,8 +3619,16 @@ const gameWatch = require('./game-watch');
 const gameRules = () => (Array.isArray(readSettings().gameRules) ? readSettings().gameRules : []).map(gameWatch.cleanRule).filter(Boolean);
 let gameTimer = null, gameNow = null, gameBusy = false;
 const runCmd = (exe, args, ms = 8000) => new Promise((resolve) => {
-  execFile(exe, args, { windowsHide: true, timeout: ms, maxBuffer: 8 * 1024 * 1024 }, (err, out) => resolve(err ? '' : String(out || '')));
+  bgExecFile(exe, args, { windowsHide: true, timeout: ms, maxBuffer: 8 * 1024 * 1024 }, (err, out) => resolve(err ? '' : String(out || '')));
 });
+// What's running (tasklist), shared by the game playlists and Performance mode's game check for a few seconds.
+let tasklistLast = null;
+function tasklistNow() {
+  if (tasklistLast && Date.now() - tasklistLast.at < 4000) return tasklistLast.p;
+  const p = runCmd('tasklist', ['/fo', 'csv', '/nh']);
+  tasklistLast = { at: Date.now(), p };
+  return p;
+}
 async function steamRunning() {
   const id = gameWatch.parseRegDword(await runCmd('reg', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'RunningAppID'], 4000), 'RunningAppID');
   if (!id) return { id: 0, name: '' };
@@ -3603,7 +3641,7 @@ async function gameTick() {
   try {
     const rules = gameRules();
     if (!rules.some((r) => r.on && r.playlist)) { if (gameNow) gameStopped(); return; }
-    const procs = gameWatch.parseTasklist(await runCmd('tasklist', ['/fo', 'csv', '/nh']));
+    const procs = gameWatch.parseTasklist(await tasklistNow());
     const steam = rules.some((r) => r.steam) ? (await steamRunning()).id : 0;
     const hit = gameWatch.matchRule(rules, procs.map((p) => p.exe), steam);
     if (hit && (!gameNow || gameNow.id !== hit.id)) {
@@ -3624,7 +3662,7 @@ function gameStopped() {
 // Appearance). Where each program lives is asked of Windows once per program (PowerShell), then kept.
 const procPaths = new Map(); // exe → its path ('' when Windows won't say)
 async function procsWithPaths() {
-  const procs = gameWatch.parseTasklist(await runCmd('tasklist', ['/fo', 'csv', '/nh']));
+  const procs = gameWatch.parseTasklist(await tasklistNow());
   const want = [...new Set(procs.map((p) => p.exe))].filter((e) => e.endsWith('.exe') && !gameWatch.NOT_GAMES.has(e) && !procPaths.has(e));
   const names = want.map((e) => e.replace(/\.exe$/, '')).filter((n) => /^[\w .()+!&-]{1,80}$/.test(n)).slice(0, 80);
   if (names.length) {
@@ -4854,10 +4892,10 @@ function ytDlpJson(url, extra = ['--no-playlist'], timeoutMs = 60000, opts = {})
   if (timed) p.then(() => ytDlpTimed(Date.now() - t0, true), (e) => { if (!/cancelled|unavailable|private|removed|not available|copyright|members|age|terminated|deleted/i.test(String(e && e.message))) ytDlpTimed(Date.now() - t0, false); });
   return p;
 }
-function ytDlpJsonRun(url, extra = ['--no-playlist'], timeoutMs = 60000, { shared = true } = {}) {
+function ytDlpJsonRun(url, extra = ['--no-playlist'], timeoutMs = 60000, { shared = true, bg = false } = {}) {
   if (shared && infoChild) infoChild.kill();
   return new Promise((resolve, reject) => {
-    const child = spawn(ytDlpPath(), ['-J', ...extra, '--no-warnings', '--skip-download', '--', url], { windowsHide: true });
+    const child = (bg ? bgSpawn : spawn)(ytDlpPath(), ['-J', ...extra, '--no-warnings', '--skip-download', '--', url], { windowsHide: true });
     if (shared) infoChild = child;
     const out = [];
     let err = '';
@@ -5625,8 +5663,9 @@ ipcMain.handle('new-releases', async (_e, artists = []) => {
 // ---------- Plug-ins and themes (Settings → Plug-ins & themes; extensions.js, src/extensions-ui.js) ----------
 const ext = require('./extensions');
 const extDir = (kind) => path.join(app.getPath('userData'), kind === 'themes' ? 'themes' : 'plugins');
-function extScan(kind) {
-  const dir = extDir(kind);
+// Themes that come with Nabbit (themes/ beside main.js): read-only, listed after yours. Editing one saves a copy.
+const BUILTIN_THEMES = path.join(__dirname, 'themes');
+function extScanDir(dir, kind, extra) {
   let names = [];
   try { names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return []; }
   const out = [];
@@ -5636,10 +5675,16 @@ function extScan(kind) {
     try {
       const json = JSON.parse(fs.readFileSync(file, 'utf8'));
       const m = kind === 'themes' ? ext.themeManifest(json, n) : ext.pluginManifest(json, n);
-      out.push({ ...m, folder: n });
-    } catch (e) { out.push({ id: n.toLowerCase(), name: n, folder: n, error: e.message }); }
+      out.push({ ...m, folder: n, dir: path.join(dir, n), ...extra });
+    } catch (e) { out.push({ id: n.toLowerCase(), name: n, folder: n, dir: path.join(dir, n), error: e.message, ...extra }); }
   }
   return out;
+}
+function extScan(kind) {
+  const mine = extScanDir(extDir(kind), kind, {});
+  if (kind !== 'themes') return mine;
+  const ids = new Set(mine.map((t) => t.id));
+  return mine.concat(extScanDir(BUILTIN_THEMES, kind, { builtin: true }).filter((t) => !ids.has(t.id)));
 }
 const pluginsOn = () => { const v = readSettings().pluginsOn; return v && typeof v === 'object' ? v : {}; };
 ipcMain.handle('ext-list', () => {
@@ -5683,7 +5728,7 @@ function themeNow() {
   const t = extScan('themes').find((x) => x.id === id && !x.error);
   if (!t) return null;
   let css = '';
-  try { css = fs.readFileSync(path.join(extDir('themes'), t.folder, t.css), 'utf8'); } catch { css = ''; }
+  try { css = fs.readFileSync(path.join(t.dir, t.css), 'utf8'); } catch { css = ''; }
   return { id: t.id, name: t.name, base: t.base, sheet: ext.themeSheet(t, css) };
 }
 // A theme's own pictures and fonts: nbtheme://<theme id>/<file>, only from that theme's folder.
@@ -5695,7 +5740,7 @@ app.whenReady().then(() => {
       const file = ext.assetFile(decodeURIComponent(u.pathname.replace(/^\//, '')));
       const t = file && extScan('themes').find((x) => x.id === u.hostname && !x.error);
       if (!t) return no();
-      const root = path.join(extDir('themes'), t.folder);
+      const root = t.dir;
       const full = path.resolve(root, file);
       if (!full.startsWith(root + path.sep) || !isFile(full)) return no();
       const st = fs.statSync(full);
@@ -5750,7 +5795,7 @@ function themeFiles(dir, cssName) {
 }
 // What the editor needs: theme.json as written, its CSS and its pictures and fonts.
 ipcMain.handle('ext-theme-read', (_e, id) => {
-  const t = themeById(id), dir = path.join(extDir('themes'), t.folder);
+  const t = themeById(id), dir = t.dir;
   let json = {}, css = '';
   try { json = JSON.parse(fs.readFileSync(path.join(dir, 'theme.json'), 'utf8')); } catch { json = {}; }
   const cssName = (t.css && !t.error) ? t.css : 'theme.css';
@@ -5764,17 +5809,33 @@ ipcMain.handle('ext-theme-preview', (_e, id, json, css) => {
   return { sheet: ext.themeSheet(t, String(css || '').slice(0, 200000)), base: t.base };
 });
 ipcMain.handle('ext-theme-save', (_e, id, json, css) => {
-  const t = themeById(id), dir = path.join(extDir('themes'), t.folder);
+  const t = themeById(id);
+  let dir = t.dir, folder = t.folder, copied = false;
   if (!json || typeof json !== 'object') throw new Error('Nothing to save.');
-  const m = ext.themeManifest(json, t.folder);
+  if (t.builtin) {
+    // A theme that comes with Nabbit isn't changed: your changes go to a copy of it in your themes folder.
+    json = { ...json };
+    delete json.family; delete json.preset;
+    if (!json.name || json.name === t.name) json.name = `${t.name} (my copy)`.slice(0, 60);
+    const base = extDir('themes');
+    fs.mkdirSync(base, { recursive: true });
+    let taken = [];
+    try { taken = fs.readdirSync(base); } catch { taken = []; }
+    folder = themePack.folderFor(json.name, taken);
+    dir = path.join(base, folder);
+    for (const f of themeFiles(t.dir, t.css)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.copyFileSync(path.join(t.dir, f), path.join(dir, f)); }
+    copied = true;
+  }
+  const m = ext.themeManifest(json, folder);
   fs.writeFileSync(path.join(dir, 'theme.json'), JSON.stringify(json, null, 2));
   fs.writeFileSync(path.join(dir, m.css), String(css || '').slice(0, 200000));
   if ((readSettings().theme2 || '') === m.id && win && !win.isDestroyed()) win.webContents.send('ext-theme', themeNow());
-  return true;
+  return copied ? m.id : true; // (a copy: the id to use from now on)
 });
 // A picture or font for a theme: copied into its folder (img/ or fonts/) → its name there.
 ipcMain.handle('ext-theme-add-file', async (_e, id, kind) => {
-  const t = themeById(id), dir = path.join(extDir('themes'), t.folder);
+  const t = themeById(id), dir = t.dir;
+  if (t.builtin) throw new Error('This theme comes with Nabbit: save once to make your own copy, then add pictures and fonts to that.');
   const font = kind === 'font';
   const r = await dialog.showOpenDialog(win, { title: font ? 'Add a font to the theme' : 'Add a picture to the theme', properties: ['openFile'], filters: [font ? { name: 'Fonts', extensions: ['woff2', 'woff', 'ttf', 'otf'] } : { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
@@ -5792,7 +5853,7 @@ ipcMain.handle('ext-theme-add-file', async (_e, id, kind) => {
 });
 // Sharing: the theme as one file, and adding one a friend sent.
 ipcMain.handle('ext-theme-export', async (_e, id) => {
-  const t = themeById(id), dir = path.join(extDir('themes'), t.folder);
+  const t = themeById(id), dir = t.dir;
   if (t.error) throw new Error(`It can’t be shared yet: ${t.error}`);
   const r = await dialog.showSaveDialog(win, { title: 'Share this theme', defaultPath: path.join(app.getPath('desktop'), `${themePack.folderFor(t.name)}.nabbittheme`), filters: [{ name: 'Nabbit theme', extensions: ['nabbittheme'] }] });
   if (r.canceled || !r.filePath) return null;
@@ -7731,7 +7792,7 @@ function rgTags(file) {
 // Measured: integrated loudness (LUFS) and true peak (dBTP), with ffmpeg's ebur128 filter.
 function rgScan(file) {
   return new Promise((resolve, reject) => {
-    const child = spawn(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'info', '-i', file, '-vn', '-map', '0:a:0', '-af', 'ebur128=peak=true:framelog=quiet', '-f', 'null', '-'], { windowsHide: true });
+    const child = bgSpawn(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'info', '-i', file, '-vn', '-map', '0:a:0', '-af', 'ebur128=peak=true:framelog=quiet', '-f', 'null', '-'], { windowsHide: true });
     let err = '';
     child.stderr.on('data', (d) => { err += d; if (err.length > 200000) err = err.slice(-20000); });
     const kill = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 180000);
@@ -8644,7 +8705,7 @@ ipcMain.handle('pt-wave', async (_e, p) => {
   const st = fs.statSync(p), key = `${p}|${st.size}|${st.mtimeMs}`;
   if (ptWaveCache.has(key)) return ptWaveCache.get(key);
   const buf = await new Promise((resolve, reject) => {
-    const child = spawn(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-i', p, '-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], { windowsHide: true });
+    const child = bgSpawn(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-i', p, '-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], { windowsHide: true });
     const out = [];
     child.stdout.on('data', (d) => out.push(d));
     child.on('error', reject);

@@ -2,6 +2,26 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.3.6
+
+### ✨ New
+- **voidsignal.exe by Lumi** now comes with Nabbit, with **10 colour presets**: pick the theme, then a preset from the new **Color preset** list beside it (Settings → Plug-ins & themes)
+  - Themes can come in families: give several themes the same `"family"` and a `"preset"` name in `theme.json` and they share one entry
+  - Editing a built-in theme saves your own copy
+- **Lyrics button** on the play bar opens full-screen lyrics
+- **Source tabs are icons** now (Home, Local Files, YouTube Music, SoundCloud, Spotify, My server, Nabbit Holes), with the name on hover; YouTube Music, SoundCloud and Spotify light up in their own colours
+- The **song's name and artist** on the play bar have more room before they're cut off
+- **Browser extension 0.8.0:** the new logo, the app's look in the popup and the page menus, and your accent colour
+
+### 🎤 Full-screen lyrics
+- The karaoke fill goes **word by word**, so a line that wraps fills its first row before the next
+- Lyrics always sit on the left (the line alignment setting is gone)
+
+### ⚡ Performance
+- Fewer stutters when a song starts: loops, music videos, covers, waveforms and lookups run at a lower priority, loops use fewer CPU cores, and the next songs' loops wait a few seconds and are made one at a time
+- The game and Performance mode checks share one look at what's running
+- Less disk work while playing (the loops folder clean-up and saved music-video finds run in the background)
+
 ## 0.3.5
 
 ### 🐛 Fixes

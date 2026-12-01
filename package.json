@@ -1,7 +1,7 @@
 {
   "name": "nabbit",
   "productName": "Nabbit",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Media toolbox: video downloader, file converter (engine ported from File Converter), trimmer and compressor",
   "main": "main.js",
   "scripts": {
@@ -31,6 +31,7 @@
       "converter/**/*",
       "downloader/**/*",
       "src/**/*",
+      "themes/**/*",
       "LICENSE",
       "node_modules/**/*"
     ],

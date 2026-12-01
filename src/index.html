@@ -52,7 +52,7 @@
     <button type="button" class="upd-chip hidden" id="upd-chip"></button>
     <div class="side-foot">
       <button type="button" class="tab settings-tab" data-tool="settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M12.78 6.52 L14.70 6.85 L14.70 9.15 L12.78 9.48 L12.42 10.33 L13.55 11.93 L11.93 13.55 L10.33 12.42 L9.48 12.78 L9.15 14.70 L6.85 14.70 L6.52 12.78 L5.67 12.42 L4.07 13.55 L2.45 11.93 L3.58 10.33 L3.22 9.48 L1.30 9.15 L1.30 6.85 L3.22 6.52 L3.58 5.67 L2.45 4.07 L4.07 2.45 L5.67 3.58 L6.52 3.22 L6.85 1.30 L9.15 1.30 L9.48 3.22 L10.33 3.58 L11.93 2.45 L13.55 4.07 L12.42 5.67 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
-      <div class="version" id="app-version">v0.3.5</div>
+      <div class="version" id="app-version">v0.3.6</div>
       <div id="theme-switch" class="theme-switch" role="radiogroup" aria-label="Theme">
         <button type="button" data-theme="system" role="radio" title="System theme" aria-label="System theme">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 14h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -741,9 +741,14 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
       <div class="set-group" id="st-px">
         <h2>Plug-ins &amp; themes</h2>
         <p class="hint small">Themes recolour Nabbit; plug-ins add commands and pages. Each lives in a folder of its own: drop one into the folder, then Reload. Plug-ins run walled off from your files and from Nabbit itself, and only do what you allow when you turn them on.</p>
-        <label>Theme
-          <select id="st-px-theme"><option value="">Nabbit (built in)</option></select>
-        </label>
+        <div class="st-px-pick">
+          <label>Theme
+            <select id="st-px-theme"><option value="">Nabbit (built in)</option></select>
+          </label>
+          <label class="hidden" id="st-px-preset-l" title="This theme's colour presets">Color preset
+            <select id="st-px-preset"></select>
+          </label>
+        </div>
         <div class="row st-ext-btns">
           <button type="button" class="ghost small" id="st-px-edit" title="Change this theme's colours, fonts and background, and see it as you go">Edit</button>
           <button type="button" class="ghost small" id="st-px-share" title="Save this theme as one file to send to a friend">Share…</button>
@@ -1175,6 +1180,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
     <div class="lp-bar-right">
       <button type="button" class="lp-ico lp-dj" id="lp-dj" aria-label="DJ mode" aria-pressed="false" aria-expanded="false" title="DJ mode (D): long crossfades in time and in key"><span aria-hidden="true">DJ</span></button>
       <button type="button" class="lp-ico hidden" id="lp-plug" aria-label="Plug-ins" title="Plug-ins" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></svg></button>
+      <button type="button" class="lp-ico" id="lp-lyr" aria-label="Full-screen lyrics" title="Full-screen lyrics (F)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 10h16M4 14h9M4 18h13"/></svg></button>
       <button type="button" class="lp-ico" id="lp-mini" aria-label="Mini player" title="Mini player (a small always-on-top player)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z"/><path d="M12 12h7v5h-7z"/></svg></button>
       <button type="button" class="lp-ico" id="lp-fx" aria-label="Effects" title="Effects" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16"/><path d="M3 15h4M10 8h4M17 12h4"/></svg></button>
       <button type="button" class="lp-ico" id="lp-mute" aria-label="Mute" title="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l6 5V4L7 9z"/><path class="i-wave" d="M16.5 8.5a5 5 0 0 1 0 7"/><path class="i-x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>

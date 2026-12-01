@@ -184,6 +184,19 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
 
   // ---------- Settings → Plug-ins & themes ----------
   let list = null;
+  let families = new Map(); // family name → its themes (presets), in the order shown
+  const presetMemo = (fam, id) => { try { if (id) localStorage.setItem(`nabbit.preset.${fam}`, id); return localStorage.getItem(`nabbit.preset.${fam}`) || ''; } catch { return ''; } };
+  // The Color preset list: shown when the chosen theme has more than one.
+  function paintPresets() {
+    const sel = $('st-px-theme'), ps = $('st-px-preset'), row = $('st-px-preset-l');
+    if (!sel || !ps || !row) return;
+    const o = sel.selectedOptions[0], fam = o && o.dataset.family && families.get(o.dataset.family);
+    row.classList.toggle('hidden', !fam || fam.length < 2);
+    ps.textContent = '';
+    if (!fam) return;
+    for (const t of fam) ps.append(new Option(t.preset || t.name, t.id));
+    ps.value = sel.value;
+  }
   async function paintSettings() {
     const box = $('st-px-plugins'), sel = $('st-px-theme');
     if (!box || !sel) return;
@@ -191,12 +204,29 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     if (!list || !Array.isArray(list.plugins)) list = { plugins: [], themes: [], activeTheme: '' };
     sel.textContent = '';
     sel.append(new Option('Nabbit (built in)', ''));
+    // Themes of one family (theme.json "family", like voidsignal.exe's colours) are one entry in the list;
+    // the Color preset list beside it picks which of them. The entry's value is the preset in use (or last used).
+    families = new Map();
+    for (const t of list.themes) if (t.family && !t.error) { if (!families.has(t.family)) families.set(t.family, []); families.get(t.family).push(t); }
+    for (const ts of families.values()) ts.sort((a, b) => (a.preset === 'Original' ? -1 : b.preset === 'Original' ? 1 : String(a.preset || a.name).localeCompare(String(b.preset || b.name))));
+    const shown = new Set();
     for (const t of list.themes) {
-      const o = new Option(t.error ? `${t.name} (can't be used: ${t.error})` : `${t.name}${t.author ? ` · ${t.author}` : ''}`, t.id);
+      const fam = t.family && families.get(t.family);
+      if (fam) {
+        if (shown.has(t.family)) continue;
+        shown.add(t.family);
+        const pick = fam.find((x) => x.id === list.activeTheme) || fam.find((x) => x.id === presetMemo(t.family)) || fam[0];
+        const o = new Option(`${t.family}${t.author ? ` · ${t.author}` : ''}`, pick.id);
+        o.dataset.family = t.family;
+        sel.append(o);
+        continue;
+      }
+      const o = new Option(t.error ? `${t.name} (can't be used: ${t.error})` : `${t.name}${t.author ? ` · ${t.author}` : ''}${t.builtin ? ' (built in)' : ''}`, t.id);
       o.disabled = !!t.error;
       sel.append(o);
     }
     sel.value = list.activeTheme || '';
+    paintPresets();
     sel.dispatchEvent(new Event('themes-listed'));
     box.textContent = '';
     if (!list.plugins.length) { box.append(h('p', { className: 'hint small', textContent: 'No plug-ins yet. Add the example to see how one works.' })); return; }
@@ -221,7 +251,15 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     }
   }
   if ($('st-px')) {
-    $('st-px-theme').onchange = async (e) => { try { await api.extThemeSet(e.target.value); } catch (err) { toast(errText(err)); } };
+    $('st-px-theme').onchange = async (e) => { paintPresets(); try { await api.extThemeSet(e.target.value); } catch (err) { toast(errText(err)); } };
+    if ($('st-px-preset')) $('st-px-preset').onchange = (e) => {
+      const sel = $('st-px-theme'), o = sel.selectedOptions[0];
+      if (!o || !o.dataset.family) return;
+      o.value = e.target.value; // the family's entry now stands for this preset
+      sel.value = e.target.value;
+      presetMemo(o.dataset.family, e.target.value);
+      sel.dispatchEvent(new Event('change'));
+    };
     $('st-px-themes').onclick = () => api.extOpenFolder('themes');
     $('st-px-plugdir').onclick = () => api.extOpenFolder('plugins');
     $('st-px-mkplug').onclick = async () => { await api.extMakeExample('plugins'); paintSettings(); };

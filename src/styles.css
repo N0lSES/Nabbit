@@ -1792,6 +1792,9 @@ body.mode-player .sidebar { width: 230px; }
 .lp-bar-art { flex: none; width: 64px; height: 63px; }
 .lp-bar-art span { display: none; }
 .lp-bar-meta { width: 240px; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 0 12px; }
+/* The song's name and artist reach over to where the seek bar starts (the empty space left of the
+   buttons), while the bar still lays out as if this were 240 px wide: the buttons stay in the middle. */
+.lp-bar-meta { --meta-w: max(240px, calc(50% - 362px)); width: var(--meta-w); margin-right: calc(240px - var(--meta-w)); position: relative; z-index: 1; box-sizing: border-box; }
 .lp-bar-meta b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lp-bar-meta > span:not(.lp-np-rate) { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lp-bar-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
@@ -2321,6 +2324,19 @@ button.rc-grip.file-play.now-playing { background: var(--red); color: var(--on-r
 /* Player mode's sources (home-ui.js): Local Files / YouTube Music / SoundCloud / Discovery */
 .lp-prov { flex: none; margin-left: 6px; }
 .lp-prov .chip { height: 24px; padding: 0 10px; font-size: 9.5px; }
+.lp-prov .chip.lp-prov-i { width: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.lp-prov-i svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.lp-prov-i svg .fill { fill: currentColor; stroke: none; }
+.lp-prov-m { width: 16px; height: 16px; background: currentColor; -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat; }
+.lp-prov-m.m-youtube { --m: url(img/prov-youtube.png); }
+.lp-prov-m.m-soundcloud { --m: url(img/prov-soundcloud.png); }
+.lp-prov-m.m-spotify { --m: url(img/prov-spotify.png); }
+.lp-prov-m.m-discover { --m: url(img/prov-discover.png); }
+/* Each service's own color on its tab when hovered or chosen. */
+.lp-prov .chip[data-v="youtube"] { --prov-c: #ff0033; }
+.lp-prov .chip[data-v="soundcloud"] { --prov-c: #ff5500; }
+.lp-prov .chip[data-v="spotify"] { --prov-c: #1ed760; }
+.lp-prov .chip[data-v]:is(:hover, .active) .lp-prov-m { background: var(--prov-c, currentColor); }
 .lp-ptitle, .lp-pstats, .lp-home { display: none; }
 .lp.prov .lp-ptitle, .lp.prov .lp-pstats { display: inline; }
 .lp.prov #lp-title, .lp.prov #lp-stats, .lp.prov #lp-playall, .lp.prov #lp-shuffleall, .lp.prov #lp-sort, .lp.prov .lp-cols, .lp.prov #lp-list { display: none !important; }
@@ -3177,6 +3193,9 @@ body.side-off #lp-fold-l svg .fill, .lp.now-off ~ * #lp-fold-r svg .fill, body.n
 .thed-range input[type=range] { flex: 1; }
 .thed-val { width: 44px; flex: none; text-align: right; font-size: 11px; color: var(--text); }
 .thed-css { display: block; width: 100%; box-sizing: border-box; min-height: 120px; resize: vertical; font: 12px/1.5 var(--mono); background: var(--panel); color: var(--text); border: 1px solid var(--text); padding: 8px; user-select: text; -webkit-user-select: text; }
+.st-px-pick { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+.st-px-pick > label { flex: 1 1 180px; min-width: 0; max-width: 300px; }
+.st-px-pick > label.hidden { display: none; }
 #st-px.thed-drop { outline: 2px dashed var(--accent); outline-offset: 4px; }
 .thed-head button.primary { margin: 0; padding: 7px 14px; font-size: 11px; }
 
@@ -3254,7 +3273,9 @@ body.side-off #lp-fold-l svg .fill, .lp.now-off ~ * #lp-fold-r svg .fill, body.n
 .fsl-l.on { color: var(--text); transform: scale(1.04); }
 /* Karaoke: the sung line fills with the text colour up to --k (lyrics-full.js), the rest stays dim. */
 .fsl-l > span { display: inline-block; max-width: 100%; }
-.fsl-l.on[data-t] > span { color: transparent; background: linear-gradient(90deg, var(--fsl-fillc, var(--text)) calc(var(--k, 0%) - 1.5%), color-mix(in srgb, var(--text) 38%, transparent) calc(var(--k, 0%) + 1.5%)); -webkit-background-clip: text; background-clip: text; }
+.fsl-l.on[data-t] .w { color: color-mix(in srgb, var(--text) 38%, transparent); }
+.fsl-l.on[data-t] .w.f { color: var(--fsl-fillc, var(--text)); }
+.fsl-l.on[data-t] .w.p { color: transparent; background: linear-gradient(90deg, var(--fsl-fillc, var(--text)) calc(var(--w, 0%) - 4%), color-mix(in srgb, var(--text) 38%, transparent) calc(var(--w, 0%) + 4%)); -webkit-background-clip: text; background-clip: text; }
 .fsl-lines.plain .fsl-l { color: var(--text); font-weight: 400; font-size: calc(clamp(14px, 1.8vw, 24px) * var(--fsl-size, 1)); }
 .fsl-l.none { color: var(--muted); font-weight: 400; font-size: 16px; }
 .fsl-vid { position: absolute; inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px); object-fit: cover; filter: blur(var(--fsl-blur, 6px)); opacity: 0; transition: opacity .6s; pointer-events: none; }
@@ -3297,7 +3318,7 @@ body.side-off #lp-fold-l svg .fill, .lp.now-off ~ * #lp-fold-r svg .fill, body.n
 /* Full-screen lyrics: your look (the ⚙) and the player along the bottom */
 .fsl[data-fill=accent] { --fsl-fillc: var(--red); }
 .fsl[data-fill=accent] .fsl-l.on:not([data-t]) { color: var(--red); }
-.fsl.no-karaoke .fsl-l.on[data-t] > span { color: var(--fsl-fillc, var(--text)); background: none; }
+.fsl.no-karaoke .fsl-l.on[data-t] .w { color: var(--fsl-fillc, var(--text)); background: none; }
 .fsl[data-align=left] .fsl-lines { text-align: left; padding-left: 10vw; padding-right: 10vw; }
 .fsl[data-align=left] .fsl-l { transform-origin: left center; }
 .fsl[data-font=display] .fsl-l { font-family: var(--display); font-weight: 400; letter-spacing: .02em; }

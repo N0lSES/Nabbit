@@ -9,14 +9,15 @@ var nabbitMenu; // shared with the other content scripts
   const CSS = `
     :host { all: initial; }
     .panel { --bg: #0c0c0c; --panel: #151514; --line: #3a3a38; --text: #e9e9e6; --muted: #9c9c98; --hover: #20201f; --red: #ff2a1f; --err: #ff5a4f;
-      --mono: 'Nabbit Space Mono', 'Space Mono', Consolas, 'Cascadia Mono', ui-monospace, monospace; --ease: cubic-bezier(.2, .8, .2, 1); }
+      --mono: 'Nabbit Space Mono', 'Space Mono', Consolas, 'Cascadia Mono', ui-monospace, monospace; --display: 'Nabbit Michroma', Michroma, Bahnschrift, 'Segoe UI', sans-serif; --ease: cubic-bezier(.2, .8, .2, 1); }
     .panel.light { --bg: #e8e8e5; --panel: #f3f3f1; --line: #b9b9b6; --text: #0e0e0e; --muted: #5e5e5e; --hover: #dcdcd9; --err: #c62828; }
     * { box-sizing: border-box; border-radius: 0; }
     .panel { position: fixed; z-index: 2147483646; width: 350px; padding: 0 12px 12px; background: var(--panel); border: 1px solid var(--text);
       box-shadow: 4px 4px 0 var(--red), 8px 8px 0 var(--text); color: var(--text); font: 12px/1.45 var(--mono); }
     .head { display: flex; align-items: center; gap: 8px; margin: 0 -12px 8px; padding: 8px 8px 7px 12px; border-bottom: 1px solid var(--text);
       font-size: 11px; letter-spacing: .14em; text-transform: uppercase; background: var(--bg); }
-    .head .sq { width: 7px; height: 7px; background: var(--red); }
+    .head .logo { width: 18px; height: 18px; image-rendering: pixelated; flex: none; }
+    .head .nm { font-family: var(--display); letter-spacing: .08em; }
     .head .mode { color: var(--muted); }
     .head .x { margin-left: auto; width: 24px; height: 24px; border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; }
     .head .x:hover { border-color: var(--text); color: var(--text); }
@@ -68,7 +69,8 @@ var nabbitMenu; // shared with the other content scripts
       const url = (f) => browser.runtime.getURL(`fonts/${f}`);
       const st = document.createElement('style');
       st.textContent = `@font-face { font-family: 'Nabbit Space Mono'; src: url('${url('SpaceMono-Regular.ttf')}') format('truetype'); font-weight: 400; }
-        @font-face { font-family: 'Nabbit Space Mono'; src: url('${url('SpaceMono-Bold.ttf')}') format('truetype'); font-weight: 700; }`;
+        @font-face { font-family: 'Nabbit Space Mono'; src: url('${url('SpaceMono-Bold.ttf')}') format('truetype'); font-weight: 700; }
+        @font-face { font-family: 'Nabbit Michroma'; src: url('${url('Michroma-Regular.ttf')}') format('truetype'); }`;
       document.documentElement.append(st);
     } catch {}
   }
@@ -225,7 +227,7 @@ var nabbitMenu; // shared with the other content scripts
     const root = host.attachShadow({ mode: 'closed' });
     root.append(el('style', { textContent: CSS }));
     panel = el('div', { className: 'panel' });
-    browser.storage.local.get('theme').then((t) => { if (panel && t.theme === 'light') panel.classList.add('light'); }).catch(() => {});
+    browser.storage.local.get(['theme', 'accent']).then((t) => { if (!panel) return; if (t.theme === 'light') panel.classList.add('light'); if (/^#[0-9a-f]{6}$/i.test(t.accent || '')) panel.style.setProperty('--red', t.accent); }).catch(() => {});
     root.append(panel);
     panel.addEventListener('pointerdown', (e) => { if (dd.pop && !e.composedPath().some((n) => n === dd.pop || n === dd.btn)) ddClose(); });
     document.documentElement.append(host);
@@ -238,7 +240,7 @@ var nabbitMenu; // shared with the other content scripts
     const msg = el('div', { className: 'msg', textContent: 'Loading options…' });
     const x = el('button', { className: 'x', textContent: '✕', title: 'Close' });
     x.onclick = close;
-    panel.append(el('div', { className: 'head' }, [el('span', { className: 'sq' }), el('span', { textContent: 'Nabbit' }), el('span', { className: 'mode', textContent: mode === 'music' ? '// Music' : '// Video' }), x]),
+    panel.append(el('div', { className: 'head' }, [el('img', { className: 'logo', src: browser.runtime.getURL('icons/icon-48.png'), alt: '' }), el('span', { className: 'nm', textContent: 'Nabbit' }), el('span', { className: 'mode', textContent: mode === 'music' ? '// Music' : '// Video' }), x]),
       el('div', { className: 'ticks' }), msg);
     place();
 
@@ -255,7 +257,8 @@ var nabbitMenu; // shared with the other content scripts
     msg.remove();
     const o = res.options;
     panel.classList.toggle('light', o.theme === 'light');
-    try { browser.storage.local.set({ theme: o.theme }); } catch {}
+    if (/^#[0-9a-f]{6}$/i.test(o.accent || '')) panel.style.setProperty('--red', o.accent);
+    try { browser.storage.local.set({ theme: o.theme, accent: o.accent || '' }); } catch {}
     const saved = (await browser.storage.local.get('quickOpts')).quickOpts || {};
     const prefs = saved[mode] || {};
     const grid = el('div', { className: 'grid' });

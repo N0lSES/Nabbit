@@ -62,7 +62,7 @@ function cleanName(s) {
  * @param {() => ?string} [o.extLatest]                                      the newest extension version out
  * @param {number} [o.port]
  */
-function createBridge({ storeFile, version, confirmPair, open, options, download, theme, wants, session, extLatest, port = PORT, log = () => {} }) {
+function createBridge({ storeFile, version, confirmPair, open, options, download, theme, accent, wants, session, extLatest, port = PORT, log = () => {} }) {
   const seen = new Map(); // a client's hash → { at, ext } (its last status check, this run)
   let store = loadStore(storeFile);
   let pairing = false;
@@ -111,7 +111,7 @@ function createBridge({ storeFile, version, confirmPair, open, options, download
       if (req.method === 'GET' && url.pathname === '/v1/status') {
         // The extension's own version (0.7.1 on: ?ext=), for telling you when it's out of date.
         if (client) seen.set(client.hash, { at: Date.now(), ext: /^\d+(\.\d+){1,3}$/.test(url.searchParams.get('ext') || '') ? url.searchParams.get('ext') : null });
-        return send(res, 200, { app: 'Nabbit', version, paired: !!client, theme: theme ? theme() : 'dark', ...(client && wants ? { wants: wants() } : {}),
+        return send(res, 200, { app: 'Nabbit', version, paired: !!client, theme: theme ? theme() : 'dark', accent: accent ? accent() : '', ...(client && wants ? { wants: wants() } : {}),
           ...(client && extLatest && extLatest() ? { extLatest: extLatest() } : {}) });
       }
       if (req.method === 'GET' && url.pathname === '/v1/options') {

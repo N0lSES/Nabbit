@@ -17,7 +17,11 @@
     const kids = [...src.children];
     for (const p of kids) {
       const l = h('p', `fsl-l${p.classList.contains('seek') ? ' seek' : ''}${p.classList.contains('lp-nolyr') ? ' none' : ''}`);
-      l.append(h('span', '', p.textContent)); // (the karaoke fill spans the words, not the whole row)
+      // Each word its own span: the karaoke fill goes word by word in reading order, so a line that
+      // wraps fills its first row before its second.
+      const sp = h('span');
+      for (const part of String(p.textContent).split(/(\s+)/)) { if (!part) continue; if (/^\s+$/.test(part)) sp.append(part); else sp.append(h('span', 'w', part)); }
+      l.append(sp);
       if (p.dataset.t) l.dataset.t = p.dataset.t;
       if (p.classList.contains('seek')) l.addEventListener('click', () => p.click());
       lines.append(l);
@@ -38,7 +42,7 @@
     if (!box) return;
     const i = [...src.children].findIndex((p) => p.classList.contains('on'));
     if (i === at) return;
-    if (at >= 0 && lines.children[at]) { lines.children[at].classList.remove('on'); lines.children[at].style.removeProperty('--k'); }
+    if (at >= 0 && lines.children[at]) { lines.children[at].classList.remove('on'); fillTo(lines.children[at], -1); }
     at = i;
     const l = i >= 0 ? lines.children[i] : null;
     if (!l) return;
@@ -49,6 +53,25 @@
   // Karaoke: the line being sung fills from left to right, timed to reach its end as the next line
   // starts (the last line: over a few seconds). Off with Reduce effects (the whole line lights at once).
   let kRaf = 0;
+  // Fills a line's words up to k (0–1 of its letters): words before are lit, the one being sung part-lit
+  // (--w), the rest dim. k < 0: back to plain.
+  function fillTo(l, k) {
+    const words = l.querySelectorAll('.w');
+    if (k < 0) { for (const w of words) { w.classList.remove('f', 'p'); w.style.removeProperty('--w'); } l._k = null; return; }
+    const total = [...words].reduce((n, w) => n + w.textContent.length, 0) || 1;
+    const upto = k * total, key = Math.round(upto * 4);
+    if (l._k === key) return;
+    l._k = key;
+    let at = 0;
+    for (const w of words) {
+      const len = w.textContent.length, a = at, b = at + len;
+      at = b;
+      const full = upto >= b, part = !full && upto > a;
+      w.classList.toggle('f', full);
+      w.classList.toggle('p', part);
+      if (part) w.style.setProperty('--w', `${(((upto - a) / len) * 100).toFixed(1)}%`); else w.style.removeProperty('--w');
+    }
+  }
   function karaoke() {
     kRaf = requestAnimationFrame(karaoke);
     if (bar && box && opts.player) bar._paint();
@@ -56,13 +79,13 @@
     const l = lines.children[at];
     if (!l || l.dataset.t == null) return;
     const P = window.Player;
-    if (!P || !opts.karaoke || (window.NabbitLite && window.NabbitLite.reduceFx)) { l.style.setProperty('--k', '100%'); return; }
+    if (!P || !opts.karaoke || (window.NabbitLite && window.NabbitLite.reduceFx)) { fillTo(l, 1); return; }
     const t0 = Number(l.dataset.t);
     let t1 = NaN;
     for (let i = at + 1; i < lines.children.length && !Number.isFinite(t1); i++) { const n = Number(lines.children[i].dataset.t); if (Number.isFinite(n) && n > t0) t1 = n; }
     if (!Number.isFinite(t1)) t1 = t0 + 5;
     const k = Math.max(0, Math.min(1, (P.lyricTime - t0) / Math.max(0.2, t1 - t0)));
-    l.style.setProperty('--k', `${(k * 100).toFixed(1)}%`);
+    fillTo(l, k);
   }
   new MutationObserver((list) => {
     if (!box) return;
@@ -141,7 +164,7 @@
     box.style.setProperty('--fsl-size', String(opts.size));
     box.style.setProperty('--fsl-blur', `${opts.blur}px`);
     box.style.setProperty('--fsl-dim', String(opts.dim / 100));
-    box.dataset.bg = opts.bg; box.dataset.align = opts.side !== 'off' ? 'left' : opts.align; box.dataset.font = opts.font; box.dataset.fill = opts.fill; box.dataset.side = opts.side;
+    box.dataset.bg = opts.bg; box.dataset.align = 'left'; box.dataset.font = opts.font; box.dataset.fill = opts.fill; box.dataset.side = opts.side;
     box.classList.toggle('no-karaoke', !opts.karaoke);
     box.classList.toggle('no-player', !opts.player);
   }
@@ -174,7 +197,6 @@
       row('Text size', slider('size', 0.6, 2, 0.05, (v) => `${Math.round(v * 100)}%`)),
       row('Font', seg('font', [['mono', 'Mono'], ['display', 'Wide'], ['sans', 'Plain']])),
       row('Right side', seg('side', [['canvas', 'Cover'], ['video', 'Video'], ['off', 'None']])),
-      row('Lines', seg('align', [['center', 'Centred'], ['left', 'Left']])),
       row('Karaoke', seg('karaoke', [[true, 'On'], [false, 'Off']])),
       row('Fill', seg('fill', [['text', 'White'], ['accent', 'Accent']])),
       row('Background', seg('bg', [['video', 'Video'], ['cover', 'Cover'], ['plain', 'Plain']])),
@@ -286,5 +308,8 @@
   b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
   b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); open(); });
   sum.append(b);
+  // The play bar's lyrics button (beside the mini player's).
+  const barBtn = $('lp-lyr');
+  if (barBtn) barBtn.addEventListener('click', () => toggle());
   window.NabbitLyricsFull = { open, close, toggle, get on() { return !!box; } };
 })();

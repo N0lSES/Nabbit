@@ -1,0 +1,652 @@
+/* ═══════════════════════════════════════════════════════════════
+   voidsignal.exe — a Nabbit theme
+   signal established. welcome to the void.
+
+   Built against Nabbit's own styles.css. Most of the look comes from
+   Nabbit's colour variables (section 1); the rest restyles specific
+   parts of the app. Fonts are set in theme.json: Chakra Petch and
+   JetBrains Mono like the overlays (if installed), else Bahnschrift and
+   Cascadia Mono, which come with Windows.
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── 1. Palette → Nabbit's variables ─────────────────────────────
+   !important so the theme wins over the Light/Dark switch, the
+   presets and the accent picker (which would otherwise turn the
+   waveform, play button and highlights back to red).            */
+:root {
+  --lumi-void:   #050308;
+  --lumi-matter: #0b0614;
+  --lumi-shadow: #1a0d2c;
+  --lumi-violet: #9A3FE6;
+  --lumi-lav:    #b44cff;
+  --lumi-teal:   #1ff2d4;
+  --lumi-pink:   #F078D5;
+  --lumi-ghost:  #f3eeff;
+  --lumi-edge:   rgba(180, 76, 255, .32);   /* thin neon outline */
+  --lumi-edge-hi:rgba(180, 76, 255, .75);
+  --lumi-glass:  rgba(10, 5, 20, .78);
+  --lumi-t:      200ms cubic-bezier(.2, .7, .2, 1);
+
+  color-scheme: dark !important;
+  --bg:           #050308 !important;
+  --panel:        rgba(10, 5, 20, .84) !important;
+  --panel-2:      #1a0d2c !important;
+  --line:         #2a1745 !important;
+  --line-strong:  #6a3aa8 !important;
+  --text:         #f3eeff !important;
+  --muted:        #8e82ad !important;
+  --hover:        #140a24 !important;
+  --active:       #24113e !important;
+  --accent:       #b44cff !important;
+  --on-accent:    #050308 !important;
+  --red:          #9A3FE6 !important;   /* Nabbit's highlight colour: waveform, play, stars, toggles */
+  --on-red:       #f3eeff !important;
+  --ok:           #1ff2d4 !important;
+  --err:          #F078D5 !important;
+  --scroll:       #2a1745 !important;
+  --scroll-hover: #9A3FE6 !important;
+  --shadow:       rgba(5, 0, 15, .65) !important;
+  --ink-filter:   invert(1) !important;
+  accent-color: var(--lumi-lav);
+}
+::selection { background: rgba(154, 63, 230, .55); color: var(--lumi-ghost); }
+
+/* Faint scanlines over the whole window (never catch clicks) */
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: 2147483000; pointer-events: none;
+  background: url("img/scanlines.svg"); opacity: .3;
+}
+
+/* Keyboard focus: teal */
+:focus-visible { outline-color: var(--lumi-teal) !important; }
+
+/* ── 2. Title bar ───────────────────────────────────────────── */
+.titlebar {
+  background: rgba(5, 3, 8, .9);
+  border-bottom: 1px solid var(--lumi-edge);
+  box-shadow: 0 1px 0 rgba(31, 242, 212, .08);
+}
+.titlebar .tb-code { color: var(--lumi-teal); opacity: .7; }
+
+/* ── 3. Sidebar ─────────────────────────────────────────────── */
+.sidebar {
+  background: linear-gradient(180deg, rgba(5, 3, 8, .94), rgba(10, 5, 20, .94));
+  border-right: 1px solid var(--lumi-edge);
+  box-shadow: inset -1px 0 0 rgba(31, 242, 212, .06), 8px 0 30px rgba(0, 0, 0, .35);
+}
+
+.brand-bars { filter: drop-shadow(0 0 4px rgba(180, 76, 255, .5)); }
+.bars { background-image: linear-gradient(90deg, var(--lumi-lav) 0 3px, transparent 3px 5px, var(--lumi-teal) 5px 6px, transparent 6px 9px, var(--lumi-violet) 9px 13px, transparent 13px) !important; }
+
+/* Toolbox / Player switch */
+.mode-switch button { transition: color var(--lumi-t), border-color var(--lumi-t), text-shadow var(--lumi-t); }
+.mode-switch button:hover { color: var(--lumi-teal); }
+.mode-switch button.on { border-bottom-color: var(--lumi-lav); text-shadow: 0 0 10px rgba(180, 76, 255, .7); }
+.mode-eq i { background: linear-gradient(to top, var(--lumi-violet), var(--lumi-teal)); }
+
+/* Tool tabs */
+.side-label { color: var(--lumi-lav); opacity: .75; }
+.tab { transition: background-color var(--lumi-t), color var(--lumi-t), box-shadow var(--lumi-t); }
+.tab:hover { background: rgba(31, 242, 212, .06); color: var(--lumi-ghost); box-shadow: inset 2px 0 0 var(--lumi-teal); }
+.tab.active {
+  background: linear-gradient(90deg, rgba(154, 63, 230, .42), rgba(154, 63, 230, .08)) !important;
+  color: var(--lumi-ghost) !important;
+  box-shadow: inset 2px 0 0 var(--lumi-lav), 0 0 18px rgba(154, 63, 230, .25);
+}
+.tab.active .code { color: var(--lumi-teal); }
+.tab .arrow { color: var(--lumi-lav); }
+
+/* Library list (player mode sidebar) */
+.lib-label { color: var(--lumi-lav); }
+.lib-fold::before { color: var(--lumi-violet); }
+.lib-item { transition: background-color var(--lumi-t), color var(--lumi-t), border-color var(--lumi-t); }
+.lib-item:hover { background: rgba(31, 242, 212, .06); border-left-color: rgba(31, 242, 212, .5); }
+.lib-item.on {
+  background: linear-gradient(90deg, rgba(154, 63, 230, .3), transparent);
+  border-left-color: var(--lumi-lav);
+  text-shadow: 0 0 10px rgba(180, 76, 255, .45);
+}
+.lib-item em { color: var(--lumi-teal); opacity: .7; }
+.lib-on.on::after { background: var(--lumi-teal); box-shadow: 0 0 6px var(--lumi-teal); }
+.lib-mini:hover { color: var(--lumi-teal); }
+
+
+/* ── 4. Search & inputs ─────────────────────────────────────── */
+input[type=text], input[type=search], input[type=number], input[type=password], select, textarea {
+  background: rgba(5, 3, 8, .8) !important;
+  border-color: var(--lumi-edge) !important;
+  transition: border-color var(--lumi-t), box-shadow var(--lumi-t);
+}
+input::placeholder, textarea::placeholder { color: #6F6390; }
+input:focus, select:focus, textarea:focus {
+  border-color: var(--lumi-lav) !important;
+  box-shadow: 0 0 0 3px rgba(154, 63, 230, .18), 0 0 18px rgba(31, 242, 212, .18);
+}
+.searchbar { border-radius: 14px; border-color: var(--lumi-edge); }
+.searchbar input { border-radius: 999px; }
+.lib-q { border-radius: 999px !important; padding-left: 12px !important; }
+
+/* ── 5. Buttons, chips ──────────────────────────────────────── */
+button.primary, .search-btn, .bar-inner .primary {
+  background: linear-gradient(135deg, var(--lumi-violet), var(--lumi-lav)) !important;
+  color: var(--lumi-ghost) !important; border-radius: 10px;
+  box-shadow: 0 0 16px rgba(154, 63, 230, .35);
+}
+button.primary:hover, .search-btn:hover:not(:disabled) {
+  box-shadow: 3px 3px 0 var(--lumi-teal), 0 0 26px rgba(180, 76, 255, .6) !important;
+  animation: lumi-glitch 300ms steps(2) 1;
+}
+button.ghost { border-color: var(--lumi-edge); transition: border-color var(--lumi-t), box-shadow var(--lumi-t), color var(--lumi-t); }
+button.ghost:hover { border-color: var(--lumi-lav); box-shadow: 0 0 14px rgba(154, 63, 230, .3); }
+.icon-btn { transition: border-color var(--lumi-t), color var(--lumi-t), box-shadow var(--lumi-t); }
+.icon-btn:hover { border-color: var(--lumi-teal); color: var(--lumi-teal); box-shadow: 0 0 12px rgba(31, 242, 212, .25); }
+.chip { border-color: var(--lumi-edge) !important; color: var(--lumi-lav) !important; }
+.chip:hover { border-color: var(--lumi-lav) !important; color: var(--lumi-ghost) !important; }
+.chip.active { background: var(--lumi-violet) !important; border-color: var(--lumi-lav) !important; color: var(--lumi-ghost) !important; box-shadow: 0 0 12px rgba(154, 63, 230, .4); }
+
+/* Nabbit marks "selected" with a white fill; Lumi uses a violet one */
+.dl-mode.on, .cv-mode.on, .mu-provider .seg.active, .theme-switch button.active, .vz-btn.on,
+.pk-item.on, .tm-srow.on, .cp-row.on, .pl-tool.on, .sh-presets .chip.active, .duration-badge, .thumb-dl {
+  background: linear-gradient(135deg, var(--lumi-violet), #7a2fd0) !important;
+  color: var(--lumi-ghost) !important; border-color: var(--lumi-lav) !important;
+}
+.thumb-menu button:hover, .rc-mi:hover:not(:disabled), .rc-mi:focus-visible,
+.play-btn:hover, .play-num:hover, button.rc-grip.file-play:hover, #sp-list .badge.file-play:hover {
+  background: var(--lumi-violet) !important; color: var(--lumi-ghost) !important; border-color: var(--lumi-lav) !important;
+}
+.pl-main, .tm-play, .ms-play {
+  background: radial-gradient(circle at 35% 30%, var(--lumi-lav), var(--lumi-violet) 70%) !important;
+  color: var(--lumi-ghost) !important; border-color: var(--lumi-lav) !important; box-shadow: 0 0 14px rgba(154, 63, 230, .5);
+}
+.pl-eq i, .ms-meter b, .bq-row.done .bq-bar b { background: linear-gradient(to top, var(--lumi-violet), var(--lumi-teal)) !important; }
+.caret { background: var(--lumi-teal) !important; box-shadow: 0 0 8px var(--lumi-teal); }
+#tip { background: var(--lumi-matter) !important; color: var(--lumi-ghost) !important; border-color: var(--lumi-lav) !important;
+  box-shadow: 0 0 16px rgba(154, 63, 230, .4) !important; border-radius: 6px; }
+.icon-btn, .side-foot button, .theme-switch { border-color: var(--lumi-edge) !important; }
+
+/* HUD tags on each tool page: teal status */
+.hud-tag { color: var(--lumi-lav); }
+.hud-tag .sys { color: var(--lumi-teal); text-shadow: 0 0 8px rgba(31, 242, 212, .5); }
+
+/* ── 6. Cards & search results ──────────────────────────────── */
+.video-card, .mu-album, .dl-options {
+  background: var(--lumi-glass) !important;
+  border-color: var(--lumi-edge) !important;
+  border-radius: 14px;
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .4);
+}
+.result {
+  background: var(--lumi-glass) !important; border-color: var(--lumi-edge) !important; border-radius: 10px;
+  transition: border-color var(--lumi-t), box-shadow var(--lumi-t), transform var(--lumi-t) !important;
+}
+.result:hover, .result:focus-visible { border-color: var(--lumi-lav) !important; box-shadow: 0 0 18px rgba(154, 63, 230, .28); }
+.result.active { background: linear-gradient(90deg, rgba(154, 63, 230, .45), rgba(154, 63, 230, .12)) !important; color: var(--lumi-ghost) !important; border-color: var(--lumi-lav) !important; }
+.result.active .r-sub, .result.active .artist-link, .result.active .album-link { color: var(--lumi-ghost) !important; }
+.notice { background: rgba(154, 63, 230, .1); border-color: var(--lumi-edge-hi); }
+.drop { border-color: var(--lumi-edge); }
+.drop.over { border-color: var(--lumi-teal); background: rgba(31, 242, 212, .06); box-shadow: 0 0 20px rgba(31, 242, 212, .2) inset; }
+
+/* ── 7. Player: header, track list ──────────────────────────── */
+.lp-head { border-bottom: 1px solid var(--lumi-edge) !important; background: rgba(5, 3, 8, .5); }
+.lp-title { color: var(--lumi-ghost); text-shadow: 0 0 16px rgba(180, 76, 255, .4); }
+.lp-tr { transition: background-color 150ms ease, box-shadow 150ms ease; }
+.lp-tr:hover { background: rgba(154, 63, 230, .1); }
+.lp-tr.sel, .lp-tr:focus-visible { background: rgba(154, 63, 230, .22); box-shadow: inset 2px 0 0 var(--lumi-lav); }
+.lp-tr .d { color: var(--lumi-lav); opacity: .8; }
+
+/* Currently playing track: teal rail + pulsing ▶ */
+.lp-tr.now { background: linear-gradient(90deg, rgba(31, 242, 212, .14), rgba(154, 63, 230, .08) 60%, transparent) !important; box-shadow: inset 2px 0 0 var(--lumi-teal); }
+.lp-tr.now .t { color: var(--lumi-ghost); text-shadow: 0 0 10px rgba(31, 242, 212, .35); }
+.lp-tr.now .n::before { color: var(--lumi-teal) !important; text-shadow: 0 0 6px var(--lumi-teal); animation: lumi-blink 1.6s ease-in-out infinite; }
+
+/* Favourites: pink stars */
+.lp-star.on { color: var(--lumi-pink) !important; text-shadow: 0 0 6px rgba(240, 120, 213, .7); }
+.lp-star:hover { color: var(--lumi-pink); }
+
+/* Playlist drag markers */
+.lp-tr.pl.drop-before { box-shadow: inset 0 2px 0 var(--lumi-teal); }
+.lp-tr.pl.drop-after  { box-shadow: inset 0 -2px 0 var(--lumi-teal); }
+
+/* Album covers in the library */
+.lp-acover, .lp-gcover, .lp-tracks.lp-pl .lp-tr .art {
+  border-color: var(--lumi-edge) !important;
+  transition: box-shadow var(--lumi-t), border-color var(--lumi-t), transform var(--lumi-t);
+}
+.lp-acover:hover, .lp-gtile:hover .lp-gcover {
+  border-color: var(--lumi-lav) !important;
+  box-shadow: 0 0 22px rgba(154, 63, 230, .4);
+  transform: translateY(-2px);
+}
+.lp-acover, .lp-cover, .lp-mini, .lp-bar-art {
+  background-image: linear-gradient(140deg, hsl(var(--hue, 270) 55% 24%), #050308 75%);
+}
+
+/* ── 8. Now Playing panel ───────────────────────────────────── */
+.lp-now {
+  background: linear-gradient(180deg, rgba(33, 22, 49, .82), rgba(5, 3, 8, .9)) !important;
+  border-left: 1px solid var(--lumi-edge) !important;
+}
+.lp-cover {
+  border-color: var(--lumi-edge-hi) !important;
+  box-shadow: 0 0 0 1px rgba(31, 242, 212, .12), 0 18px 50px rgba(0, 0, 0, .55), 0 0 50px rgba(154, 63, 230, .3);
+  transition: box-shadow 400ms ease;
+}
+body:has(.lp-bar.playing) .lp-cover:not(.video):not(.loop) { animation: lumi-cover 3.2s ease-in-out infinite; }
+.lp-np-title { font-family: var(--display); font-weight: 400; font-size: 14px; letter-spacing: .05em; text-transform: uppercase; color: var(--lumi-ghost); text-shadow: 0 0 14px rgba(180, 76, 255, .45); }
+.lp-np-title:hover { animation: lumi-glitch 300ms steps(2) 1; }
+.lp-np-artist { color: var(--lumi-lav) !important; letter-spacing: .02em; }
+.lp-np-fmt { color: var(--lumi-teal); font-family: var(--pixel); }
+.lp-np-tt::before {
+  content: "idle"; display: block; margin-bottom: 3px;
+  font: 10px var(--pixel); letter-spacing: .04em; color: var(--muted);
+}
+body:has(.lp-bar.playing) .lp-np-tt::before {
+  content: "now playing"; color: var(--lumi-teal);
+  text-shadow: 0 0 8px rgba(31, 242, 212, .6); animation: lumi-blink 2.4s ease-in-out infinite;
+}
+.lp-np-alt:hover, .lp-np-alt[aria-expanded="true"] { border-color: var(--lumi-teal); color: var(--lumi-teal); }
+
+/* ── 9. Player bar (bottom) ─────────────────────────────────── */
+.lp-bar {
+  background: linear-gradient(180deg, rgba(10, 5, 20, .92), rgba(5, 3, 8, .96)) !important;
+  border-top: 1px solid var(--lumi-edge-hi) !important;
+  box-shadow: 0 -1px 0 rgba(31, 242, 212, .1), 0 -10px 30px rgba(154, 63, 230, .12);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+}
+.lp-bar-art { border-right: 1px solid var(--lumi-edge); }
+.lp-bar-meta > span:not(.lp-np-rate) { color: var(--lumi-lav); }
+.lp-bar-state { color: var(--lumi-teal); }
+.lp-bar-state.err { color: var(--lumi-pink); }
+
+/* Transport icons */
+.lp-ico { transition: color var(--lumi-t), filter var(--lumi-t), transform 120ms ease; }
+.lp-ico:hover { color: var(--lumi-teal); filter: drop-shadow(0 0 5px rgba(31, 242, 212, .7)); }
+.lp-ico:active { transform: scale(.92); }
+.lp-ico.on { color: var(--lumi-lav) !important; filter: drop-shadow(0 0 5px rgba(180, 76, 255, .8)); }
+
+/* Big play / pause: glowing violet orb, pulsing while playing */
+.lp-ico.big {
+  border-radius: 50%; color: var(--lumi-ghost);
+  background: radial-gradient(circle at 35% 30%, var(--lumi-lav), var(--lumi-violet) 70%);
+  box-shadow: 0 0 0 1px rgba(244, 239, 255, .18), 0 0 18px rgba(154, 63, 230, .55);
+}
+.lp-ico.big:hover { color: var(--lumi-ghost); filter: none; box-shadow: 0 0 0 1px rgba(31, 242, 212, .6), 0 0 26px rgba(180, 76, 255, .8); }
+.lp-bar.playing .lp-ico.big { animation: lumi-pulse 2.2s ease-in-out infinite; }
+
+/* Waveform seek bar: Nabbit draws it with --red (played) and --muted (to come).
+   A teal glow under it marks the playhead area. */
+.lp-wave canvas { filter: drop-shadow(0 0 3px rgba(154, 63, 230, .6)); }
+.lp-wave:hover canvas { filter: drop-shadow(0 0 5px rgba(31, 242, 212, .55)); }
+.lp-osc { border-color: var(--lumi-edge) !important; background: rgba(5, 3, 8, .7) !important; }
+
+/* Toast */
+.lp-toast { border-color: var(--lumi-lav) !important; background: var(--lumi-matter) !important; box-shadow: 0 0 18px rgba(154, 63, 230, .35); border-radius: 8px; }
+
+/* ── 10. Downloads / job queue ──────────────────────────────── */
+.side-jobs { border-top-color: var(--lumi-edge); }
+.jobs-count.busy { background: var(--lumi-violet); color: var(--lumi-ghost); box-shadow: 0 0 10px rgba(154, 63, 230, .6); animation: lumi-blink 1.8s ease-in-out infinite; }
+.job { background: rgba(5, 3, 8, .7); border-color: var(--lumi-edge); }
+.bar { background: var(--lumi-shadow); }
+.bar > div { background: linear-gradient(90deg, var(--lumi-violet), var(--lumi-lav)) !important; box-shadow: 0 0 8px var(--lumi-violet); }
+.job.ok { border-color: rgba(31, 242, 212, .45); }
+.job.ok .bar > div { background: var(--lumi-teal) !important; box-shadow: 0 0 8px var(--lumi-teal); }
+.job.err { border-color: rgba(240, 120, 213, .5); }
+
+/* ── 11. Settings presets (keep the chosen one readable) ────── */
+.st-preset.on { border-color: var(--lumi-lav); box-shadow: inset 0 0 0 1px var(--lumi-lav); }
+
+/* ── 12. Animations ─────────────────────────────────────────── */
+@keyframes lumi-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(244, 239, 255, .18), 0 0 16px rgba(154, 63, 230, .5); }
+  50%      { box-shadow: 0 0 0 1px rgba(244, 239, 255, .3),  0 0 30px rgba(180, 76, 255, .85); }
+}
+@keyframes lumi-cover {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(31, 242, 212, .12), 0 18px 50px rgba(0, 0, 0, .55), 0 0 40px rgba(154, 63, 230, .25); }
+  50%      { box-shadow: 0 0 0 1px rgba(31, 242, 212, .3),  0 18px 50px rgba(0, 0, 0, .55), 0 0 70px rgba(180, 76, 255, .45); }
+}
+@keyframes lumi-blink { 0%, 100% { opacity: .9; } 50% { opacity: .45; } }
+@keyframes lumi-glitch {
+  0%   { text-shadow: -1px 0 var(--lumi-pink), 1px 0 var(--lumi-teal); transform: translateX(0); }
+  33%  { text-shadow: 1px 0 var(--lumi-pink), -1px 0 var(--lumi-teal); transform: translateX(1px); }
+  66%  { text-shadow: -1px 0 var(--lumi-teal), 1px 0 var(--lumi-pink); transform: translateX(-1px); }
+  100% { text-shadow: none; transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-duration: 1ms !important; }
+}
+
+/* ── 13. Player header buttons (play all, shuffle, view) ────── */
+.lp-hbtn { border-color: var(--lumi-edge-hi) !important; color: var(--lumi-lav) !important; border-radius: 6px;
+  transition: background-color var(--lumi-t), color var(--lumi-t), box-shadow var(--lumi-t); }
+.lp-hbtn:hover, .lp-hbtn.on, #lp-playall {
+  background: linear-gradient(135deg, var(--lumi-violet), var(--lumi-lav)) !important;
+  color: var(--lumi-ghost) !important; box-shadow: 0 0 12px rgba(154, 63, 230, .45);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   v2 — the overlay pack's ".exe window" look
+   ═══════════════════════════════════════════════════════════════ */
+:root {
+  --lumi-grad: linear-gradient(135deg, #b44cff, #1ff2d4);
+  --lumi-grad-x: linear-gradient(90deg, #b44cff, #1ff2d4);
+}
+
+/* App title bar = an .exe window title bar: purple → teal wash, teal square */
+.titlebar {
+  background: linear-gradient(90deg, rgba(180, 76, 255, .55), rgba(31, 242, 212, .16)) , #0b0614 !important;
+  border-bottom: 2px solid rgba(180, 76, 255, .55) !important;
+  color: var(--lumi-ghost) !important; font-family: var(--pixel);
+}
+.titlebar::before { content: ""; flex: none; width: 10px; height: 10px; background: var(--lumi-teal); box-shadow: 0 0 10px var(--lumi-teal); }
+.titlebar .tb-ticks { opacity: .18; }
+
+/* Gradient border (inside stays see-through), reusable on frames */
+.video-card::before, .lp-now::after, .searchbar::before {
+  content: ""; position: absolute; inset: 0; padding: 2px; pointer-events: none; z-index: 3; border-radius: inherit;
+  background: var(--lumi-grad);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+}
+.video-card, .searchbar { position: relative; border-color: transparent !important; box-shadow: 0 0 26px rgba(180, 76, 255, .28), 0 0 60px rgba(31, 242, 212, .08) !important; }
+.searchbar { border-radius: 0 !important; }
+.video-card { border-radius: 0 !important; }
+
+/* Now Playing panel as "now_playing.exe" */
+.lp-now { border-left: 0 !important; box-shadow: 0 0 26px rgba(180, 76, 255, .25); }
+.lp-now::after { z-index: 2; }
+.lp-now::before {
+  content: "■ now_playing.exe                              _   □   ×";
+  display: block; flex: none; height: 30px; line-height: 30px; padding: 0 12px; position: relative; z-index: 2;
+  white-space: pre; overflow: hidden; text-overflow: clip;
+  font: 12px/1 var(--pixel); color: var(--lumi-ghost);
+  display: flex; align-items: center;
+  background: linear-gradient(90deg, rgba(180, 76, 255, .55), rgba(31, 242, 212, .18));
+  border-bottom: 2px solid rgba(180, 76, 255, .55);
+}
+
+/* Album art: teal corner ticks, as on the overlay windows */
+.lp-cover { border-radius: 0 !important; overflow: visible !important; }
+.lp-cover::before, .lp-cover::after {
+  content: ""; position: absolute; width: 22px; height: 22px; bottom: -5px; z-index: 4; pointer-events: none;
+  border-bottom: 3px solid var(--lumi-teal); filter: drop-shadow(0 0 6px rgba(31, 242, 212, .6));
+}
+.lp-cover::before { left: -5px; border-left: 3px solid var(--lumi-teal); }
+.lp-cover::after { right: -5px; border-right: 3px solid var(--lumi-teal); }
+.lp-cover.video::before, .lp-cover.video::after, .lp-cover.loop::before, .lp-cover.loop::after { display: none; }
+
+/* Song title: pack wordmark style (bold, tight); artist in teal mono */
+.lp-np-title { font-weight: 700 !important; font-size: 17px !important; letter-spacing: -.01em !important; text-transform: none !important; }
+.lp-np-artist { font-family: var(--pixel); color: var(--lumi-teal) !important; text-shadow: 0 0 10px rgba(31, 242, 212, .35); }
+
+/* Big headings: purple → teal gradient text like "no signal" */
+.lp-title, main h1 {
+  background: var(--lumi-grad-x); -webkit-background-clip: text; background-clip: text; color: transparent !important;
+  text-shadow: none !important; filter: drop-shadow(0 0 10px rgba(180, 76, 255, .35));
+}
+
+/* Chamfered buttons (top-right + bottom-left corners cut) */
+button.primary, .search-btn, .bar-inner .primary, .chip, .dl-mode, .cv-mode {
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
+  border-radius: 0 !important;
+}
+button.primary, .search-btn, .bar-inner .primary { background: var(--lumi-grad-x) !important; color: #050308 !important; font-weight: 700; }
+button.primary:hover, .search-btn:hover:not(:disabled) { transform: none !important; filter: brightness(1.12); box-shadow: none !important; }
+
+/* Segmented progress bars (downloads, jobs) */
+.bar { height: 10px !important; padding: 2px; border: 1px solid rgba(180, 76, 255, .6); background: rgba(5, 3, 8, .8) !important; border-radius: 0 !important; }
+.bar > div {
+  background: var(--lumi-grad-x) !important;
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 9px);
+          mask: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 9px);
+  box-shadow: none !important; filter: drop-shadow(0 0 4px rgba(31, 242, 212, .6));
+}
+
+/* Blinking teal block cursor */
+.caret { width: .55em !important; background: var(--lumi-teal) !important; box-shadow: 0 0 10px var(--lumi-teal); animation: lumi-cursor 1s steps(1) infinite !important; }
+@keyframes lumi-cursor { 50% { opacity: 0; } }
+
+/* Equalizer bars in the sidebar: purple → teal, like the now-playing widget */
+.mode-eq i { background: linear-gradient(0deg, #b44cff, #1ff2d4) !important; box-shadow: 0 0 6px rgba(31, 242, 212, .5); }
+
+/* Player bar: gradient top edge */
+.lp-bar { border-top: 0 !important; }
+.lp-bar::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--lumi-grad-x); box-shadow: 0 0 12px rgba(180, 76, 255, .6); pointer-events: none; }
+
+/* Panels: sharper corners like the overlay windows */
+.result, .job, .lp-toast, #tip, .lp-hbtn, .searchbar input, .lib-q { border-radius: 0 !important; }
+
+/* CRT vignette at the window edges */
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: 2147482999; pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, .45) 100%);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   v3 — VOID//PROTOCOL
+   Purple is Lumi. Teal is the system's activity. Black is the void.
+   Rules below override v1/v2 where the VOID//PROTOCOL brief differs.
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Colour roles ───────────────────────────────────────────────
+   --red is Nabbit's "active" colour (played waveform, volume, toggles,
+   active markers), so it becomes teal here. Favourites stay pink.  */
+:root {
+  --lumi-void:   #050308;
+  --lumi-panel:  #0b0614;
+  --lumi-purple: #b44cff;
+  --lumi-teal:   #1ff2d4;
+  --lumi-ink:    #f3eeff;
+  --lumi-lav:    #8e82ad;
+  --lumi-pink:   #F078D5;
+
+  --bg:           #050308 !important;
+  --panel:        rgba(11, 6, 20, .88) !important;
+  --panel-2:      #140a24 !important;
+  --text:         #f3eeff !important;
+  --muted:        #8e82ad !important;
+  --accent:       #b44cff !important;
+  --on-accent:    #050308 !important;
+  --red:          #1ff2d4 !important;
+  --on-red:       #050308 !important;
+  --ok:           #1ff2d4 !important;
+  --err:          #F078D5 !important;
+
+}
+
+/* Michroma has a single weight: no fake bold on display text */
+.lp-title, main h1, .lp-np-title { font-weight: 400 !important; }
+.lp-np-title { font-size: 14px !important; letter-spacing: .02em !important; }
+
+/* ── Soft purple glow in the middle of the main area ─────────── */
+.lp-main, body:not(.mode-player) main { position: relative; isolation: isolate; }
+.lp-main::before, body:not(.mode-player) main::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse 34% 46% at 50% 62%, rgba(180, 76, 255, .12), transparent 70%);
+  transition: opacity 600ms ease; opacity: .8;
+}
+body:has(.lp-bar.playing) .lp-main::before { opacity: 1; }
+
+/* Keep track rows see-through so she shows, but give text a soft backing */
+.lp-list, .lp-home { background: transparent !important; }
+.lp-cols { background: rgba(11, 6, 20, .7); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+
+/* ── Sidebar & navigation ───────────────────────────────────── */
+.sidebar { background: linear-gradient(180deg, rgba(11, 6, 20, .95), rgba(5, 3, 8, .95)) !important; border-right: 1px solid rgba(180, 76, 255, .35) !important; }
+.tab { color: var(--lumi-lav) !important; }
+.tab:hover { background: rgba(180, 76, 255, .12) !important; box-shadow: none !important; color: var(--lumi-ink) !important; }
+.tab.active {
+  background: linear-gradient(90deg, rgba(180, 76, 255, .34), rgba(180, 76, 255, .06)) !important;
+  box-shadow: inset 2px 0 0 var(--lumi-teal) !important; color: var(--lumi-ink) !important;
+}
+.side-label { color: var(--lumi-lav) !important; }
+
+/* Toolbox / Player: a segmented control */
+.mode-switch { display: flex; gap: 0; border: 1px solid rgba(180, 76, 255, .4); padding: 2px; border-bottom-width: 1px !important; }
+.mode-switch button { flex: 1; margin: 0 !important; border: 0 !important; height: 24px; color: var(--lumi-lav) !important; text-shadow: none !important; }
+.mode-switch button:hover { background: rgba(180, 76, 255, .12); color: var(--lumi-ink) !important; }
+.mode-switch button.on { background: linear-gradient(90deg, rgba(180, 76, 255, .55), rgba(31, 242, 212, .28)); color: var(--lumi-ink) !important; }
+
+/* Library */
+.lib-side::before { content: "library_database"; display: block; padding: 2px 4px 6px; font: 8px var(--pixel); letter-spacing: .08em; color: var(--lumi-lav); opacity: .7; }
+.lib-label { color: var(--lumi-teal) !important; }
+.lib-fold::before { color: var(--lumi-teal) !important; }
+.lib-q { border: 1px solid rgba(180, 76, 255, .45) !important; border-radius: 0 !important; font-family: var(--mono) !important; }
+.lib-q:focus { border-color: var(--lumi-teal) !important; box-shadow: 0 0 12px rgba(31, 242, 212, .25) !important; }
+.lib-item:hover { background: rgba(180, 76, 255, .12) !important; border-left-color: transparent !important; }
+.lib-item.on {
+  background: linear-gradient(90deg, rgba(180, 76, 255, .28), rgba(180, 76, 255, .05)) !important;
+  border-left-color: var(--lumi-teal) !important;
+  box-shadow: inset 0 0 0 1px rgba(180, 76, 255, .35); text-shadow: none !important;
+}
+.lib-item em { color: var(--lumi-lav) !important; }
+
+
+/* ── Main content ──────────────────────────────────────────── */
+.lp-head::after { content: "player_module"; flex: none; margin-left: 8px; font: 8px var(--pixel); letter-spacing: .08em; color: var(--lumi-lav); opacity: .7; }
+.hud-tag .sys { color: var(--lumi-teal) !important; }
+input:focus, select:focus, textarea:focus { border-color: var(--lumi-teal) !important; box-shadow: 0 0 0 2px rgba(31, 242, 212, .15), 0 0 14px rgba(31, 242, 212, .2) !important; }
+
+/* Results & cards: purple hover glow, nothing dramatic */
+.result:hover, .result:focus-visible { transform: none !important; }
+.video-card:hover { box-shadow: 0 0 30px rgba(180, 76, 255, .35), 0 0 60px rgba(31, 242, 212, .08) !important; }
+
+/* ── Track list ────────────────────────────────────────────── */
+.lp-tr { border-bottom: 1px solid rgba(180, 76, 255, .08); }
+.lp-tr:hover { background: rgba(180, 76, 255, .12) !important; }
+.lp-tr.sel, .lp-tr:focus-visible { background: rgba(180, 76, 255, .2) !important; box-shadow: inset 2px 0 0 var(--lumi-purple) !important; }
+.lp-tr.now { background: linear-gradient(90deg, rgba(180, 76, 255, .26), rgba(180, 76, 255, .04) 70%) !important; box-shadow: inset 2px 0 0 var(--lumi-teal) !important; }
+.lp-tr.now .t { color: var(--lumi-teal) !important; text-shadow: 0 0 8px rgba(31, 242, 212, .3) !important; }
+.lp-tr .d { color: var(--lumi-lav) !important; }
+.lp-gtile:hover .lp-gcover { transform: translateY(-2px); }
+
+/* ── Now Playing ───────────────────────────────────────────── */
+.lp-now { transition: box-shadow 300ms ease, background 300ms ease; }
+body:has(.lp-bar.playing) .lp-now { box-shadow: 0 0 34px rgba(180, 76, 255, .32), 0 0 60px rgba(31, 242, 212, .08); }
+.lp-now::before {
+  content: "■ now_playing.exe" !important; color: var(--lumi-ink);
+  background-image: url("img/winctl.svg"), linear-gradient(90deg, rgba(180, 76, 255, .55), rgba(31, 242, 212, .18)) !important;
+  background-repeat: no-repeat; background-position: right 12px center, 0 0; background-size: 52px 11px, 100% 100%;
+}
+.lp-cover { border: 1px solid rgba(180, 76, 255, .55) !important; }
+.lp-np-artist, .lp-np-fmt, #lp-np-plays, .lp-np-dj { color: var(--lumi-lav) !important; text-shadow: none !important; }
+.lp-np-tt::before { font-family: var(--pixel) !important; font-size: 8px !important; color: var(--lumi-lav) !important; text-shadow: none !important; animation: none !important; }
+body:has(.lp-bar.playing) .lp-np-tt::before { content: "now playing · signal established" !important; color: var(--lumi-teal) !important; }
+
+/* Lyrics: soft teal on the current line */
+.lp-ly { color: var(--lumi-lav); }
+.lp-ly.on { color: var(--lumi-teal) !important; font-weight: 400 !important; text-shadow: 0 0 10px rgba(31, 242, 212, .35); }
+
+/* Up next */
+.lp-un { border-top-color: rgba(180, 76, 255, .3) !important; }
+.lp-upnext li:hover { background: rgba(180, 76, 255, .12); }
+.lp-upnext li.now { background: rgba(31, 242, 212, .08) !important; box-shadow: inset 2px 0 0 var(--lumi-teal); }
+.lp-upnext li.now b, .lp-upnext li.now .lp-un-i { color: var(--lumi-teal) !important; }
+
+/* ── Playback bar ──────────────────────────────────────────── */
+.lp-bar { transition: box-shadow 300ms ease; }
+body:has(.lp-bar.playing) .lp-bar, .lp-bar.playing {
+  box-shadow: 0 -1px 0 rgba(31, 242, 212, .2), 0 -14px 40px rgba(31, 242, 212, .1) !important;
+}
+.lp-bar.playing::before { animation: lumi-signal 2.6s ease-in-out infinite; }
+.lp-bar-meta > span:not(.lp-np-rate), .lp-bar-state { color: var(--lumi-lav) !important; }
+.lp-bar-state.err { color: var(--lumi-pink) !important; }
+.lp-ico { color: var(--lumi-lav) !important; }
+.lp-ico:hover { color: var(--lumi-teal) !important; }
+.lp-ico.on { color: var(--lumi-teal) !important; filter: drop-shadow(0 0 5px rgba(31, 242, 212, .7)) !important; }
+.lp-ico.big {
+  color: #050308 !important;
+  background: linear-gradient(135deg, var(--lumi-purple), var(--lumi-teal)) !important;
+  box-shadow: 0 0 0 1px rgba(243, 238, 255, .15), 0 0 16px rgba(180, 76, 255, .45) !important;
+}
+.lp-ico.big:hover { color: #050308 !important; }
+.lp-bar.playing .lp-ico.big { animation: lumi-teal-pulse 2.4s ease-in-out infinite !important; }
+/* Waveform: played = teal (from --red), unplayed = lavender (from --muted) */
+.lp-wave canvas { filter: drop-shadow(0 0 2px rgba(31, 242, 212, .35)) !important; }
+
+/* ── Progress & status ─────────────────────────────────────── */
+.job.err .job-status { color: var(--lumi-pink) !important; }
+.job .job-status { color: var(--lumi-lav); }
+.job.ok .job-status { color: var(--lumi-teal) !important; }
+
+/* Favourites stay pink, sparingly */
+.lp-star.on, #lp-np-heart.on, #lp-bar-heart.on { color: var(--lumi-pink) !important; }
+
+/* ── Animations ────────────────────────────────────────────── */
+@keyframes lumi-teal-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(243, 238, 255, .15), 0 0 14px rgba(180, 76, 255, .4); }
+  50%      { box-shadow: 0 0 0 1px rgba(31, 242, 212, .4),  0 0 24px rgba(31, 242, 212, .5); }
+}
+@keyframes lumi-signal { 0%, 100% { opacity: .75; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-duration: 1ms !important; }
+}
+
+/* ── Space: moving layers with parallax ─────────────────────────
+   Back to front: nebula + planet (slow drift), far stars (slow),
+   near stars (faster), twinkles and shooting stars (self-animated).
+   All sit behind the interface; the panels stay solid enough to read. */
+html { background: #050308 !important; }
+body { background: transparent !important; }
+html::before, html::after, body::before {
+  content: ""; position: fixed; pointer-events: none; will-change: transform;
+}
+/* 1 · nebula, planet, twinkles, shooting stars */
+html::before {
+  inset: -6%; z-index: -3;
+  background:
+    url("img/sky-motion.svg") center / cover no-repeat,
+    url("img/nebula.svg") center / cover no-repeat;
+  animation: lumi-nebula 70s ease-in-out infinite alternate;
+}
+/* 2 · far stars */
+html::after {
+  top: 0; left: 0; width: calc(100vw + 800px); height: calc(100vh + 800px); z-index: -2;
+  background: url("img/stars-far.svg") 0 0 / 800px 800px repeat;
+  animation: lumi-drift 360s linear infinite;
+}
+/* 3 · near stars (moves about three times faster: parallax) */
+body::before {
+  inset: auto; top: 0; left: 0; width: calc(100vw + 800px); height: calc(100vh + 800px); z-index: -1;
+  background: url("img/stars-near.svg") 0 0 / 800px 800px repeat !important;
+  animation: lumi-drift 120s linear infinite;
+}
+/* Vignette moves onto the scanline overlay */
+body::after {
+  background: url("img/scanlines.svg"), radial-gradient(ellipse at center, transparent 62%, rgba(0, 0, 0, .55) 100%) !important;
+  opacity: .6 !important;
+}
+@keyframes lumi-drift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-800px, -800px, 0); } }
+@keyframes lumi-nebula {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  50%  { transform: translate3d(-1.5%, 1%, 0) scale(1.04); }
+  100% { transform: translate3d(1%, -1.2%, 0) scale(1.02); }
+}
+
+/* Let more of the sky through the main area and Now Playing */
+.lp-now { background: linear-gradient(180deg, rgba(26, 13, 44, .72), rgba(5, 3, 8, .82)) !important; }
+.lp-head { background: rgba(5, 3, 8, .35) !important; }
+
+/* ═══════════════════════════════════════════════════════════════
+   Cursors — Lumi set (arrow, pointer, text)
+   Works with Nabbit's cursor setting: whichever custom cursor you
+   pick in Settings → Appearance → Cursor, this theme swaps in its own
+   pictures. With the cursor set to the system one, the rules below
+   (html:not(.cur-on)) put them on anyway.
+   ═══════════════════════════════════════════════════════════════ */
+:root {
+  --cur-def: url("cursors/arrow.svg") 3 2, default !important;
+  --cur-ptr: url("cursors/pointer.svg") 3 2, pointer !important;
+  --lumi-cur-text: url("cursors/text.svg") 16 16, text;
+}
+/* Text boxes: teal I-beam (same selectors as Nabbit's own rule, so this one wins) */
+html.cur-on input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=button]):not([type=submit]),
+html.cur-on textarea, html.cur-on [contenteditable=true] { cursor: var(--lumi-cur-text) !important; }
+
+/* System cursor chosen in Nabbit: still use the Lumi set */
+html:not(.cur-on), html:not(.cur-on) body, html:not(.cur-on) body *:not(#nabbit-pet):not(.lp-vinyl) { cursor: var(--cur-def); }
+html:not(.cur-on) :is(a[href], button:not(:disabled), [role=button], [role=tab], [role=option], [role=menuitem], [role=menuitemradio],
+  [role=radio], [role=link], label, select, summary, input[type=checkbox], input[type=radio], input[type=range], input[type=color],
+  .link-btn, .ap-song, .lp-tr, .ap-tile, .chip, .seg, .lib-item, .rl-song, .apn-song),
+html:not(.cur-on) :is(a[href], button:not(:disabled), [role=button], [role=tab], [role=option], label, summary, .lp-tr, .lib-item, .chip) * { cursor: var(--cur-ptr); }
+html:not(.cur-on) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=button]):not([type=submit]), textarea, [contenteditable=true]) { cursor: var(--lumi-cur-text); }

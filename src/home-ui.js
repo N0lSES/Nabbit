@@ -66,6 +66,17 @@
   // Spotify: songs, albums and playlists from its catalogue (its Web API; see main.js spotify-search).
   if (api.spotifySearch) PROVIDERS.spotify.search = (q) => api.spotifySearch(q);
   const TABS = [['home', 'Nabbit Home'], ['local', 'Local Files'], ['youtube', 'YouTube Music'], ['soundcloud', 'SoundCloud'], ['spotify', 'Spotify'], ['server', 'My server'], ['discover', 'Nabbit Holes']];
+  // Each tab is a symbol; its name shows on hover (and is what screen readers say).
+  const TAB_IMG = new Set(['youtube', 'soundcloud', 'spotify', 'discover']);
+  const TAB_ICON = {
+    home: '<path class="fill" d="M12 3.2 2.6 11.3h2.9V20.5h5v-5.2h3v5.2h5v-9.2h2.9z"/>',
+    local: '<path class="fill" d="M2.5 5.5h6.8l2 2.5h10.2v11.5h-19z"/>',
+    youtube: '<circle cx="12" cy="12" r="9"/><path class="fill" d="M10 8.5v7l6-3.5z"/>',
+    soundcloud: '<path d="M7 18.5h10.5a3.8 3.8 0 0 0 .3-7.6A6 6 0 0 0 6.3 12 3.3 3.3 0 0 0 7 18.5z"/>',
+    spotify: '<circle cx="12" cy="12" r="9"/><path d="M8 14.5v-3M11 16V8M14 15v-5M17 13.5v-2"/>',
+    server: '<path class="fill" fill-rule="evenodd" d="M5.5 4h13A1.5 1.5 0 0 1 20 5.5v4a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 9.5v-4A1.5 1.5 0 0 1 5.5 4zm1.6 2.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zM5.5 13h13a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-4A1.5 1.5 0 0 1 5.5 13zm1.6 2.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/>',
+    discover: '<ellipse cx="12" cy="14" rx="9" ry="4.5"/><ellipse cx="12" cy="14.6" rx="5.5" ry="2.5"/><ellipse class="fill" cx="12" cy="15" rx="2" ry=".9"/>',
+  };
   const isSrv = (u) => String(u || '').startsWith('nabbit-server://');
   const whereOf = (v) => (v === 'server' ? 'your server' : v === 'soundcloud' ? 'SoundCloud' : v === 'spotify' ? 'Spotify' : 'YouTube Music');
   let source = 'home';
@@ -76,7 +87,10 @@
 
   const seg = $('lp-prov');
   for (const [v, label] of TABS) {
-    const b = h('button', { type: 'button', className: 'chip', textContent: label });
+    const b = h('button', { type: 'button', className: 'chip lp-prov-i', title: label });
+    b.setAttribute('aria-label', label);
+    // (YouTube Music, SoundCloud, Spotify and Nabbit Holes use your pictures in src/img, tinted like the rest.)
+    b.innerHTML = TAB_IMG.has(v) ? `<i class="lp-prov-m m-${v}" aria-hidden="true"></i>` : `<svg viewBox="0 0 24 24" aria-hidden="true">${TAB_ICON[v]}</svg>`;
     b.dataset.v = v;
     b.setAttribute('role', 'tab');
     b.onclick = () => setSource(v);
