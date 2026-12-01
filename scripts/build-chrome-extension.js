@@ -92,6 +92,13 @@ try {
     }
   })(TO, '');
   fs.mkdirSync(path.join(ROOT, 'dist'), { recursive: true });
-  writeZip(files, path.join(ROOT, 'dist', 'nabbit-chrome.zip'));
+  // (Beside it first, then put in its place: the old one may be held open for a moment.)
+  const out = path.join(ROOT, 'dist', 'nabbit-chrome.zip'), tmp = `${out}.${process.pid}.tmp`;
+  writeZip(files, tmp);
+  let moved = false;
+  for (let i = 0; i < 10 && !moved; i++) {
+    try { fs.rmSync(out, { force: true }); fs.renameSync(tmp, out); moved = true; } catch { const until = Date.now() + 500; while (Date.now() < until) { /* wait */ } }
+  }
+  if (!moved) { fs.rmSync(tmp, { force: true }); throw new Error(`${out} is in use`); }
   console.log(`Chrome extension v${m.version}: ${files.length} files → extension/chrome, dist/nabbit-chrome.zip`);
 } catch (e) { console.log(`Chrome extension v${m.version} → extension/chrome (no zip: ${e.message})`); }
