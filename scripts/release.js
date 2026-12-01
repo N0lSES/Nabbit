@@ -59,6 +59,18 @@ function main() {
     console.log(`[OK] Committed the changes as "Nabbit ${version}"`);
   }
   const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim() || 'main';
+  // Changes made on GitHub since (an edited README, say): brought in first, with yours on top. Nothing is
+  // ever overwritten there; if the two clash, it stops and says so.
+  run('git', ['fetch', 'origin'], { quiet: true, ok: true });
+  const behind = run('git', ['rev-list', '--count', `HEAD..origin/${branch}`], { quiet: true, ok: true });
+  if (behind.status === 0 && Number(behind.stdout.trim()) > 0) {
+    const r = run('git', ['pull', '--rebase', 'origin', branch], { quiet: true, ok: true });
+    if (r.status !== 0) {
+      run('git', ['rebase', '--abort'], { quiet: true, ok: true });
+      throw new Error(`GitHub has changes that clash with yours (the same lines edited in both). Nothing was pushed or released. Run "git pull --rebase origin ${branch}" here and sort out the files it lists, then build.bat release again.\n${(r.stderr || r.stdout || '').trim()}`);
+    }
+    console.log(`[OK] Brought in ${behind.stdout.trim()} change(s) from GitHub first`);
+  }
   run('git', ['push', '-u', 'origin', branch], { quiet: true });
   console.log(`[OK] Pushed ${branch}`);
 

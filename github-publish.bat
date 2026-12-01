@@ -23,6 +23,15 @@ git remote get-url origin >nul 2>nul
 if errorlevel 1 (
   gh repo create %NAME% %VIS% --source . --remote origin --push --description "Download, convert, trim and compress your media, all from one window." || goto :end
 ) else (
+  rem Changes made on GitHub since: brought in first, yours go on top, then pushed. Never forced.
+  git pull --rebase origin main
+  if errorlevel 1 (
+    git rebase --abort >nul 2>nul
+    echo.
+    echo GitHub has changes that clash with yours ^(the same lines edited in both^). Nothing was pushed.
+    echo Run "git pull --rebase origin main" here, fix the files it lists, then run this again.
+    goto :end
+  )
   git push -u origin main || goto :end
 )
 echo.
