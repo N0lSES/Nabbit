@@ -26,7 +26,10 @@ test('quick download → yt-dlp choices', () => {
   // SoundCloud: "Highest quality possible" falls back to the best original.
   assert.equal(Q.trackJob('https://soundcloud.com/a/b', Q.normalize('music', {})).post, null);
   const best = Q.trackJob('https://music.youtube.com/watch?v=x', Q.normalize('music', {}));
-  assert.equal(best.selector, 'download/ba[acodec=opus][abr>=96]/ba');
-  assert.equal(best.post.type, 'best');
+  assert.equal(best.selector, 'ba[acodec=opus]/ba[acodec=vorbis]/ba');
+  assert.deepEqual([best.post.type, best.post.ext], ['best', 'flac']);
+  const bm = Q.trackJob('https://youtu.be/x', Q.normalize('music', { format: 'best:mp3' })).post;
+  assert.deepEqual([bm.type, bm.ext], ['best', 'mp3']);
+  assert.equal(Q.trackJob('https://soundcloud.com/a/b', Q.normalize('music', { format: 'best:mp3' })).post.ext, 'mp3'); // elsewhere: plain MP3 convert
   assert.equal(Q.trackJob('u', Q.normalize('music', { format: 'orig:best' })).post, null);
 });

@@ -1,0 +1,10 @@
+# Nabbit's look server (see worker.js). Deploy: see README.md in this folder.
+name = "nabbit-look"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# Where the looks are kept. Make it once with:  npx wrangler kv namespace create LOOKS
+# then put the id it prints here.
+[[kv_namespaces]]
+binding = "LOOKS"
+id = "ab21e6aee99d4e95a739536d7b1dea09"

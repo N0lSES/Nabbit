@@ -44,6 +44,23 @@ function trackUrl(e, json) {
   return null;
 }
 
+// Whether a set is an album (its title is its songs' album) rather than a playlist: YouTube Music's
+// album playlists (OLAK5uy_…, "Album - …"), and SoundCloud sets whose tracks are nearly all by the
+// set's own artist. Likes, reposts, mixes and other people's playlists aren't.
+function isRealAlbum(json, entries, artist) {
+  const url = String(json.webpage_url || json.original_url || ''), id = String(json.id || '');
+  if (/soundcloud\.com\/[^/]+\/(likes|reposts|tracks|popular-tracks|stream|albums)\b/i.test(url) || /\(Likes\)$|^Likes\b/i.test(json.title || '')) return false;
+  if (/^RD|^LM$|^LL$|^WL$/.test(id) || /[?&]list=(RD|LM|LL|WL)/.test(url)) return false;
+  if (json.album || /^OLAK5uy_/.test(id) || /[?&]list=OLAK5uy_/.test(url) || /^(Album|Single|EP)\s+-\s+/i.test(json.title || '')) return true;
+  if (/soundcloud\.com\/[^/]+\/sets\//i.test(url)) {
+    const norm = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const a = norm(artist);
+    if (!a || !entries.length) return false;
+    return entries.filter((e) => norm(e.artist) === a).length / entries.length >= 0.8;
+  }
+  return false;
+}
+
 // Album / playlist (from `yt-dlp -J`, flat or full) → album view data.
 function albumInfo(json) {
   const raw = (json.entries || []).filter(Boolean);
@@ -55,6 +72,8 @@ function albumInfo(json) {
     title: e.title || e.track || `Track ${i + 1}`,
     artist: stripTopic(artistOf(e)),
     duration: Number(e.duration) || null,
+    // The track's own picture (a playlist's tracks aren't its cover).
+    thumbnail: (() => { const u = pickThumb(e.thumbnails) || e.thumbnail || null; return u && !isAvatar(u) ? u : isYouTubeId(e.id) ? `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg` : null; })(),
   }));
   const title = (json.album || json.title || 'Album').replace(/^(Album|Single|EP)\s+-\s+/i, '');
   // Cover: YouTube album tracks use the album cover as their video thumbnail (the playlist's own
@@ -69,10 +88,13 @@ function albumInfo(json) {
     || trackArt.find((u) => !isAvatar(u))
     || setArt || trackArt[0] || null;
   const year = json.release_year || (raw[0] && raw[0].release_year) || null;
+  const artist = stripTopic(json.album_artist || (Array.isArray(json.album_artists) && json.album_artists[0])
+    || artistOf(json) || entries.find((t) => t.artist)?.artist || null);
   return {
     title,
-    artist: stripTopic(json.album_artist || (Array.isArray(json.album_artists) && json.album_artists[0])
-      || artistOf(json) || entries.find((t) => t.artist)?.artist || null),
+    artist,
+    // A real album (its name is the songs' album), not a playlist, likes or a mix.
+    isAlbum: isRealAlbum(json, entries, artist),
     year: year ? String(year) : null, // (a playlist's modified date isn't a release year)
     thumbnail,
     count: entries.length,
@@ -94,13 +116,14 @@ const FULL_LISTING_ARGS = ['--yes-playlist', '--ignore-errors', '--ignore-no-for
   '--extractor-args', 'soundcloud:formats=none'];
 
 // ---------- Album format choice → yt-dlp format selector + step after downloading ----------
-// choice: 'best:flac' | 'orig:best' | 'orig:m4a' | 'orig:opus' | 'remux:aac' | 'remux:ogg' | 'convert:<ext>'
+// choice: 'best:flac' | 'best:mp3' | 'orig:best' | 'orig:m4a' | 'orig:opus' | 'remux:aac' | 'remux:ogg' | 'convert:<ext>'
 function albumFormat(choice) {
   const [kind, ext] = String(choice || 'orig:m4a').split(':');
   switch (`${kind}:${ext}`) {
-    // Highest quality possible: the original file when offered, else the best stream (Opus unless
-    // it's a low-bitrate one, like SoundCloud's 64 kbps), then FLAC (main.js: post type "best").
-    case 'best:flac': return { selector: 'download/ba[acodec=opus][abr>=96]/ba', post: { type: 'best' } };
+    // Highest quality possible: the stream "OGG (remux)" uses (YouTube's Opus, 48 kHz), converted to
+    // FLAC or MP3 320 kbps at its own sample rate, at most 48 kHz (main.js: post type "best").
+    case 'best:flac': return { selector: 'ba[acodec=opus]/ba[acodec=vorbis]/ba', post: { type: 'best', ext: 'flac' } };
+    case 'best:mp3': return { selector: 'ba[acodec=opus]/ba[acodec=vorbis]/ba', post: { type: 'best', ext: 'mp3' } };
     // The uploader's original file when the site offers one (SoundCloud tracks with downloads
     // enabled), else the best stream.
     case 'orig:best': return { selector: 'download/ba', post: null };
@@ -176,6 +199,19 @@ function cleanTitle(title) {
     .replace(/\s+/g, ' ')
     .trim();
 }
+// Just the song's name, for looking its details up (lyrics, music video, the same song elsewhere): every
+// bracketed part goes ("(feat. X)", "[prod. Y]", "(Official Video)", "{Remix}", "*SPED UP*"), and an
+// unbracketed "ft. / feat. / prod. …" to the end. Nothing left: the title as it was.
+function searchTitle(title) {
+  const orig = String(title || '').trim();
+  let t = orig, was;
+  do { was = t; t = t.replace(/\s*(?:\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}|【[^【】]*】|\*[^*]+\*)/g, ' '); } while (t !== was);
+  t = t.replace(/\s+(?:ft\.?|feat\.?|featuring|prod\.?(?:\s+by)?|produced\s+by|w\/)\s.*$/i, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s\-–—:|~]+|[\s\-–—:|~]+$/g, '')
+    .trim();
+  return t || orig;
+}
 // When there's no artist field, "Artist - Song" titles carry it.
 function guessArtistTitle(artist, title) {
   const t = cleanTitle(title);
@@ -196,6 +232,7 @@ let lastLrclibCall = 0;
 // Requests are sequential with a 300 ms gap, and a 429 is retried once after Retry-After (+ jitter).
 async function findLyrics(fetchFn, { artist, title, album, duration }, userAgent) {
   const who = guessArtistTitle(artist, title);
+  who.title = searchTitle(who.title);
   if (!who.artist || !who.title) return null;
   const headers = { 'User-Agent': userAgent };
   const call = async (url) => {
@@ -220,15 +257,46 @@ async function findLyrics(fetchFn, { artist, title, album, duration }, userAgent
     if (rec.instrumental) return { instrumental: true };
     if (rec.syncedLyrics || rec.plainLyrics) return { synced: rec.syncedLyrics || null, plain: rec.plainLyrics || null };
   }
-  // No exact match: search, and take a result whose length is within 3 seconds.
-  const s = new URLSearchParams({ artist_name: who.artist, track_name: who.title });
-  res = await call(`${LRCLIB}/search?${s}`);
-  if (!res.ok) return null;
-  const list = await res.json();
-  const hit = (Array.isArray(list) ? list : []).find((r) => (r.syncedLyrics || r.plainLyrics) &&
-    (!duration || !r.duration || Math.abs(r.duration - duration) <= 3));
-  return hit ? { synced: hit.syncedLyrics || null, plain: hit.plainLyrics || null } : null;
+  // No exact match: searches, each looser than the last, until one has a result that fits (its length
+  // within 3 s; the looser ones also need the artist to match, however it's written: "A + B", "A, B",
+  // "A x B", "A feat. B"). Synced lyrics are preferred over plain among those that fit.
+  const wantArtists = splitArtistNames(who.artist);
+  // "Artist - Song" left in the title (the uploader isn't the artist): searched as that too.
+  const dashed = [who.title, searchTitle(cleanTitle(title))].find((x) => /\s[-–—]\s/.test(x)) || null;
+  const song = dashed ? dashed.split(/\s[-–—]\s/).pop() : who.title;
+  const tries = [
+    { params: { artist_name: who.artist, track_name: who.title }, needArtist: false },
+    { params: { q: `${who.artist} ${who.title}` }, needArtist: true },
+    ...(dashed ? [{ params: { q: dashed.replace(/\s[-–—]\s/, ' ') }, needArtist: false, byTitle: true }] : []),
+    { params: { track_name: who.title }, needArtist: true },
+  ];
+  for (const t of tries) {
+    res = await call(`${LRCLIB}/search?${new URLSearchParams(t.params)}`);
+    if (!res.ok) continue;
+    const list = await res.json();
+    const fits = (Array.isArray(list) ? list : []).filter((r) => (r.syncedLyrics || r.plainLyrics)
+      && (!duration || !r.duration || Math.abs(r.duration - duration) <= 3)
+      && (!t.needArtist || artistMatches(wantArtists, r.artistName))
+      && (!t.byTitle || sameWords(r.trackName, song)));
+    const hit = fits.find((r) => r.syncedLyrics) || fits[0];
+    if (hit) return { synced: hit.syncedLyrics || null, plain: hit.plainLyrics || null };
+  }
+  return null;
 }
+// Lower case, accents and punctuation gone.
+const normName = (x) => String(x || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// "A + B", "A, B & C", "A x B", "A feat. B" → ['a', 'b', 'c'].
+function splitArtistNames(a) {
+  return String(a || '').split(/\s*(?:,|&|\+|\/|;|\s+x\s+|\s+and\s+|\s+with\s+|\bfeat\.?|\bft\.?|\bfeaturing)\s*/i).map(normName).filter(Boolean);
+}
+// Any of the artists wanted among the result's (or the whole names alike without spaces).
+function artistMatches(want, got) {
+  const have = splitArtistNames(got), squash = (x) => x.replace(/ /g, '');
+  if (!want.length || !have.length) return false;
+  return want.some((w) => have.some((h) => h === w || squash(h) === squash(w) || (w.length > 3 && (h.includes(w) || w.includes(h)))));
+}
+// Same title, ignoring brackets, case and punctuation.
+const sameWords = (a, b) => normName(searchTitle(a)) === normName(searchTitle(b));
 
 // ---------- Cover art + lyrics embedding ----------
 const COVER_FORMATS = ['mp3', 'm4a', 'mp4', 'flac', 'ogg', 'opus']; // .aac / .wav / .webm can't hold cover art
@@ -275,6 +343,57 @@ function embedArgs(input, output, ext, cover, lyrics, metaFile = null) {
   if (ext === 'm4a' || ext === 'mp4') args.push('-movflags', '+faststart');
   args.push(output);
   return args;
+}
+
+// ---------- MP3 lyrics (ID3v2 USLT) ----------
+// ffmpeg can't write a real USLT frame (it stores "lyrics" as a TXXX text frame players ignore), so
+// MP3 lyrics go into the ID3v2.3 tag here: any old lyrics frames are dropped and one USLT frame
+// (UTF-16, language "eng") is added. Synced LRC text keeps its [mm:ss.xx] stamps, which players that
+// show synced lyrics read. Returns the new file contents, or null if the tag can't be edited safely.
+function utf16(text) { return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(String(text), 'utf16le')]); }
+function usltFrame(lyrics) {
+  const body = Buffer.concat([Buffer.from([1]), Buffer.from('eng', 'latin1'), utf16(''), Buffer.from([0, 0]), utf16(lyrics)]);
+  const head = Buffer.alloc(10);
+  head.write('USLT', 0, 'latin1');
+  head.writeUInt32BE(body.length, 4);
+  return Buffer.concat([head, body]);
+}
+const syncsafe = (b, o) => ((b[o] & 0x7f) << 21) | ((b[o + 1] & 0x7f) << 14) | ((b[o + 2] & 0x7f) << 7) | (b[o + 3] & 0x7f);
+function syncsafeBytes(n) { return Buffer.from([(n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f]); }
+function id3SetLyrics(file, lyrics) {
+  if (!lyrics) return file;
+  let frames = [], audio = file;
+  if (file.length >= 10 && file.toString('latin1', 0, 3) === 'ID3') {
+    const ver = file[3], flags = file[5];
+    if (ver !== 3 || flags & 0xc0) return null; // only plain ID3v2.3 (what ffmpeg writes here)
+    const size = syncsafe(file, 6);
+    let o = 10;
+    const end = Math.min(file.length, 10 + size);
+    while (o + 10 <= end) {
+      const id = file.toString('latin1', o, o + 4);
+      if (!/^[A-Z0-9]{4}$/.test(id)) break; // padding
+      const len = file.readUInt32BE(o + 4);
+      if (o + 10 + len > end) return null;
+      const frame = file.subarray(o, o + 10 + len);
+      // Drop old lyrics: USLT, and the TXXX:USLT / TXXX:LYRICS text frames ffmpeg writes.
+      const txxx = id === 'TXXX' && /^(USLT|LYRICS|UNSYNCEDLYRICS)$/i.test(txxxName(frame));
+      if (id !== 'USLT' && !txxx) frames.push(frame);
+      o += 10 + len;
+    }
+    audio = file.subarray(10 + size);
+  }
+  frames.push(usltFrame(lyrics));
+  const body = Buffer.concat([...frames, Buffer.alloc(1024)]); // a little padding for later edits
+  const head = Buffer.concat([Buffer.from('ID3', 'latin1'), Buffer.from([3, 0, 0]), syncsafeBytes(body.length)]);
+  return Buffer.concat([head, body, audio]);
+}
+function txxxName(frame) {
+  const enc = frame[10], b = frame.subarray(11);
+  if (enc === 0 || enc === 3) { const z = b.indexOf(0); return b.toString(enc ? 'utf8' : 'latin1', 0, z < 0 ? b.length : z); }
+  let z = 0;
+  while (z + 1 < b.length && (b[z] || b[z + 1])) z += 2;
+  const t = b.subarray(0, z);
+  return t[0] === 0xfe && t[1] === 0xff ? Buffer.from(t.subarray(2)).swap16().toString('utf16le') : t.toString('utf16le').replace(/^﻿/, '');
 }
 
 // ---------- Zip packaging (store, no compression: audio is already compressed) ----------
@@ -340,5 +459,5 @@ const safeName = (s, fallback = 'Album') =>
 module.exports = {
   SINGLE_ALBUM_RULE,
   searchUrl, searchResults, albumInfo, needsFullListing, FULL_LISTING_ARGS, albumFormat, musicTagArgs, PRINT_TEMPLATE, parsePrintLine,
-  cleanTitle, guessArtistTitle, findLyrics, COVER_FORMATS, embedArgs, pictureBlock, crc32, writeZip, safeName,
+  isRealAlbum, searchTitle, cleanTitle, guessArtistTitle, findLyrics, COVER_FORMATS, embedArgs, pictureBlock, crc32, writeZip, safeName, id3SetLyrics,
 };

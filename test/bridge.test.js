@@ -75,7 +75,7 @@ test("the extension's api.js pairs, opens links and disconnects", async () => {
       set: async (o) => Object.assign(storage, o),
       remove: async (k) => { delete storage[k]; },
     } },
-    runtime: { getBrowserInfo: async () => ({ name: 'Firefox' }) },
+    runtime: { getBrowserInfo: async () => ({ name: 'Firefox' }), getManifest: () => ({ version: '0.7.1' }) },
   };
   const src = fs.readFileSync(path.join(__dirname, '..', 'extension', 'firefox', 'api.js'), 'utf8').replaceAll('47815', String(PORT));
   const ctx = vm.createContext({ browser, fetch, crypto: globalThis.crypto, URL, console });
@@ -90,6 +90,8 @@ test("the extension's api.js pairs, opens links and disconnects", async () => {
   assert.equal(asked.pop().code, code);
   assert.match(storage.token, /^[0-9a-f]{64}$/);
   assert.equal((await api.nabbitStatus()).paired, true);
+  // Its version comes along with each status check (for telling you when it's out of date).
+  assert.equal(bridge.clients()[0].ext, '0.7.1');
   // Only a hash of the token is saved.
   assert.ok(!fs.readFileSync(storeFile, 'utf8').includes(storage.token));
 

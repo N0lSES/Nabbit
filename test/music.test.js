@@ -113,3 +113,75 @@ test('SoundCloud sets: full lookup when flat, track artwork over the uploader av
   const own = M.albumInfo({ ...full, thumbnails: [{ url: 'https://i1.sndcdn.com/artworks-set-original.jpg' }] });
   assert.equal(own.thumbnail, 'https://i1.sndcdn.com/artworks-set-original.jpg');
 });
+
+test('MP3 lyrics go into a real ID3 USLT frame, replacing old ones', () => {
+  const m = require('../downloader/music');
+  // A bare MPEG frame header after an ID3v2.3 tag holding a TIT2 title and ffmpeg's TXXX:USLT.
+  const frame = (id, body) => { const h = Buffer.alloc(10); h.write(id, 0, 'latin1'); h.writeUInt32BE(body.length, 4); return Buffer.concat([h, body]); };
+  const frames = Buffer.concat([frame('TIT2', Buffer.from('\u0000Song', 'latin1')), frame('TXXX', Buffer.from('\u0000USLT\u0000old', 'latin1'))]);
+  const size = frames.length;
+  const head = Buffer.from([0x49, 0x44, 0x33, 3, 0, 0, (size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f]);
+  const audio = Buffer.from([0xff, 0xfb, 0x90, 0x64, 1, 2, 3]);
+  const out = m.id3SetLyrics(Buffer.concat([head, frames, audio]), '[00:01.00]Hi');
+  const s = out.toString('latin1');
+  assert.ok(s.includes('TIT2'));
+  assert.ok(!s.includes('TXXX'));
+  assert.strictEqual(s.split('USLT').length - 1, 1);
+  assert.ok(out.includes(Buffer.from('[00:01.00]Hi', 'utf16le')));
+  assert.deepStrictEqual([...out.subarray(out.length - audio.length)], [...audio]);
+  // No tag at all: one is added in front of the audio.
+  const bare = m.id3SetLyrics(audio, 'x');
+  assert.strictEqual(bare.toString('latin1', 0, 3), 'ID3');
+  // ID3v2.4 is left alone (null: skipped).
+  assert.strictEqual(m.id3SetLyrics(Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]), 'x'), null);
+});
+
+test('albums vs playlists: only a real album names its songs\' album', () => {
+  const sc = (url, title, owner, artists) => M.albumInfo({ webpage_url: url, title, uploader: owner, entries: artists.map((a, i) => ({ id: String(i), url: `https://soundcloud.com/x/t${i}`, title: `T${i}`, uploader: a })) });
+  assert.strictEqual(sc('https://soundcloud.com/matt/likes', 'matt (Likes)', 'matt', ['XXXTENTACION', 'dolly']).isAlbum, false);
+  assert.strictEqual(sc('https://soundcloud.com/matt/sets/mix', 'mix', 'matt', ['XXXTENTACION', 'dolly', 'swerzie']).isAlbum, false);
+  assert.strictEqual(sc('https://soundcloud.com/artist/sets/ep', 'EP', 'artist', ['artist', 'artist', 'artist']).isAlbum, true);
+  assert.strictEqual(M.albumInfo({ id: 'OLAK5uy_abc', title: 'Album - X', entries: [{ id: 'a', title: 'A' }] }).isAlbum, true);
+  assert.strictEqual(M.albumInfo({ id: 'PLabc', webpage_url: 'https://music.youtube.com/playlist?list=PLabc', title: 'My mix', entries: [{ id: 'a', title: 'A' }] }).isAlbum, false);
+  // Each track keeps its own picture.
+  const p = M.albumInfo({ id: 'PLx', title: 'P', entries: [{ id: 'lYBUbBu4W08', title: 'A' }, { id: 'z', title: 'B', thumbnails: [{ url: 'https://i1.sndcdn.com/artworks-b-t500x500.jpg' }] }] });
+  assert.deepStrictEqual(p.entries.map((e) => e.thumbnail), ['https://i.ytimg.com/vi/lYBUbBu4W08/mqdefault.jpg', 'https://i1.sndcdn.com/artworks-b-t500x500.jpg']);
+});
+
+test('song details are looked up by the song\'s name only (no feat. / prod. / brackets)', () => {
+  assert.strictEqual(M.searchTitle('Massive1 (Feat. 64+ Presets) [olswel.net]'), 'Massive1');
+  assert.strictEqual(M.searchTitle('pretty g1rls do percs [prod. by x]'), 'pretty g1rls do percs');
+  assert.strictEqual(M.searchTitle('GTA *SPED UP* (PROD. OG ABI)'), 'GTA');
+  assert.strictEqual(M.searchTitle('DOOKIE BRICKS - (PROD, MASON)'), 'DOOKIE BRICKS');
+  assert.strictEqual(M.searchTitle('Song ft. Drake'), 'Song');
+  assert.strictEqual(M.searchTitle('Song (Remix (Extended))'), 'Song');
+  assert.strictEqual(M.searchTitle('Hands up, push down'), 'Hands up, push down');
+  assert.strictEqual(M.searchTitle('(Intro)'), '(Intro)'); // nothing left: as it was
+});
+
+test('lyrics: looser LRCLIB searches when the exact one misses, matching the artist however it\'s written', async () => {
+  const calls = [];
+  const fake = (responses) => async (url) => {
+    calls.push(url);
+    const r = responses.shift() || { status: 200, body: [] };
+    return { ok: r.status === 200, status: r.status, headers: { get: () => null }, json: async () => r.body };
+  };
+  // Exact and artist+title search miss; the free-text search finds it under "dolly, swerzie".
+  const meta = { artist: 'dolly + swerzie', title: 'iknowyouarebutwhatami (prod. x)', duration: 93 };
+  let lyr = await M.findLyrics(fake([{ status: 404, body: {} }, { status: 200, body: [] }, { status: 200, body: [
+    { artistName: 'someone else', trackName: 'iknowyouarebutwhatami', duration: 93, plainLyrics: 'wrong artist' },
+    { artistName: 'dolly, swerzie', trackName: 'iknowyouarebutwhatami', duration: 94, plainLyrics: 'plain', syncedLyrics: '[00:01.00] synced' }] }]), meta, 'UA');
+  assert.deepStrictEqual(lyr, { synced: '[00:01.00] synced', plain: 'plain' });
+  assert.match(calls[2], /\/search\?q=dolly\+%2B\+swerzie\+iknowyouarebutwhatami$/);
+  // An uploader that isn't the artist, "Artist - Song" in the title: searched by that.
+  calls.length = 0;
+  lyr = await M.findLyrics(fake([{ status: 404, body: {} }, { status: 200, body: [] }, { status: 200, body: [] }, { status: 200, body: [
+    { artistName: 'Real Artist', trackName: 'Song', duration: 120, plainLyrics: 'yes' }] }]),
+  { artist: 'reposter49', title: 'Real Artist - Song [prod. y]', duration: 121 }, 'UA');
+  assert.strictEqual(lyr.plain, 'yes');
+  assert.match(calls[3], /\/search\?q=Real\+Artist\+Song$/);
+  // Title only: the artist must match.
+  lyr = await M.findLyrics(fake([{ status: 404, body: {} }, { status: 200, body: [] }, { status: 200, body: [] }, { status: 200, body: [
+    { artistName: 'Nobody', trackName: 'Help', duration: 100, plainLyrics: 'no' }] }]), { artist: 'Somebody', title: 'Help', duration: 100 }, 'UA');
+  assert.strictEqual(lyr, null);
+});

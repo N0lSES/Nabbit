@@ -7,6 +7,10 @@
 // SoundCloud's segmented (HLS) streams are joined by ffmpeg into one stream that plays as it arrives
 // (and is saved alongside); a stream ffmpeg can't copy as it is gets converted to MP3 on the fly.
 // The cache is kept under a size limit, oldest first.
+//
+// Download-first mode (the default; open(…, { download: true })): the whole track is downloaded into a
+// temporary folder before it plays, and played from that file. When another song is opened the old
+// file is deleted (the next track, fetched ahead, is kept); release() deletes them all.
 
 const http = require('http');
 const fs = require('fs');
@@ -37,6 +41,110 @@ function hlsOutput(acodec) {
   return { ext: 'mp3', format: 'mp3' };
 }
 const MP3_OUT = { ext: 'mp3', format: 'mp3', reencode: true };
+
+/**
+ * Downloads src.url into `file` in ranges of `chunk` bytes, `parallel` at a time. YouTube slows a single
+ * whole-file request down to playing speed (a 4-minute song takes about 4 minutes); short range requests
+ * aren't slowed, which is how yt-dlp downloads quickly. A site that ignores ranges is read in one go.
+ * refresh() → a fresh src when the address expired (403 / 410). onBytes(done, total).
+ * A request that stalls (no answer, or no bytes for stallMs) is dropped and asked again, and one the site
+ * refuses (403) is asked again after a moment: YouTube now and then leaves a range hanging or refuses
+ * one, then answers the same request fine straight after.
+ */
+async function fetchToFile(fetchFn, src, file, { signal, onBytes = () => {}, refresh = null, chunk = 2 * 1024 * 1024, parallel = 4, stallMs = 10000, retryWait = 700 } = {}) {
+  let cur = src, refreshing = null;
+  const stopped = () => signal && signal.aborted;
+  // One range request, with its own stop (the whole download's, or a stall) → { res, watch, end }.
+  const request = async (start, end) => {
+    const ctrl = new AbortController();
+    const onStop = () => ctrl.abort();
+    if (signal) { if (signal.aborted) throw new Error('Stopped'); signal.addEventListener('abort', onStop, { once: true }); }
+    let timer = null;
+    const watch = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), stallMs); };
+    const end_ = () => { clearTimeout(timer); if (signal) signal.removeEventListener('abort', onStop); };
+    try {
+      watch();
+      const res = await fetchFn(cur.url, { headers: { ...(cur.headers || {}), Range: `bytes=${start}-${end}` }, signal: ctrl.signal });
+      watch();
+      return { res, watch, end: end_ };
+    } catch (e) { end_(); throw e; }
+  };
+  // A range, tried up to 4 times: a stall or a refusal is asked again (a refusal first with the address
+  // looked up again, then after a moment); → the response (206 or 200) with its watch.
+  const get = async (start, end) => {
+    let last = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (stopped()) throw new Error('Stopped');
+      let rq;
+      try { rq = await request(start, end); } catch (e) { if (stopped()) throw e; last = e; continue; } // stalled before answering
+      const st = rq.res.status;
+      if (st === 403 || st === 410) {
+        rq.end();
+        try { if (rq.res.body) rq.res.body.cancel(); } catch { /* fine */ }
+        last = new Error(`The site answered ${st}`);
+        // First a fresh address (it may just have expired); after that, the same again after a moment.
+        if (attempt === 0 && refresh) { if (!refreshing) refreshing = Promise.resolve(refresh()).then((s2) => { cur = s2; }).finally(() => { refreshing = null; }); await refreshing; }
+        else await new Promise((ok) => setTimeout(ok, retryWait));
+        continue;
+      }
+      return rq;
+    }
+    throw last || new Error('The site stopped answering');
+  };
+  // Reads a response into the file from `start` → bytes written (a stall throws).
+  const put = async (rq, start, count) => {
+    let pos = start;
+    try {
+      for await (const d of Readable.fromWeb(rq.res.body)) { rq.watch(); fs.writeSync(fd, d, 0, d.length, pos); pos += d.length; count(d.length); }
+    } finally { rq.end(); }
+    return pos - start;
+  };
+  let fd = null;
+  let first = await get(0, chunk - 1);
+  if (!first.res.ok || !first.res.body) { first.end(); throw new Error(`The site answered ${first.res.status}`); }
+  fd = fs.openSync(file, 'w');
+  try {
+    const total = Number((/\/(\d+)$/.exec(first.res.headers.get('content-range') || '') || [])[1]) || 0;
+    if (first.res.status !== 206 || !total) {
+      // No ranges: the whole file in one request.
+      const want = Number(first.res.headers.get('content-length')) || 0;
+      let got = 0;
+      await put(first, 0, (n) => { got += n; onBytes(got, want); });
+      if (want && got !== want) throw new Error('The download ended early');
+      return;
+    }
+    let done = 0;
+    const count = (n) => { done += n; onBytes(done, total); };
+    // The first range: read, else (a stall part-way) asked again.
+    for (let attempt = 0; ; attempt++) {
+      const before = done;
+      let got = 0;
+      try { got = await put(first, 0, count); } catch (e) { if (stopped()) throw e; }
+      if (got === Math.min(chunk, total)) break;
+      done = before;
+      if (attempt >= 3) throw new Error('The download ended early');
+      first = await get(0, chunk - 1);
+    }
+    const ranges = [];
+    for (let s = chunk; s < total; s += chunk) ranges.push([s, Math.min(total, s + chunk) - 1]);
+    let i = 0;
+    const worker = async () => {
+      while (i < ranges.length) {
+        const [a, b] = ranges[i++];
+        for (let attempt = 0; ; attempt++) {
+          const rq = await get(a, b);
+          if (rq.res.status === 206 && rq.res.body) {
+            const before = done;
+            try { if ((await put(rq, a, count)) === b - a + 1) break; } catch (e) { if (stopped()) throw e; }
+            done = before;
+          } else rq.end();
+          if (attempt >= 3) throw new Error(`The site answered ${rq.res.status} for part of the song`);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(parallel, ranges.length) }, worker));
+  } finally { fs.closeSync(fd); }
+}
 
 /** "bytes=100-" / "bytes=100-199" / "bytes=-500" → { start, end } within size, or null (whole file), or false (unsatisfiable). */
 function parseRange(header, size) {
@@ -72,11 +180,20 @@ function serveFile(req, res, file) {
 
 /**
  * opts: { cacheDir, resolve(pageUrl, quality) → { url, headers, protocol, ext, acodec, meta }, ffmpeg (path),
- *         fetch (like net.fetch), limitBytes() → number, onCached(key) }
+ *         fetch (like net.fetch), limitBytes() → number, onCached(key), onWhole(key, file, meta, pageUrl) }
  */
+const AHEAD = 10; // songs fetched ahead of the one playing
 function createStreamer(opts) {
   const { cacheDir, resolve, ffmpeg, fetch: fetchFn, limitBytes = () => 1024 * 1024 * 1024, onCached = () => {} } = opts;
+  // A song is whole on this PC (cached, or downloaded first): its details and picture can be kept.
+  const whole = (key, file, t) => { try { if (opts.onWhole) opts.onWhole(key, file, (t.src && t.src.meta) || null, t.pageUrl); } catch { /* fine */ } };
+  const tempDir = opts.tempDir || path.join(cacheDir, '..', 'nabbit-play');
   fs.mkdirSync(cacheDir, { recursive: true });
+  // Leftovers from last time (a crash) go first.
+  try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* in use */ }
+  fs.mkdirSync(tempDir, { recursive: true });
+  let current = null; // the key playing (download-first)
+  const ahead = new Set(); // the keys fetched ahead (the next songs in the queue, up to AHEAD)
   const tracks = new Map(); // key → { pageUrl, quality, src (resolved), job, error }
   let port = 0;
 
@@ -86,6 +203,84 @@ function createStreamer(opts) {
       return f ? path.join(cacheDir, f) : null;
     } catch { return null; }
   };
+  const tempFile = (key) => {
+    try {
+      const f = fs.readdirSync(tempDir).find((n) => n.startsWith(`${key}.`) && !n.endsWith('.part'));
+      return f ? path.join(tempDir, f) : null;
+    } catch { return null; }
+  };
+  // Deletes temporary downloads (and stops ones in progress) except the keys given.
+  // Songs a DJ mix still plays (the one fading out): their files stay until they're let go.
+  const held = new Set();
+  function dropTemp(keep = []) {
+    keep = [...keep, ...held];
+    for (const [k, t] of tracks) {
+      if (keep.includes(k) || !t.dl) continue;
+      if (t.dlAbort) t.dlAbort();
+      t.dl = null;
+    }
+    try {
+      for (const n of fs.readdirSync(tempDir)) {
+        if (keep.some((k) => n.startsWith(`${k}.`))) continue;
+        try { fs.rmSync(path.join(tempDir, n), { force: true }); } catch { /* still open: next time */ }
+      }
+    } catch { /* fine */ }
+  }
+  // Download-first: the whole track into the temporary folder. onProgress(percent or null).
+  function downloadJob(key, t, onProgress = () => {}) {
+    if (t.dl) { if (t.dlProgress) t.dlProgress.add(onProgress); return t.dl; }
+    t.dlProgress = new Set([onProgress]);
+    const report = (p) => { for (const f of t.dlProgress) { try { f(p); } catch { /* fine */ } } };
+    let stopped = false;
+    const ctrl = new AbortController();
+    let child = null;
+    t.dlAbort = () => { stopped = true; ctrl.abort(); if (child) child.kill(); };
+    t.dl = (async () => {
+      const have = tempFile(key);
+      if (have) return have;
+      let src = t.src || await freshSource(t);
+      if (isHls(src.protocol)) {
+        // Segmented (SoundCloud): ffmpeg joins it into one file; converted to MP3 if it can't be copied.
+        const run = (out) => new Promise((ok, fail) => {
+          const part = path.join(tempDir, `${key}.${out.ext}.part`);
+          const headers = Object.entries(src.headers || {}).map(([k, v]) => `${k}: ${v}\r\n`).join('');
+          const args = ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y'];
+          if (headers) args.push('-headers', headers);
+          args.push('-i', src.url, '-vn', '-map', '0:a:0');
+          if (out.reencode) args.push('-c:a', 'libmp3lame', '-b:a', `${Math.min(320, Math.max(96, Math.round(src.abr || 160)))}k`);
+          else args.push('-c:a', 'copy');
+          args.push('-f', out.format, part);
+          child = spawn(ffmpeg, args, { windowsHide: true });
+          let err = '';
+          child.stderr.on('data', (d) => { err += d; });
+          child.on('error', fail);
+          child.on('close', (code) => {
+            if (stopped) return fail(new Error('Stopped'));
+            if (code === 0) { const final = part.replace(/\.part$/, ''); fs.renameSync(part, final); whole(key, final, t); return ok(final); }
+            try { fs.rmSync(part, { force: true }); } catch { /* fine */ }
+            fail(new Error(err.trim().split(/\r?\n/).pop() || `ffmpeg exited with ${code}`));
+          });
+        });
+        report(null);
+        try { return await run(hlsOutput(src.acodec)); } catch (e) { if (stopped) throw e; return run(MP3_OUT); }
+      }
+      const ext = String(src.ext || 'm4a').replace(/[^\w]/g, '') || 'm4a';
+      const part = path.join(tempDir, `${key}.${ext}.part`);
+      let last = -1;
+      await fetchToFile(fetchFn, src, part, { signal: ctrl.signal, refresh: () => freshSource(t),
+        onBytes: (got, want) => { const p = want ? Math.floor((got / want) * 100) : null; if (p !== last) { last = p; report(p); } } });
+      const final = part.replace(/\.part$/, '');
+      fs.renameSync(part, final);
+      whole(key, final, t);
+      return final;
+    })().catch((e) => {
+      t.dl = null;
+      try { for (const n of fs.readdirSync(tempDir)) if (n.startsWith(`${key}.`) && n.endsWith('.part')) fs.rmSync(path.join(tempDir, n), { force: true }); } catch { /* fine */ }
+      throw e;
+    }).finally(() => { t.dlAbort = null; t.dlProgress = null; });
+    t.dl.catch(() => {});
+    return t.dl;
+  }
   const touch = (file) => { try { const now = new Date(); fs.utimesSync(file, now, now); } catch { /* fine */ } };
 
   // Oldest files go first until the cache fits its limit (the track being saved is never removed).
@@ -121,15 +316,11 @@ function createStreamer(opts) {
       if (isHls(src.protocol)) return hlsJob(key, t).promise;
       const ext = String(src.ext || 'm4a').replace(/[^\w]/g, '') || 'm4a';
       const part = path.join(cacheDir, `${key}.${ext}.part`);
-      let res = await fetchFn(src.url, { headers: src.headers || {} });
-      if (res.status === 403 || res.status === 410) { src = await freshSource(t); res = await fetchFn(src.url, { headers: src.headers || {} }); }
-      if (!res.ok || !res.body) throw new Error(`The stream answered ${res.status}`);
-      const want = Number(res.headers.get('content-length')) || 0;
-      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(part));
-      if (want && fs.statSync(part).size !== want) throw new Error('The stream ended early');
+      await fetchToFile(fetchFn, src, part, { refresh: () => freshSource(t) });
       const final = part.replace(/\.part$/, '');
       fs.renameSync(part, final);
       prune(final);
+      whole(key, final, t);
       onCached(key);
       return final;
     })().catch((e) => {
@@ -186,6 +377,7 @@ function createStreamer(opts) {
       live.listeners.clear();
       live.chunks = [];
       prune(final);
+      whole(key, final, t);
       onCached(key);
       return final;
     })().catch((e) => {
@@ -228,14 +420,20 @@ function createStreamer(opts) {
     body.pipe(res);
   }
 
+  const localFiles = new Map(); // token → path
   const server = http.createServer(async (req, res) => {
+    // The player's effects read the audio through Web Audio, which needs the stream marked shareable.
+    res.setHeader('Access-Control-Allow-Origin', '*');
     try {
       const host = String(req.headers.host || '');
       if (!/^(127\.0\.0\.1|localhost):\d+$/.test(host) || !['GET', 'HEAD'].includes(req.method)) { res.writeHead(403); return res.end(); }
+      // A file on this PC (the player's effects can't read file:// audio): /f/<token>, registered by localUrl().
+      const lf = /^\/f\/([0-9a-f]{32})$/.exec(req.url.split('?')[0]);
+      if (lf) { const file = localFiles.get(lf[1]); if (!file) { res.writeHead(404); return res.end(); } return serveFile(req, res, file); }
       const m = /^\/s\/([0-9a-f]{24})$/.exec(req.url.split('?')[0]);
       if (!m) { res.writeHead(404); return res.end(); }
       const key = m[1];
-      const file = cachedFile(key);
+      const file = cachedFile(key) || tempFile(key);
       if (file) { touch(file); return serveFile(req, res, file); }
       const t = tracks.get(key);
       if (!t) { res.writeHead(404); return res.end(); }
@@ -256,7 +454,7 @@ function createStreamer(opts) {
   const ready = new Promise((ok) => server.listen(0, '127.0.0.1', () => { port = server.address().port; ok(); }));
 
   /** → { key, src, cached, meta } — src is the local address the player plays. */
-  async function open(pageUrl, quality = 'normal', { fresh = false } = {}) {
+  async function open(pageUrl, quality = 'normal', { fresh = false, download = false, onProgress } = {}) {
     if (typeof pageUrl !== 'string' || !/^https:\/\//.test(pageUrl)) throw new Error('Nothing to play.');
     if (!QUALITIES.includes(quality)) quality = 'normal';
     await ready;
@@ -264,8 +462,23 @@ function createStreamer(opts) {
     let t = tracks.get(key);
     if (!t) { t = { pageUrl, quality }; tracks.set(key, t); }
     const file = cachedFile(key);
-    if (file && !fresh) { touch(file); return { key, src: `http://127.0.0.1:${port}/s/${key}`, cached: true, meta: t.src ? t.src.meta : null }; }
+    if (file && !fresh) {
+      if (download) { current = key; ahead.delete(key); dropTemp([key, ...ahead]); }
+      touch(file);
+      return { key, src: `http://127.0.0.1:${port}/s/${key}`, cached: true, meta: t.src ? t.src.meta : null };
+    }
     if (t.warming && !fresh) { try { await t.warming; } catch { /* look it up below */ } }
+    if (download) {
+      // The song changed: the last one's file goes (the one fetched ahead stays).
+      current = key;
+      ahead.delete(key);
+      dropTemp([key, ...ahead]);
+      if (fresh) { t.src = null; t.dl = null; try { const f = tempFile(key); if (f) fs.rmSync(f, { force: true }); } catch { /* fine */ } }
+      if (!t.src) await freshSource(t);
+      await downloadJob(key, t, onProgress);
+      if (current !== key) throw new Error('Stopped');
+      return { key, src: `http://127.0.0.1:${port}/s/${key}`, cached: false, local: true, meta: t.src.meta || null };
+    }
     if (!t.src || fresh) await freshSource(t);
     cacheJob(key, t);
     return { key, src: `http://127.0.0.1:${port}/s/${key}`, cached: false, segmented: isHls(t.src.protocol), meta: t.src.meta || null };
@@ -273,6 +486,15 @@ function createStreamer(opts) {
 
   return {
     open,
+    /** The song's file on this PC once it's whole (cached, or downloaded first), else null. */
+    fileOf(key) { return (typeof key === 'string' && (cachedFile(key) || tempFile(key))) || null; },
+    /** An http address for a file on this PC (served with ranges, shareable with Web Audio). */
+    async localUrl(file) {
+      await ready;
+      const token = require('crypto').createHash('md5').update(String(file).toLowerCase()).digest('hex');
+      localFiles.set(token, file);
+      return `http://127.0.0.1:${port}/f/${token}`;
+    },
     // Looks a track up ahead of time (hovering ▶), without saving it.
     async warm(pageUrl, quality = 'normal') {
       if (typeof pageUrl !== 'string' || !/^https:\/\//.test(pageUrl)) return false;
@@ -284,8 +506,44 @@ function createStreamer(opts) {
       if (!t.src) { if (!t.warming) t.warming = freshSource(t).finally(() => { t.warming = null; }); await t.warming; }
       return true;
     },
-    // Looks the track up and saves it in the background (for the next track in the queue).
-    async prefetch(pageUrl, quality) { const r = await open(pageUrl, quality); return { key: r.key, cached: r.cached }; },
+    // Looks the next track in the queue up and saves it in the background (download-first: into the
+    // temporary folder, kept until it has played).
+    async prefetch(pageUrl, quality, { download = false } = {}) {
+      if (!download) { const r = await open(pageUrl, quality); return { key: r.key, src: r.src, cached: r.cached, meta: r.meta || null }; }
+      if (typeof pageUrl !== 'string' || !/^https:\/\//.test(pageUrl)) return null;
+      if (!QUALITIES.includes(quality)) quality = 'normal';
+      await ready;
+      const key = keyOf(pageUrl, quality);
+      const src = `http://127.0.0.1:${port}/s/${key}`;
+      if (cachedFile(key)) return { key, src, cached: true };
+      let t = tracks.get(key);
+      if (!t) { t = { pageUrl, quality }; tracks.set(key, t); }
+      ahead.add(key);
+      dropTemp([current, ...ahead]);
+      if (!t.src) await freshSource(t);
+      await downloadJob(key, t);
+      return { key, src, cached: false, local: true };
+    },
+    // DJ mode: the player moved on to key (without open()): it's the song playing now. null: a song of
+    // your own. The one before goes, unless it's held.
+    adopt(key) {
+      current = typeof key === 'string' ? key : null;
+      ahead.delete(current);
+      dropTemp([current, ...ahead]);
+    },
+    // Keep key's file while a mix still plays it; let go: deleted unless it's playing or next.
+    hold(key) { if (typeof key === 'string') held.add(key); },
+    unhold(key) { held.delete(key); dropTemp([current, ...ahead]); },
+    // The songs to keep fetched ahead (the queue's next ones, in order): the others' temporary files go.
+    keepAhead(pageUrls, quality = 'normal') {
+      if (!QUALITIES.includes(quality)) quality = 'normal';
+      ahead.clear();
+      for (const u of (Array.isArray(pageUrls) ? pageUrls : []).slice(0, AHEAD)) if (typeof u === 'string' && /^https:\/\//.test(u)) ahead.add(keyOf(u, quality));
+      ahead.delete(current);
+      dropTemp([current, ...ahead]);
+    },
+    // The player closed: delete every temporary download.
+    release() { current = null; ahead.clear(); held.clear(); dropTemp([]); },
     info() {
       try {
         const files = fs.readdirSync(cacheDir).filter((n) => !n.endsWith('.part'));
@@ -299,8 +557,8 @@ function createStreamer(opts) {
     prune,
     get port() { return port; },
     ready,
-    close() { server.close(); },
+    close() { server.close(); dropTemp([]); },
   };
 }
 
-module.exports = { createStreamer, keyOf, parseRange, hlsOutput, isHls, SELECTORS, QUALITIES };
+module.exports = { AHEAD, createStreamer, fetchToFile, keyOf, parseRange, hlsOutput, isHls, SELECTORS, QUALITIES };

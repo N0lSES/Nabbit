@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header><img src="icons/icon.svg" alt="" /><span class="brand">Nabbit</span><span class="state"><span id="state">Link</span><span id="dot" class="dot" title=""></span></span></header>
+  <div class="ticks"></div>
+
+  <section id="v-loading"><p class="muted">Checking for the app…</p></section>
+
+  <section id="v-perm" hidden>
+    <p>Nabbit needs permission to talk to the app on this computer (address 127.0.0.1 only).</p>
+    <button id="perm" class="primary">Allow</button>
+  </section>
+
+  <section id="v-offline" hidden>
+    <p>Can't reach Nabbit. Open the app, then try again.</p>
+    <p class="muted small">If it's already open and was just updated, restart it with Ctrl+Shift+R.</p>
+    <button id="retry">Try again</button>
+  </section>
+
+  <section id="v-pair" hidden>
+    <p>Connect this browser to the Nabbit app so it can send links.</p>
+    <button id="pair" class="primary">Connect</button>
+    <div id="pairing" hidden>
+      <p>Nabbit is asking you to allow the connection. Click <b>Allow</b> there if it shows this code:</p>
+      <div id="code" class="code"></div>
+    </div>
+  </section>
+
+  <section id="v-signin" hidden>
+    <div class="tag">Sign Nabbit in</div>
+    <p id="signin-text"></p>
+    <div class="buttons" id="signin-buttons"></div>
+    <p class="muted small">Your sign-in for that site goes only to the Nabbit app on this computer, and only because Nabbit asked for it. Sign in on the site first if you aren't yet.</p>
+  </section>
+
+  <section id="v-ready" hidden>
+    <div class="tag">Send to Nabbit</div>
+    <div class="page">
+      <div id="page-title" class="title"></div>
+      <div id="page-url" class="url"></div>
+    </div>
+    <div class="buttons">
+      <button id="send-video" class="primary">⬇ Video</button>
+      <button id="send-music" class="primary">♪ Music</button>
+    </div>
+    <p class="muted small">Nabbit opens the link so you can pick the format. You can also right-click any link → Nabbit.</p>
+    <div id="upd-row" hidden>
+      <div class="tag">Update</div>
+      <p class="small" id="upd-text"></p>
+      <button id="upd-go" class="primary">Update</button>
+    </div>
+    <button id="unpair" class="link">Disconnect</button>
+  </section>
+
+  <p id="msg" class="msg" hidden></p>
+  <script src="compat.js"></script>
+  <script src="api.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

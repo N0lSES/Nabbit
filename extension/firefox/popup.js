@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id);
 // Light or dark to match the app (last known theme first, then the app's answer).
 const applyTheme = (t) => document.documentElement.classList.toggle('light', t === 'light');
 browser.storage.local.get('theme').then((t) => applyTheme(t.theme)).catch(() => {});
-const VIEWS = ['v-loading', 'v-perm', 'v-offline', 'v-pair', 'v-ready'];
+const VIEWS = ['v-loading', 'v-perm', 'v-offline', 'v-pair', 'v-ready', 'v-signin'];
 let tab = null;
 
 function view(id, dot) {
@@ -26,7 +26,13 @@ async function refresh() {
     applyTheme(st.theme);
     browser.storage.local.set({ theme: st.theme }).catch(() => {});
     if (!st.paired) return view('v-pair', 'wait');
+    const wants = (st.wants || []).filter((w) => SIGNIN[w]);
+    if (wants.length) return showSignin(wants);
     showReady();
+    // A newer version out than this one.
+    const upd = newerThanMe(st.extLatest);
+    $('upd-row').hidden = !upd;
+    if (upd) $('upd-text').textContent = `Version ${st.extLatest} is out (you have ${browser.runtime.getManifest().version}).`;
   } catch (e) {
     view('v-offline', 'off');
     if (e.kind !== 'offline') message(e.message);
@@ -42,12 +48,55 @@ function showReady() {
   $('send-music').disabled = !ok;
 }
 
+// Nabbit is waiting to be signed in (Player → Sign in → in your browser).
+function showSignin(wants) {
+  view('v-signin', 'ok');
+  $('signin-text').textContent = `Nabbit is waiting to be signed in to ${wants.map((w) => SIGNIN[w].name).join(' and ')}.`;
+  const box = $('signin-buttons');
+  box.textContent = '';
+  for (const w of wants) {
+    const b = document.createElement('button');
+    b.className = 'primary';
+    b.textContent = `Sign Nabbit in to ${SIGNIN[w].name}`;
+    b.onclick = async () => {
+      message('');
+      // Access to that site's sign-in: asked for straight from the click, before anything else is
+      // awaited (Firefox only lets an extension ask from the click itself; already allowed: no question).
+      // If this window closes while Firefox asks, the extension carries on by itself once you allow it.
+      let allowed = false;
+      try { allowed = await browser.permissions.request({ origins: SIGNIN[w].origins }); } catch (e) { message(`Couldn’t ask Firefox: ${e.message}`); return; }
+      if (!allowed) { message('Without this permission Nabbit can’t be signed in from here.'); return; }
+      b.disabled = true;
+      let res = null;
+      try { res = await browser.runtime.sendMessage({ type: 'signin-now', service: w }); } catch (e) { res = { ok: false, error: e.message }; }
+      b.disabled = false;
+      if (res && res.ok) { message(`Signed in to ${SIGNIN[w].name}.`, 'ok'); b.disabled = true; return; }
+      // Not signed in to it in this browser yet: its page, to sign in there (picked up from there).
+      if (res && res.signIn) {
+        browser.tabs.create({ url: SIGNIN[w].page });
+        message(`Sign in to ${SIGNIN[w].name} in the tab that opened: Nabbit picks it up by itself.`, 'ok');
+        return;
+      }
+      message((res && res.error) || 'Couldn’t sign in.');
+    };
+    box.append(b);
+  }
+  const other = document.createElement('button');
+  other.className = 'link';
+  other.textContent = 'Send this page instead';
+  other.onclick = showReady;
+  box.append(other);
+}
+
 $('perm').onclick = async () => {
-  // Must be asked for straight from the click.
-  if (await browser.permissions.request(ORIGINS)) refresh();
+  // Must be asked for straight from the click. YouTube's, SoundCloud's and Spotify's too, in the same question,
+  // so signing Nabbit in to them later needs no more allowing (only those sites' sign-in, and only
+  // when Nabbit asks for it).
+  if (await browser.permissions.request({ origins: [...ORIGINS.origins, ...SIGNIN.youtube.origins, ...SIGNIN.soundcloud.origins, ...SIGNIN.spotify.origins] })) refresh();
   else message('Without this permission the extension can’t reach the app.');
 };
 $('retry').onclick = refresh;
+$('upd-go').onclick = () => { browser.tabs.create({ url: XPI_LATEST }); window.close(); };
 
 $('pair').onclick = async () => {
   const code = pairingCode();

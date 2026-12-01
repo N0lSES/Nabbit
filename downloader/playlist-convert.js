@@ -1,0 +1,125 @@
+// Playlist Converter (Converter → Playlists): a playlist from one place (a link to Spotify, Apple Music,
+// YouTube Music, SoundCloud, Deezer, TIDAL…, one of your Nabbit playlists, or a pasted list of songs)
+// made again somewhere else (YouTube Music, SoundCloud, a Nabbit playlist of your own files, or a file).
+// Pure helpers here; main.js does the reading, matching and creating, src/playlist-convert.js the screen.
+
+const YTM = 'https://music.youtube.com';
+
+/** A pasted list → [{ title, artist }]. Lines like "Artist - Title", "Title by Artist", "Title\tArtist",
+ *  CSV rows with a header (Title / Track / Name and Artist columns), numbered lines ("1. …"). */
+function parseTextList(text) {
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return [];
+  // CSV / TSV with a header row.
+  const sep = lines[0].includes('\t') ? '\t' : lines[0].includes(',') ? ',' : null;
+  if (sep && lines.length > 1) {
+    const head = splitCsv(lines[0], sep).map((h) => h.toLowerCase().replace(/[^a-z ]/g, '').trim());
+    const ti = head.findIndex((h) => /^(track name|track|title|song|name|song name)$/.test(h));
+    const ai = head.findIndex((h) => /^(artist name|artist names|artists?|artist names?)$/.test(h));
+    const al = head.findIndex((h) => /^(album name|album)$/.test(h));
+    if (ti >= 0) {
+      const cell = (v) => String(v == null ? '' : v).trim();
+      return lines.slice(1).map((l) => splitCsv(l, sep)).map((c) => ({ title: cell(c[ti]), artist: ai >= 0 ? cell(String(c[ai] || '').split(/[;,]/)[0]) : '', album: al >= 0 ? cell(c[al]) : '' }))
+        .filter((t) => t.title).slice(0, 2000);
+    }
+  }
+  return lines.map((l) => l.replace(/^\s*(?:\d{1,4}[.)\]:]|[-*•])\s+/, '')).map((l) => {
+    let m = /^(.+?)\t(.+)$/.exec(l);
+    if (m) return { title: clean(m[1]), artist: clean(m[2]) };
+    m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(l);
+    if (m) return { artist: clean(m[1]), title: clean(m[2]) };
+    m = /^(.+?)\s+by\s+(.+)$/i.exec(l);
+    if (m) return { title: clean(m[1]), artist: clean(m[2]) };
+    return { title: clean(l), artist: '' };
+  }).filter((t) => t.title && !/^https?:\/\//i.test(t.title)).slice(0, 2000);
+}
+const clean = (s) => String(s == null ? '' : s).replace(/^"|"$/g, '').replace(/""/g, '"').trim();
+function splitCsv(line, sep) {
+  if (sep === '\t') return line.split('\t');
+  const out = [];
+  let cur = '', q = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) { if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === sep) { out.push(cur); cur = ''; }
+    else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
+/** Whether the input is one link (else it's a list of songs). */
+const isLink = (s) => /^https?:\/\/\S+$/i.test(String(s || '').trim());
+
+/** A YouTube / YouTube Music video id from a link, or null. */
+function videoIdOf(url) {
+  const m = /(?:[?&]v=|youtu\.be\/|\/shorts\/)([\w-]{11})/.exec(String(url || ''));
+  return m ? m[1] : null;
+}
+
+/** YouTube Music's own requests (as its web app makes them), built from a base request (ytmusic.browseRequest). */
+function ytmCreateRequest(base, title, videoIds, privacy = 'PRIVATE', description = '') {
+  const body = JSON.parse(base.init.body);
+  delete body.browseId;
+  Object.assign(body, { title: String(title || 'Playlist').slice(0, 150), description: String(description || '').slice(0, 300),
+    privacyStatus: ['PRIVATE', 'UNLISTED', 'PUBLIC'].includes(privacy) ? privacy : 'PRIVATE', videoIds: (videoIds || []).slice(0, 200) });
+  return { url: `${YTM}/youtubei/v1/playlist/create?prettyPrint=false`, init: { ...base.init, body: JSON.stringify(body) } };
+}
+function ytmAddRequest(base, playlistId, videoIds) {
+  const body = JSON.parse(base.init.body);
+  delete body.browseId;
+  Object.assign(body, { playlistId: String(playlistId).replace(/^VL/, ''), actions: (videoIds || []).map((v) => ({ action: 'ACTION_ADD_VIDEO', addedVideoId: v, dedupeOption: 'DEDUPE_OPTION_SKIP' })) });
+  return { url: `${YTM}/youtubei/v1/browse/edit_playlist?prettyPrint=false`, init: { ...base.init, body: JSON.stringify(body) } };
+}
+const ytmPlaylistUrl = (id) => `${YTM}/playlist?list=${String(id).replace(/^VL/, '')}`;
+
+/** SoundCloud's "create playlist" body (as its web app sends it). */
+function scCreateBody(title, trackIds, sharing = 'private') {
+  return { playlist: { title: String(title || 'Playlist').slice(0, 100), sharing: sharing === 'public' ? 'public' : 'private', tracks: (trackIds || []).map(Number).filter((n) => n > 0).slice(0, 500), _resource_type: 'playlist' } };
+}
+
+// ---------- Files ----------
+const line = (s) => String(s == null ? '' : s).replace(/[\r\n]+/g, ' ').trim();
+const csvCell = (s) => { const v = line(s); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+/** rows: [{ title, artist, album, duration, url, path }] (the matched songs, or the originals). */
+function toM3U(name, rows) {
+  const out = ['#EXTM3U', `#PLAYLIST:${line(name)}`];
+  for (const r of rows || []) {
+    const where = r.path || r.url;
+    if (!where) continue;
+    out.push(`#EXTINF:${Math.round(Number(r.duration) || -1)},${line([r.artist, r.title].filter(Boolean).join(' - '))}`, line(where));
+  }
+  return `${out.join('\r\n')}\r\n`;
+}
+function toCSV(rows) {
+  const out = ['Title,Artist,Album,Length,Link'];
+  for (const r of rows || []) out.push([r.title, r.artist, r.album, r.duration ? clock(r.duration) : '', r.url || r.path || ''].map(csvCell).join(','));
+  return `${out.join('\r\n')}\r\n`;
+}
+function toText(rows) {
+  return `${(rows || []).map((r) => line([r.artist, r.title].filter(Boolean).join(' - '))).filter(Boolean).join('\r\n')}\r\n`;
+}
+const clock = (s) => { s = Math.round(Number(s) || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+// ---------- Your own files ----------
+const norm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+  .replace(/\s*[([][^)\]]*(?:remaster|version|edit|mix|live|mono|stereo|deluxe|bonus|explicit|feat\.?|ft\.?)[^)\]]*[)\]]/g, '')
+  .replace(/\s+(?:feat\.?|ft\.?)\s.*$/, '').replace(/[^\p{L}\p{N}]+/gu, '');
+/** The best song of yours for want ({ title, artist, duration }) among tracks (library objects), or null. */
+function matchLocal(want, tracks) {
+  const t = norm(want.title), a = norm(String(want.artist || '').split(/,|&| x /i)[0]);
+  if (!t) return null;
+  let best = null;
+  for (const x of tracks || []) {
+    if (!x || !x.path || norm(x.title) !== t) continue;
+    const xa = norm(x.artist) + norm(x.albumArtist);
+    let score = 1;
+    if (a) { if (xa.includes(a) || (norm(x.artist) && a.includes(norm(x.artist)))) score += 2; else continue; }
+    if (want.duration && x.duration) { const d = Math.abs(want.duration - x.duration); if (d > 15) continue; score += 1 - d / 15; }
+    if (!best || score > best.score) best = { score, x };
+  }
+  return best ? best.x : null;
+}
+
+module.exports = { parseTextList, isLink, videoIdOf, ytmCreateRequest, ytmAddRequest, ytmPlaylistUrl, scCreateBody, toM3U, toCSV, toText, matchLocal, norm };

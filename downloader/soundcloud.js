@@ -27,8 +27,9 @@ function searchUrl(query, type, clientId, limit = 20) {
   return url.toString();
 }
 
-// "…-large.jpg" (100 px) → "…-t500x500.jpg".
-const bigArt = (u) => (typeof u === 'string' && /^https:\/\//.test(u) ? u.replace(/-(large|t\d+x\d+|crop|badge|small|tiny|mini)\.(jpg|png)(\?.*)?$/i, '-t500x500.$2') : null);
+// "…-large.jpg" (100 px) → "…-t500x500.jpg"; a "{size}" template (SoundCloud's mixes) filled in too.
+const bigArt = (u) => (typeof u === 'string' && /^https:\/\//.test(u)
+  ? u.replace(/\{size\}|%7Bsize%7D/gi, 't500x500').replace(/-(large|t\d+x\d+|crop|badge|small|tiny|mini)\.(jpg|png)(\?.*)?$/i, '-t500x500.$2') : null);
 const yearOf = (...dates) => {
   for (const d of dates) {
     const m = /^(\d{4})-/.exec(d || '');
@@ -67,6 +68,8 @@ function parseRow(item, type) {
     return {
       ...base,
       kind: 'Song',
+      id: Number(item.id) || null,
+      snip: item.policy === 'SNIP' || undefined, // a 30-second preview only (SoundCloud Go+)
       album: meta.album_title || null,
       albumUrl: null,
       year: yearOf(item.release_date, item.display_date, item.created_at),
@@ -141,5 +144,115 @@ function parseArtist(user, lists = {}) {
   };
 }
 
-module.exports = { ENDPOINTS, scriptUrls, clientIdFrom, searchUrl, bigArt, parseRow, parseSearch,
+// ---------- Your account (Player → SoundCloud home) ----------
+// Signed-in api-v2 calls: the same client_id, plus your own sign-in ("OAuth <token>", from SoundCloud's
+// own sign-in page in Nabbit's window). Only your account's own lists are read; streams still play the
+// usual way (yt-dlp, never Go+).
+function apiUrl(path, clientId, params = {}) {
+  const url = new URL(API + String(path).replace(/^\//, ''));
+  url.searchParams.set('client_id', clientId);
+  for (const [k, v] of Object.entries({ linked_partitioning: '1', app_locale: 'en', ...params })) if (v != null) url.searchParams.set(k, String(v));
+  return url.toString();
+}
+// A set (playlist / album) or one of SoundCloud's own mixes ("system playlists": Weekly Wave, Daily
+// Drops, your stations) → a tile row.
+function rowFromSet(p) {
+  if (!p) return null;
+  // Recently played and the picks also hold artists (their profiles) and single tracks.
+  if (p.kind === 'user') {
+    const name = p.username || p.full_name;
+    return name && /^https:\/\/soundcloud\.com\//.test(p.permalink_url || '')
+      ? { provider: 'soundcloud', type: 'artists', kind: 'Artist', title: name, artist: name, url: p.permalink_url, subs: followers(p.followers_count), thumbnail: bigArt(p.avatar_url), arts: [bigArt(p.avatar_url), p.avatar_url].filter(Boolean) }
+      : null;
+  }
+  if (p.kind === 'track') { const t = parseRow(p, 'songs'); return t ? { ...t, arts: artsOf(p) } : null; }
+  if (p.kind === 'system-playlist' || /^soundcloud:system-playlists:/.test(p.urn || '')) {
+    const url = /^https:\/\/soundcloud\.com\//.test(p.permalink_url || '') ? p.permalink_url : null;
+    if (!url && !p.urn) return null;
+    const arts = artsOf(p);
+    return { provider: 'soundcloud', type: 'playlists', kind: 'Mix', title: p.title || p.short_title || 'Mix', url, urn: p.urn || null,
+      artist: (p.user && p.user.username) || 'SoundCloud', artistLinks: [], thumbnail: arts[0] || null, arts,
+      tracks: Array.isArray(p.tracks) ? p.tracks.length || null : null, sub: p.short_description || p.description || null };
+  }
+  if (!p.title && !p.permalink_url) return null;
+  const row = parseRow(p, p.is_album || ['album', 'ep', 'single', 'compilation'].includes(String(p.set_type || '').toLowerCase()) ? 'albums' : 'playlists');
+  if (!row) return null;
+  const arts = artsOf(p);
+  return { ...row, id: p.id || null, thumbnail: row.thumbnail || arts[0] || null, arts };
+}
+// Every picture that could stand for it, best first: its own artwork (500 px, then as given), the
+// mix's made-up one, then its first tracks' artwork (never an uploader's avatar, unless it's a person).
+function artsOf(p) {
+  const list = [p.artwork_url, p.calculated_artwork_url, ...((Array.isArray(p.tracks) ? p.tracks : []).slice(0, 4).map((t) => t && t.artwork_url))]
+    .filter((u) => typeof u === 'string' && /^https:\/\//.test(u) && !/\/avatars-/.test(u));
+  return [...new Set(list.flatMap((u) => [bigArt(u), u.replace(/\{size\}|%7Bsize%7D/gi, 'large')]).filter(Boolean))];
+}
+const uniqBy = (rows, key = (r) => r.url || r.urn) => { const seen = new Set(); return rows.filter((r) => { const k = r && key(r); if (!k || seen.has(k)) return false; seen.add(k); return true; }); };
+/** Your SoundCloud home from the api-v2 answers → { sections: [{ title, kind: 'songs' | 'tiles', items }] }.
+ *  j: { selections (mixed-selections), stream, history (play-history/tracks), likes (track_likes), library (me/library/all) } */
+function parseHome(j = {}) {
+  const sections = [];
+  const coll = (x) => (x && Array.isArray(x.collection) ? x.collection : []);
+  // SoundCloud's picks for you, in its own order ("Made for you", "Your stations", "More of what you like" …).
+  for (const sel of coll(j.selections)) {
+    const items = uniqBy(coll(sel.items).map(rowFromSet).filter(Boolean));
+    if (items.length) sections.push({ title: sel.title || 'For you', kind: 'tiles', items, sub: sel.description || null });
+  }
+  const songs = (list, pick) => uniqBy(list.map(pick).filter(Boolean).map((t) => parseRow(t, 'songs')).filter(Boolean));
+  const feed = songs(coll(j.stream), (x) => (/^track/.test(x.type || 'track') ? x.track : null)).slice(0, 30);
+  if (feed.length) sections.push({ title: 'From your feed', kind: 'songs', items: feed });
+  const feedSets = uniqBy(coll(j.stream).map((x) => (/^playlist/.test(x.type || '') ? rowFromSet(x.playlist) : null)).filter(Boolean));
+  if (feedSets.length) sections.push({ title: 'New sets in your feed', kind: 'tiles', items: feedSets });
+  const hist = songs(coll(j.history), (x) => x.track).slice(0, 30);
+  if (hist.length) sections.push({ title: 'Recently played', kind: 'songs', items: hist });
+  const likes = songs(coll(j.likes), (x) => x.track);
+  if (likes.length) sections.push({ title: 'Your likes', kind: 'songs', items: likes });
+  const lib = uniqBy(coll(j.library).map((x) => rowFromSet(x.playlist || x.system_playlist)).filter(Boolean));
+  if (lib.length) sections.push({ title: 'Your playlists and albums', kind: 'tiles', items: lib });
+  return { sections };
+}
+/** A set's tracks: those that came whole, and the ids still to look up (api-v2 sends only the first few whole). */
+function setTracks(set) {
+  const tracks = (set && Array.isArray(set.tracks)) ? set.tracks : [];
+  return { whole: tracks.filter((t) => t && t.permalink_url), missing: tracks.filter((t) => t && t.id && !t.permalink_url).map((t) => t.id) };
+}
+
+// ---------- Comments (read only; Player → Comments, when YouTube has none) ----------
+// SoundCloud's comments sit at a moment in the track (timestamp, in ms). Newest first, a page at a time.
+function commentsUrl(trackId, clientId, limit = 50) {
+  return apiUrl(`tracks/${encodeURIComponent(trackId)}/comments`, clientId, { threaded: 0, filter_replies: 0, limit, offset: 0 });
+}
+// "next_href" pages (only SoundCloud's own API, with the client_id put back).
+function nextCommentsUrl(href, clientId) {
+  let u;
+  try { u = new URL(String(href)); } catch { return null; }
+  if (u.protocol !== 'https:' || u.hostname !== 'api-v2.soundcloud.com' || !/^\/tracks\/\d+\/comments$/.test(u.pathname)) return null;
+  u.searchParams.set('client_id', clientId);
+  return u.toString();
+}
+function ago(when, now = Date.now()) {
+  const t = Date.parse(String(when || '').replace(/^(\d{4})\/(\d\d)\/(\d\d) /, '$1-$2-$3T').replace(/ ([+-]\d{4})$/, '$1'));
+  if (!Number.isFinite(t)) return '';
+  const s = Math.max(0, (now - t) / 1000);
+  for (const [n, w] of [[31536000, 'year'], [2592000, 'month'], [604800, 'week'], [86400, 'day'], [3600, 'hour'], [60, 'minute']]) {
+    if (s >= n) { const k = Math.floor(s / n); return `${k} ${w}${k === 1 ? '' : 's'} ago`; }
+  }
+  return 'just now';
+}
+// → { comments: [{ id, author, avatar, channelUrl, text, time, at (s into the track), likes, replies }], next }
+function parseComments(json, now = Date.now()) {
+  const comments = ((json && json.collection) || []).filter((c) => c && c.body).map((c) => ({
+    id: String(c.id || ''),
+    author: (c.user && (c.user.username || c.user.full_name)) || '',
+    avatar: c.user && c.user.avatar_url ? String(c.user.avatar_url).replace(/-large\./, '-t200x200.') : null,
+    channelUrl: (c.user && c.user.permalink_url) || null,
+    text: String(c.body),
+    time: ago(c.created_at, now),
+    at: Number.isFinite(Number(c.timestamp)) && c.timestamp != null ? Math.round(Number(c.timestamp) / 1000) : null,
+    likes: '', replies: 0, repliesToken: null, pinned: false, creator: false, hearted: false,
+  }));
+  return { comments, next: (json && json.next_href) ? `sc:${json.next_href}` : null };
+}
+
+module.exports = { commentsUrl, nextCommentsUrl, parseComments, ago, apiUrl, rowFromSet, artsOf, parseHome, setTracks, ENDPOINTS, scriptUrls, clientIdFrom, searchUrl, bigArt, parseRow, parseSearch,
   resolveUrl, ARTIST_SECTIONS, userSectionUrl, isProfileUrl, parseArtist, followers };

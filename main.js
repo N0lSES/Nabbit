@@ -1,22 +1,48 @@
 // Nabbit — main process
-const { app, BrowserWindow, ipcMain, dialog, shell, net, Menu, Tray, nativeImage, Notification, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, net, Menu, Tray, nativeImage, Notification, nativeTheme, safeStorage, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
+// Renames a file, waiting out Windows' brief locks on a file just written (antivirus, search indexing,
+// thumbnailing: "EBUSY: resource busy or locked") — tried again for up to ~2.5 s, then copied across
+// and the old one removed. Used wherever a download or conversion moves its finished file into place.
+const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* no wait */ } };
+function moveFile(from, to) {
+  const waits = [50, 100, 200, 400, 700, 1000];
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(from, to); return; } catch (e) {
+      if (!['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw e;
+      if (i < waits.length) { sleepSync(waits[i]); continue; }
+      try { fs.copyFileSync(from, to); } catch { throw e; }
+      try { fs.rmSync(from, { force: true }); } catch { /* the copy is in place; the leftover goes later */ }
+      return;
+    }
+  }
+}
 const converter = require('./converter');
 const presets = require('./converter/presets');
 const downloaderInfo = require('./downloader/info');
 const music = require('./downloader/music');
+const drm = require('./downloader/drm');
 const ytmusic = require('./downloader/ytmusic');
 const soundcloud = require('./downloader/soundcloud');
 const better = require('./downloader/better');
 const trimmer = require('./trimmer');
 const compressor = require('./compressor');
+const mastering = require('./mastering');
+const libCore = require('./library');
+const slskLib = require('./slsk');
+const slskSearch = require('./slsk-search');
+const slskInputs = require('./slsk-inputs');
 const Formats = require('./downloader/formats');
 const bridge = require('./bridge');
+const spotify = require('./spotify');
 const streamer = require('./streamer');
+const subsonic = require('./downloader/subsonic');
+// Covers from your music server (nbcover://art/<id>): fetched with your sign-in, which pages never see.
+require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'nbcover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false } }, { scheme: 'nbtheme', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 const quick = require('./downloader/quick');
 const shellmenu = require('./shellmenu');
 const { writeFfmetadata } = require('./converter/tags');
@@ -28,6 +54,9 @@ if (!app.requestSingleInstanceLock()) {
   app.exit(0);
   return; // (CommonJS: stops loading the rest of this file in the second copy)
 }
+// Windows knows Nabbit by its own name (not "Electron"): the media overlay, the taskbar and
+// notifications show Nabbit, also when running from source. Same id as the installer's shortcut.
+if (process.platform === 'win32') app.setAppUserModelId('com.nabbit.app');
 // Renamed from Clipsmith: carry the converter presets over from the old data folder, once.
 try {
   const dataDir = app.getPath('userData');
@@ -54,11 +83,23 @@ function writeSettings(patch) {
   try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(next, null, 2)); } catch { /* not saved */ }
 }
 const THEMES = ['system', 'light', 'dark'];
-// Where downloads go unless you pick another folder (Settings → Downloads).
-const downloadDir = () => {
-  const d = readSettings().downloadDir;
-  return typeof d === 'string' && d && fs.existsSync(d) ? d : app.getPath('downloads');
-};
+// Where everything Nabbit makes goes, downloads included (folders.js; Settings → Where results go):
+// Nabbit's own folders in Music, Videos and Documents; one Nabbit folder you choose (Nabbit\Music,
+// Nabbit\Videos, Nabbit\Misc); or next to the original. resultDir makes the folder.
+const folders = require('./folders');
+const homes = () => ({ music: app.getPath('music'), videos: app.getPath('videos'), documents: app.getPath('documents') });
+const saveLayout = () => (folders.LAYOUTS.includes(readSettings().saveLayout) ? readSettings().saveLayout : 'nabbit');
+// The folder you chose for "One Nabbit folder" ('' if none, or it's gone: then Windows' folders).
+const saveRoot = () => { const d = readSettings().saveRoot; return typeof d === 'string' && d && path.isAbsolute(d) && isDir(d) ? d : ''; };
+const curRoot = () => folders.rootFor(saveLayout(), saveRoot());
+function resultDir(input, result, purpose) {
+  const d = folders.outDir({ homes: homes(), layout: saveLayout(), root: saveRoot(), input, result, purpose });
+  try { fs.mkdirSync(d, { recursive: true }); } catch { /* it's there, or it'll fail on writing */ }
+  return d;
+}
+// Where downloads go: Videos\Nabbit\Videos and Music\Nabbit\Music, or <yours>\Nabbit\{Videos,Music}\Downloads.
+const downloadDir = () => resultDir('', 'mp4', 'download');
+const musicDownloadDir = () => resultDir('', 'mp3', 'download');
 const savedTheme = () => (THEMES.includes(readSettings().theme) ? readSettings().theme : 'system');
 try { nativeTheme.themeSource = savedTheme(); } catch { /* set again once ready */ }
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#0c0c0c' : '#e8e8e5');
@@ -253,6 +294,8 @@ function createWindow() {
     },
   });
   win.setMenuBarVisibility(false);
+  // Hidden to the tray and back: Windows forgets the taskbar thumbnail's buttons.
+  win.on('show', () => setTimeout(applyThumbar, 100));
   shownSymbol = symbolColor();
   // Keyboard shortcuts: Ctrl+R / F5 refresh, Ctrl+Shift+R force a full restart,
   // F12 / Ctrl+Shift+I developer tools (only when running from source).
@@ -275,6 +318,8 @@ function createWindow() {
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('page-title-updated', (e) => e.preventDefault());
+  // The mouse's back / forward buttons (and the keyboard's), as Windows reports them: Back / Forward in the app (src/nav-history.js).
+  win.on('app-command', (_e, cmd) => { if (cmd === 'browser-backward' || cmd === 'browser-forward') send('nav-history', cmd === 'browser-backward' ? 'back' : 'forward'); });
   materialOn = blurOn();
   win.on('maximize', applyBlur);
   // Blur off (a normal maximize): un-maximizing also comes back to the default size, centred.
@@ -303,6 +348,8 @@ function createWindow() {
   for (const ev of ['unmaximize', 'leave-full-screen', 'leave-html-full-screen']) win.on(ev, reapplyBlur);
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
   win.once('ready-to-show', () => { if (!startHidden || shownOnce) win.show(); shownOnce = true; });
+  // Settings → Mini player: it opens when Nabbit is minimized or closed to the tray (with a song loaded).
+  for (const ev of ['minimize', 'hide']) win.on(ev, () => { if (readSettings().miniOnMinimize && nowState && nowState.has) openMini(); });
   // Closing the window keeps Nabbit running in the tray (jobs and the browser extension keep working).
   // Settings → "Keep running in the tray when closed" off: closing quits (after asking about running jobs).
   win.on('close', (e) => {
@@ -353,7 +400,7 @@ nativeTheme.on('updated', () => {
   fadeTitleBarSymbols();
 });
 ipcMain.handle('window-title', () => (app.isPackaged ? 'Nabbit' : 'Nabbit (dev)'));
-app.on('before-quit', () => { quitting = true; });
+app.on('before-quit', () => { quitting = true; try { presence.close(); } catch { /* fine */ } try { require('electron').session.fromPartition('persist:nabbit-ytmusic').cookies.flushStore(); } catch { /* fine */ } });
 
 // ---------- System tray ----------
 let tray = null;
@@ -363,7 +410,7 @@ const TOOLS = [
   ['Converter', { tool: 'convert' }],
   ['Trimmer', { tool: 'trim' }],
   ['Compressor', { tool: 'compress' }],
-  ['Audio Editor', { tool: 'editor' }],
+  ['Audio Tools', { tool: 'editor' }],
 ];
 function openTool(target) {
   showWindow();
@@ -373,6 +420,7 @@ function openTool(target) {
 // ---------- Explorer right-click menu (shellmenu.js) ----------
 // Convert / compress run straight away in the background, with the jobs popup; "Open in …" / Trim
 // open the window on that tool with the file loaded.
+const fileActionBatch = new Map(); // 'play:next' → { paths, timer }
 function runShellAction(a) {
   // Started Nabbit just now: let the window load first, so its Jobs list shows the job too.
   if (win && !win.isDestroyed() && win.webContents.isLoading()) {
@@ -386,6 +434,32 @@ function runShellAction(a) {
     const r = chain.route(presets.loadPresets(app.getPath('userData')), path.extname(a.file).slice(1).toLowerCase(), a.value);
     startJob('chain', { input: a.file, to: a.value, hwAccel: readSettings().hwAccel || 'off' },
       `Convert · ${name} → ${r ? chain.label(r) : a.value.toUpperCase()}`, { fromBrowser: true });
+  } else if (a.action === 'share') {
+    // Share link (copy): made in the background; a notification says when it's copied.
+    const tell = (title, body) => { try { new Notification({ title, body, silent: true }).show(); } catch { /* none */ } };
+    shareCreate(a.file).then((r) => {
+      if (r.copied) tell('Link copied', `${r.name}: paste it in Discord.${r.fixed && !r.fixed.startsWith('failed') ? ' (An MP4 copy was made so it plays there.)' : ''}`);
+      else { tell('Link made, not copied yet', r.state === 'needs-enable' ? 'Turn on Funnel for your tailnet in Nabbit (Settings → Share links).' : 'Sharing isn\'t running: see Settings → Share links.'); openTool({ tool: 'settings' }); }
+    }).catch((e) => tell("Couldn't share", e.message));
+  } else if (a.action === 'play' || a.action === 'stems' || a.action === 'slsk') {
+    // Play / Play next / Add to queue / Add to playlist…, Separate stems, Search on Soulseek: done in the
+    // window (src/file-actions.js). Explorer starts Nabbit once per selected file, so the files that
+    // come in together (within half a second) go as one list, in the order they came.
+    const k = `${a.action}:${a.value}`;
+    let b = fileActionBatch.get(k);
+    if (!b) { b = { paths: [], timer: 0 }; fileActionBatch.set(k, b); }
+    if (!b.paths.includes(a.file)) b.paths.push(a.file);
+    clearTimeout(b.timer);
+    b.timer = setTimeout(() => {
+      fileActionBatch.delete(k);
+      // Play next / Add to queue happen quietly (a notification says so); the rest show the window.
+      const quiet = a.action === 'play' && (a.value === 'next' || a.value === 'queue');
+      if (!quiet) showWindow();
+      send('file-action', { action: a.action, how: a.value, paths: b.paths });
+      if (quiet) {
+        try { new Notification({ title: a.value === 'next' ? 'Playing next' : 'Added to the queue', body: b.paths.length === 1 ? path.basename(b.paths[0]) : `${b.paths.length} files`, silent: true }).show(); } catch { /* none */ }
+      }
+    }, 500);
   } else if (a.action === 'compress') {
     const how = a.options.targetMB ? `${a.options.targetMB} MB` : a.options.quality;
     startJob('compress', { input: a.file, ...a.options }, `Compress · ${name} (${how})`, { fromBrowser: true });
@@ -475,18 +549,36 @@ function settingsView() {
     startWithWindows: s.startWithWindows === true,
     startMinimized: s.startMinimized !== false,
     closeToTray: s.closeToTray !== false,
+    mediaKeys: s.mediaKeys !== false,
     windowBlur: blurOn(),
     blurNow: blurNow(),
     blurSupported,
     glassWindow: glassWin,
     shellMenu: !!s.shellMenu,
     downloadDir: downloadDir(),
+    saveLayout: saveLayout(),
+    saveRoot: saveRoot(),
     hwAccel: ['off', 'cuda', 'amf'].includes(s.hwAccel) ? s.hwAccel : 'off',
     theme: nativeTheme.themeSource,
+    accent: /^#[0-9a-f]{6}$/i.test(readSettings().accent || '') ? readSettings().accent : '',
     extClients: extBridge ? extBridge.clients() : [],
     streamQuality: streamer.QUALITIES.includes(s.streamQuality) ? s.streamQuality : 'normal',
+    playDownload: s.playDownload !== false, // the player downloads each song first (else it streams)
+    preferAlbumTracks: s.preferAlbumTracks !== false, // a YouTube music video plays as the album's own track
+    downloadOneAtATime: s.downloadOneAtATime !== false, // downloads wait their turn (one after the other)
+    preferLocal: s.preferLocal !== false, // a streamed song you have as a file plays from your library
+    songPopup: s.songPopup !== false, // a song popup when media keys change the song (Nabbit not in front)
+    miniOnMinimize: !!s.miniOnMinimize, // the mini player opens when Nabbit is minimized
+    replayGain: ['track', 'album'].includes(s.replayGain) ? s.replayGain : 'off', // even out loudness (off by default)
+    rgPreamp: Number.isFinite(Number(s.rgPreamp)) ? Math.max(-12, Math.min(12, Number(s.rgPreamp))) : 0,
+    rgClip: s.rgClip !== false, // never raise a song past its peak
     ytmCompare: s.ytmCompare !== false,
     streamCacheMB: Number.isFinite(Number(s.streamCacheMB)) && s.streamCacheMB !== undefined ? Number(s.streamCacheMB) : 1024,
+    slskUser: s.slskUser || '',
+    slskHasPassword: !!s.slskPass,
+    slskPort: Number(s.slskPort) || 2234,
+    slskOnline: !!(slsk && slsk.loggedIn),
+    ...dcView(),
   };
 }
 // Tells the window (and tray) that something changed, e.g. a tray checkbox.
@@ -497,6 +589,7 @@ function settingsChanged() {
 ipcMain.handle('settings-get', () => settingsView());
 ipcMain.handle('settings-set', async (_e, patch = {}) => {
   const p = patch && typeof patch === 'object' ? patch : {};
+  if ('dataSaver' in p) writeSettings({ dataSaver: !!p.dataSaver }); // Settings → Streaming → Data saver (lite.js)
   if ('startWithWindows' in p || 'startMinimized' in p) {
     const next = {};
     if ('startWithWindows' in p) next.startWithWindows = !!p.startWithWindows;
@@ -505,6 +598,14 @@ ipcMain.handle('settings-set', async (_e, patch = {}) => {
     applyLoginItem();
   }
   if ('closeToTray' in p) writeSettings({ closeToTray: !!p.closeToTray });
+  if ('saveLayout' in p && folders.LAYOUTS.includes(p.saveLayout)) { writeSettings({ saveLayout: p.saveLayout }); libAddMusicFolder(); }
+  if ('discordMode' in p && ['off', 'songs', 'tools'].includes(p.discordMode)) writeSettings({ discordMode: p.discordMode });
+  if ('discordPicture' in p && ['mine', 'preset'].includes(p.discordPicture)) writeSettings({ discordPicture: p.discordPicture });
+  if ('discordAppId' in p && (p.discordAppId === '' || /^\d{15,25}$/.test(String(p.discordAppId)))) writeSettings({ discordAppId: String(p.discordAppId) });
+  if ('discordLookServer' in p && (p.discordLookServer === '' || /^https:\/\/[\w.-]+(:\d+)?\/?$/.test(String(p.discordLookServer)))) { writeSettings({ discordLookServer: String(p.discordLookServer).replace(/\/+$/, '') }); setImmediate(dcUpdate); }
+  for (const k of ['discordAlbum', 'discordTime', 'discordPlay']) if (k in p) writeSettings({ [k]: !!p[k] });
+  if (Object.keys(p).some((k) => k.startsWith('discord'))) dcUpdate();
+  if ('mediaKeys' in p) { writeSettings({ mediaKeys: !!p.mediaKeys }); applyMediaKeys(); }
   if ('windowBlur' in p) {
     writeSettings({ windowBlur: !!p.windowBlur });
     applyBlur();
@@ -519,21 +620,35 @@ ipcMain.handle('settings-set', async (_e, patch = {}) => {
   }
   if ('ytmCompare' in p) writeSettings({ ytmCompare: !!p.ytmCompare });
   if ('streamQuality' in p && streamer.QUALITIES.includes(p.streamQuality)) writeSettings({ streamQuality: p.streamQuality });
+  if ('preferAlbumTracks' in p) { writeSettings({ preferAlbumTracks: !!p.preferAlbumTracks }); videoSwap.clear(); }
+  if ('preferLocal' in p) { writeSettings({ preferLocal: !!p.preferLocal }); setImmediate(settingsChanged); }
+  if ('songPopup' in p) writeSettings({ songPopup: !!p.songPopup });
+  if ('downloadOneAtATime' in p) writeSettings({ downloadOneAtATime: !!p.downloadOneAtATime });
+  if ('miniOnMinimize' in p) writeSettings({ miniOnMinimize: !!p.miniOnMinimize });
+  if ('replayGain' in p && ['off', 'track', 'album'].includes(p.replayGain)) { writeSettings({ replayGain: p.replayGain }); setImmediate(settingsChanged); }
+  if ('rgPreamp' in p && Number.isFinite(Number(p.rgPreamp))) { writeSettings({ rgPreamp: Math.max(-12, Math.min(12, Number(p.rgPreamp))) }); setImmediate(settingsChanged); }
+  if ('rgClip' in p) { writeSettings({ rgClip: !!p.rgClip }); setImmediate(settingsChanged); }
+  if ('playDownload' in p) { writeSettings({ playDownload: !!p.playDownload }); if (!p.playDownload && stream) stream.release(); }
   if ('streamCacheMB' in p && [256, 512, 1024, 2048, 5120, 10240].includes(Number(p.streamCacheMB))) {
     writeSettings({ streamCacheMB: Number(p.streamCacheMB) });
     if (stream) stream.prune();
   }
   if ('hwAccel' in p && ['off', 'cuda', 'amf'].includes(p.hwAccel)) writeSettings({ hwAccel: p.hwAccel });
-  if ('downloadDir' in p) {
-    const d = p.downloadDir;
-    if (d === null || d === '') writeSettings({ downloadDir: '' });
-    else if (typeof d === 'string' && path.isAbsolute(d) && fs.existsSync(d)) writeSettings({ downloadDir: d });
-  }
   if ('shellMenu' in p && isWin && !!p.shellMenu !== !!readSettings().shellMenu) await setShellMenu(!!p.shellMenu);
   if ('theme' in p && THEMES.includes(p.theme)) { nativeTheme.themeSource = p.theme; writeSettings({ theme: p.theme }); }
+  if ('accent' in p && (p.accent === '' || /^#[0-9a-f]{6}$/i.test(String(p.accent)))) { writeSettings({ accent: String(p.accent).toLowerCase() }); accentToJobs(); accentToSmall(); }
   settingsChanged();
   return settingsView();
 });
+// The accent colour (Settings → Appearance) in the Jobs window too.
+let jobsAccentKey = null;
+async function accentToJobs() {
+  if (!jobsWin || jobsWin.isDestroyed()) return;
+  const wc = jobsWin.webContents;
+  if (jobsAccentKey) { try { await wc.removeInsertedCSS(jobsAccentKey); } catch { /* gone */ } jobsAccentKey = null; }
+  const a = readSettings().accent;
+  if (/^#[0-9a-f]{6}$/i.test(a || '')) jobsAccentKey = await wc.insertCSS(`:root { --red: ${a} !important; }`).catch(() => null);
+}
 async function quitApp() {
   if (jobs.size) {
     showWindow();
@@ -560,6 +675,7 @@ function updateTray() {
   tray.setToolTip(running ? `Nabbit — ${running} job${running > 1 ? 's' : ''} running` : 'Nabbit');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Nabbit', click: () => showWindow() },
+    { label: 'Mini player', type: 'checkbox', checked: !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()), click: (m) => (m.checked ? openMini() : closeMini()) },
     { type: 'separator' },
     ...TOOLS.map(([label, target]) => ({ label, click: () => openTool(target) })),
     { type: 'separator' },
@@ -610,6 +726,11 @@ function startBridge() {
     },
     options: () => ({ ...quick.options(), theme: currentTheme() }),
     theme: () => currentTheme(),
+    // Signing in from your browser (Player → YouTube Music / SoundCloud): only while asked for.
+    wants: () => [...signinWaits.keys()],
+    session: (req) => takeSession(req),
+    // The newest extension out (Firefox Add-ons), so an older one can say so and update itself.
+    extLatest: () => extLatestNow(),
     download: ({ url, mode, options, title }) => startJob('quick', { url, mode, options },
       `${mode === 'music' ? 'Music' : 'Video'} · ${title || url}`, { fromBrowser: true }),
     open: ({ url, mode }) => {
@@ -620,7 +741,98 @@ function startBridge() {
   });
 }
 ipcMain.handle('ext-clients', () => (extBridge ? extBridge.clients() : []));
+
+// ---------- Keeping the browser extension up to date ----------
+// Firefox updates add-ons from Firefox Add-ons by itself, about once a day; the extension (0.7.1 on) also
+// asks for an update when it starts and applies one straight away. Nabbit checks which version is out
+// there (every 6 hours) and, when a connected extension is older (or too old to say), offers the update:
+// Settings → Browser extension, and the extension's own popup.
+const EXT_PAGE = 'https://addons.mozilla.org/firefox/addon/nabbit/';
+const EXT_XPI = 'https://addons.mozilla.org/firefox/downloads/latest/nabbit/latest.xpi';
+let extLatest = { v: null, at: 0 };
+function extLatestNow() {
+  if (Date.now() - extLatest.at > 6 * 3600000) {
+    extLatest.at = Date.now();
+    net.fetch('https://addons.mozilla.org/api/v5/addons/addon/nabbit/', { signal: AbortSignal.timeout(15000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { const v = j && j.current_version && j.current_version.version; if (/^\d+(\.\d+){1,3}$/.test(v || '')) extLatest.v = v; })
+      .catch(() => { extLatest.at = Date.now() - 5.5 * 3600000; }); // offline: again in half an hour
+  }
+  return extLatest.v;
+}
+const verNewer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+// → { latest, page, clients: [{ name, ext, old }] } (old: an update is out for it)
+ipcMain.handle('ext-update-info', () => {
+  const latest = extLatestNow();
+  const clients = (extBridge ? extBridge.clients() : []).map((c) => ({ ...c, old: !!(c.seen && (c.ext ? latest && verNewer(latest, c.ext) : true)) }));
+  return { latest, page: EXT_PAGE, clients };
+});
+// Update now: the newest version, opened in your browser (Firefox asks to update it).
+ipcMain.handle('ext-update-open', () => shell.openExternal(EXT_XPI));
 ipcMain.handle('ext-forget', () => { if (extBridge) extBridge.forgetAll(); return []; });
+// The extension for Chrome, Edge, Brave and Opera (extension/chrome: built from the Firefox one by
+// scripts/build-chrome-extension.js). A copy is kept in Nabbit's own folder (%APPDATA%\Nabbit\Chrome
+// extension), where anyone on this PC can pick it with "Load unpacked" (the app's own folder may be in
+// Program Files, and changes on every update). Refreshed when Nabbit's copy changes, so an update of
+// Nabbit updates the extension too (Chrome picks it up when it restarts, or with ↻ on its extensions page).
+const chromeExtSrc = () => (app.isPackaged ? path.join(process.resourcesPath, 'extension-chrome') : path.join(__dirname, 'extension', 'chrome'));
+const chromeExtDir = () => path.join(app.getPath('userData'), 'Chrome extension');
+function chromeExtFiles(dir) {
+  const out = [];
+  (function walk(d, rel) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const r = rel ? path.join(rel, e.name) : e.name;
+      if (e.isDirectory()) walk(path.join(d, e.name), r); else if (e.isFile()) out.push(r);
+    }
+  })(dir, '');
+  return out.sort();
+}
+const CHROME_EXT_README = `Nabbit for Chrome, Edge, Brave and Opera
+==========================================
+
+1. Open your browser's extensions page:
+     Chrome: chrome://extensions    Edge: edge://extensions
+     Brave:  brave://extensions     Opera: opera://extensions
+2. Turn on "Developer mode" (a switch at the top right, or bottom left in Edge).
+3. Click "Load unpacked" and pick this folder.
+4. Pin Nabbit from the puzzle-piece menu, click it, and pair it with Nabbit.
+
+Keep this folder where it is: the browser loads the extension from here.
+Nabbit refreshes it when Nabbit updates; restart the browser (or click the
+refresh arrow on the extension's card) to get the new version.
+`;
+function syncChromeExt() {
+  const src = chromeExtSrc(), dst = chromeExtDir();
+  if (!isDir(src)) return isDir(dst) ? dst : '';
+  const files = chromeExtFiles(src);
+  const hash = crypto.createHash('sha1');
+  for (const f of files) hash.update(f).update(fs.readFileSync(path.join(src, f)));
+  const stamp = hash.digest('hex');
+  const stampFile = path.join(dst, '.nabbit-copy');
+  let have = '';
+  try { have = fs.readFileSync(stampFile, 'utf8').trim(); } catch { have = ''; }
+  if (have === stamp && isFile(path.join(dst, 'manifest.json'))) return dst;
+  for (const f of files) {
+    const to = path.join(dst, f);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(path.join(src, f), to);
+  }
+  fs.writeFileSync(path.join(dst, 'README.txt'), CHROME_EXT_README.replace(/\n/g, '\r\n'));
+  fs.writeFileSync(stampFile, stamp);
+  return dst;
+}
+app.whenReady().then(() => setTimeout(() => { try { syncChromeExt(); } catch (e) { console.warn('Chrome extension copy:', e.message); } }, 4000)).catch(() => {});
+// Its folder opened (and its address copied), to pick with "Load unpacked".
+ipcMain.handle('ext-chrome-folder', async () => {
+  let dir = '';
+  try { dir = syncChromeExt(); } catch { dir = ''; }
+  if (!dir) dir = isDir(chromeExtSrc()) ? chromeExtSrc() : '';
+  if (!dir) throw new Error('The Chrome extension folder is missing (run npm run pack:chrome).');
+  require('electron').clipboard.writeText(dir);
+  const err = await shell.openPath(dir);
+  if (err) throw new Error(err);
+  return dir;
+});
 app.on('window-all-closed', () => {
   // Only reached when quitting (closing the window just hides it to the tray).
   for (const job of jobs.values()) job.cancel();
@@ -646,6 +858,21 @@ ipcMain.handle('pick-folder', async (_e, o = {}) => {
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('default-folder', () => downloadDir());
+ipcMain.handle('music-folder', () => musicDownloadDir());
+// Settings → Where results go: the folders, to show and open.
+ipcMain.handle('nabbit-folders', () => folders.all(homes(), curRoot()));
+// "One Nabbit folder": pick where its Nabbit folder goes (Nabbit\Music, Nabbit\Videos, Nabbit\Misc inside).
+ipcMain.handle('save-root-pick', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose where your Nabbit folder goes', defaultPath: saveRoot() || app.getPath('home'), properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0] || !isDir(r.filePaths[0])) return null;
+  // Picking the Nabbit folder itself means its parent (no Nabbit\Nabbit).
+  const pick = path.basename(r.filePaths[0]).toLowerCase() === 'nabbit' ? path.dirname(r.filePaths[0]) : r.filePaths[0];
+  writeSettings({ saveRoot: pick, saveLayout: 'folder' });
+  libAddMusicFolder();
+  settingsChanged();
+  return settingsView();
+});
+ipcMain.handle('nabbit-folder-open', (_e, dir) => { if (folders.all(homes(), curRoot()).some((f) => f.dir === dir)) { fs.mkdirSync(dir, { recursive: true }); return shell.openPath(dir); } return null; });
 ipcMain.handle('show-item', (_e, p) => shell.showItemInFolder(p));
 ipcMain.handle('open-external', (_e, url) => {
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) return shell.openExternal(url);
@@ -802,11 +1029,32 @@ class Job {
   }
   cancel() {
     this.cancelled = true;
+    if (this.onCancelWait) { const f = this.onCancelWait; this.onCancelWait = null; f(); }
     for (const c of this.children) c.kill();
   }
   log(line) { send('job-log', { id: this.id, line }); }
   status(text) { send('job-status', { id: this.id, text }); }
   progress(percent) { send('job-progress', { id: this.id, percent: Math.max(0, Math.min(100, percent)) }); }
+  // Per-track rows (albums, playlists, Soulseek): Recent downloads → Now → Tracks. rows: [{ key, name }];
+  // state: waiting | queued | downloading (pct) | tagging | finishing | retry | done | failed, note: a few words.
+  tracks(rows, keep = false) {
+    const fresh = rows.map((r) => ({ key: String(r.key), name: String(r.name || '').slice(0, 200), state: r.state || 'waiting', pct: 0, note: '' }));
+    this.rows = keep && this.rows ? [...this.rows, ...fresh.filter((r) => !this.rows.some((x) => x.key === r.key))] : fresh;
+    this.sendRows(true);
+  }
+  track(key, patch) {
+    const r = this.rows && this.rows.find((x) => x.key === String(key));
+    if (!r) return;
+    if (patch.pct != null) patch.pct = Math.max(0, Math.min(100, Math.round(patch.pct)));
+    if (patch.state && patch.state !== 'downloading' && !('pct' in patch)) patch.pct = patch.state === 'done' ? 100 : r.pct;
+    if (patch.state && !('note' in patch)) patch.note = '';
+    Object.assign(r, patch);
+    this.sendRows(patch.state != null && patch.state !== 'downloading');
+  }
+  sendRows(now) {
+    const go = () => { this.rowsTimer = null; if (this.rows) send('job-tracks', { id: this.id, rows: this.rows }); };
+    if (now) { clearTimeout(this.rowsTimer); go(); } else if (!this.rowsTimer) this.rowsTimer = setTimeout(go, 250);
+  }
 
   // Runs a process. opts.duration enables ffmpeg progress, opts.range maps it into part of the bar,
   // opts.percent is a parser returning a percentage, opts.errors maps exit codes to messages,
@@ -889,9 +1137,11 @@ function parsePost(p) {
   const REMUX_EXTS = ['mp4', 'mov', 'mkv', 'webm', 'aac', 'mp3', 'ogg', 'flac'];
   if (p.type === 'remux' && REMUX_EXTS.includes(p.ext)) return { type: 'remux', ext: p.ext };
   if (p.type === 'best') {
-    const preset = presets.loadPresets(app.getPath('userData')).find((x) => x.name === 'To Flac');
-    if (!preset) throw new Error('Converter preset "To Flac" not found. Use "Reset presets" in the Converter tab.');
-    return { type: 'best', preset };
+    const ext = p.ext === 'mp3' ? 'mp3' : 'flac';
+    const name = ext === 'mp3' ? 'To Mp3' : 'To Flac';
+    const preset = presets.loadPresets(app.getPath('userData')).find((x) => x.name === name);
+    if (!preset) throw new Error(`Converter preset "${name}" not found. Use "Reset presets" in the Converter tab.`);
+    return { type: 'best', ext, preset };
   }
   if (p.type === 'reencode' && ['mp4', 'mov', 'mkv', 'webm'].includes(p.ext)) {
     const height = parseInt(p.height, 10);
@@ -922,19 +1172,22 @@ async function applyPost(job, downloaded, post, tmpTag, span) {
   const { dir, ext } = path.parse(downloaded);
   const name = path.parse(downloaded).name.replace(tmpTag, ''); // final name without the temporary tag
   if (post.type === 'best') {
-    // Highest quality possible → FLAC, keeping the tags (the converter copies them; the cover is
-    // embedded afterwards like any music file). Already FLAC, or a lossy original / MP3: kept as-is,
-    // since FLAC can't add anything to it. Lossless originals keep their bit depth; streams
-    // (Opus / AAC) become 16-bit FLAC at the stream's sample rate.
+    // Highest quality possible → FLAC (16-bit) or MP3 (320 kbps), keeping the tags (the converter copies
+    // them; the cover is embedded afterwards like any music file), at the source's sample rate but at
+    // most 48 kHz. A file already in the chosen format is kept as it is, and so is an MP3 when FLAC was
+    // chosen: converting can't improve it.
     const e = ext.slice(1).toLowerCase();
+    const want = post.ext === 'mp3' ? 'mp3' : 'flac';
     const lossless = ['flac', 'wav', 'aif', 'aiff'].includes(e);
-    if (e === 'flac' || (!lossless && (e === 'mp3' || !/\.(webm|opus|ogg|m4a|mp4|aac)$/i.test(ext)))) {
+    if (e === want || (want === 'flac' && !lossless && (e === 'mp3' || !/\.(webm|opus|ogg|m4a|mp4|aac)$/i.test(ext)))) {
       const final = uniquePath(dir, name, e);
-      fs.renameSync(downloaded, final);
-      job.log(`Kept as ${e.toUpperCase()}: converting it to FLAC wouldn't improve it.`);
+      moveFile(downloaded, final);
+      job.log(`Kept as ${e.toUpperCase()}: converting it to ${want.toUpperCase()} wouldn't improve it.`);
       return [final];
     }
-    return applyPost(job, downloaded, { type: 'convert', preset: post.preset, target: lossless ? null : { sampleBits: 16 } }, tmpTag, span);
+    const rate = Math.min(48000, await sampleRateOf(downloaded));
+    const target = want === 'mp3' ? { audioKbps: 320, sampleRate: rate } : { sampleBits: 16, sampleRate: rate };
+    return applyPost(job, downloaded, { type: 'convert', preset: post.preset, target }, tmpTag, span);
   }
   if (post.type === 'remux') {
     // Copy the streams into the new container: no re-encoding, no quality loss.
@@ -985,7 +1238,7 @@ async function applyPost(job, downloaded, post, tmpTag, span) {
       // the " (2)" only avoided the temporary file, so drop it along with the tag.
       const [before, after] = parsed.name.split(tmpTag);
       const final = uniquePath(parsed.dir, before + (/^ \(\d+\)$/.test(after) ? '' : after), parsed.ext.slice(1));
-      fs.renameSync(p, final);
+      moveFile(p, final);
       return final;
     });
   } finally {
@@ -994,7 +1247,7 @@ async function applyPost(job, downloaded, post, tmpTag, span) {
 }
 
 // ---------- Music extras: cover art + lyrics ----------
-const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.1.0'} (desktop media toolbox)`;
+const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.3.3'} (desktop media toolbox)`;
 
 // yt-dlp args to save each track's thumbnail (as JPEG) into a temporary folder, plus cleanup.
 function musicExtras(o) {
@@ -1035,8 +1288,8 @@ async function albumCover(job, tracks, extras, albumDir) {
   return null;
 }
 
-// Embeds cover art (square, max 1000 px) and lyrics into a finished audio file, and saves synced
-// lyrics as a .lrc file next to it. Returns any extra files written (the .lrc).
+// Embeds cover art (square, max 1000 px) and lyrics (synced when LRCLIB has them) into a finished
+// audio file. MP3 lyrics go in as an ID3 USLT frame (music.id3SetLyrics). Returns extra files (none).
 async function finishMusic(job, file, meta, extras, span) {
   const ext = path.extname(file).slice(1).toLowerCase();
   const extra = [];
@@ -1057,11 +1310,6 @@ async function finishMusic(job, file, meta, extras, span) {
     job.status('Looking up lyrics');
     try {
       const found = await music.findLyrics((url, opts) => net.fetch(url, { ...opts, signal: AbortSignal.timeout(10000) }), meta, LRCLIB_UA);
-      if (found && found.synced) {
-        const lrc = path.join(path.dirname(file), `${path.parse(file).name}.lrc`);
-        fs.writeFileSync(lrc, found.synced, 'utf8');
-        extra.push(lrc);
-      }
       lyricsText = found ? found.synced || found.plain : null;
       job.log(found ? (found.instrumental ? 'Lyrics: instrumental' : `Lyrics: ${found.synced ? 'synced' : 'plain'}`) : 'Lyrics: not found on LRCLIB');
     } catch (e) {
@@ -1084,7 +1332,7 @@ async function finishMusic(job, file, meta, extras, span) {
       }
       await job.exec(FFMPEG, music.embedArgs(file, tmp, ext, cover, lyricsText, metaFile), { range: span });
       fs.rmSync(file, { force: true });
-      fs.renameSync(tmp, file);
+      moveFile(tmp, file);
     } catch (e) {
       fs.rmSync(tmp, { force: true });
       job.log(`Tagging skipped: ${e.message}`);
@@ -1092,15 +1340,44 @@ async function finishMusic(job, file, meta, extras, span) {
       if (metaFile) fs.rmSync(metaFile, { force: true });
     }
   }
+  if (lyricsText && ext === 'mp3') {
+    try {
+      const tagged = music.id3SetLyrics(fs.readFileSync(file), lyricsText);
+      if (tagged) {
+        const tmp = `${file}.nabbit-lyrics`;
+        fs.writeFileSync(tmp, tagged);
+        fs.rmSync(file, { force: true });
+        moveFile(tmp, file);
+      } else job.log('Lyrics skipped: this MP3 has a tag Nabbit can\'t edit safely.');
+    } catch (e) {
+      job.log(`Lyrics skipped: ${e.message}`);
+    }
+  }
   return extra;
 }
 
 // ---------- Tools ----------
 const isFile = (p) => typeof p === 'string' && fs.existsSync(p) && fs.statSync(p).isFile();
+const isDir = (p) => { try { return typeof p === 'string' && fs.statSync(p).isDirectory(); } catch { return false; } };
 
 const tools = {
+  // Soulseek: an album (or song) from a search view; see slskDownloadGroup.
+  // o: { session, key, user?, folder?, files?: [paths] }
+  async slsk(job, o) {
+    const sess = slskSessions.get(Number(o.session));
+    const g = sess && sess.view && sess.view.find((x) => x.key === o.key);
+    if (!g) throw new Error('That search is gone; search again.');
+    try {
+      return await slskDownloadGroup(job, sess, g, { ...o, meta: cleanMeta(o.meta) });
+    } finally { fs.rm(path.join(app.getPath('temp'), `nabbit-${job.id}-cover.jpg`), { force: true }, () => {}); }
+  },
+  // Soulseek batch: find and download each item (from any input type; see slsk-inputs.js), one after another.
+  async 'slsk-batch'(job, o) { return slskBatch(job, o); },
+  // Music Downloader, "Soulseek · lossless FLAC": Soulseek first, YouTube Music for the rest.
+  async 'slsk-auto'(job, o) { return slskAuto(job, o); },
   // Video / Music downloader (yt-dlp). videoId / audioId are format IDs picked in the Downloader dropdowns.
   async download(job, o) {
+    if (subsonic.isServerUrl(o.url)) return srvDownload(job, o);
     if (typeof o.url !== 'string' || !/^https?:\/\//i.test(o.url)) throw new Error('Enter a link starting with http:// or https://');
     const fmtId = (v) => (typeof v === 'string' && /^[A-Za-z0-9_.:=-]{1,64}$/.test(v) ? v : null);
     const videoId = fmtId(o.videoId);
@@ -1109,7 +1386,13 @@ const tools = {
     // Quick downloads (browser extension menu): a format selector and sort order instead of format IDs.
     const selector = typeof o.selector === 'string' && /^[\w\[\]=<>^$*+\/.:,!-]{1,120}$/.test(o.selector) ? o.selector : null;
     const sort = typeof o.sort === 'string' && /^[\w:,+.~-]{1,120}$/.test(o.sort) ? o.sort : null;
-    const post = parsePost(o.post);
+    // One-click song downloads (right-click a streamed song → Download): an album format name
+    // (music.albumFormat, e.g. "best:flac") instead of format IDs.
+    let quick = null;
+    if (o.music && !videoId && !audioId && !selector && typeof o.format === 'string') {
+      try { quick = music.albumFormat(o.format); } catch { quick = null; }
+    }
+    const post = parsePost(o.post || (quick && quick.post));
     const extras = o.music ? musicExtras(o) : null;
     const fileList = path.join(os.tmpdir(), `nabbit-dl-${job.id}-${Date.now()}.txt`);
     // With a remux/convert step, download to a temporary name first: the intermediate file is deleted
@@ -1122,8 +1405,8 @@ const tools = {
     if (o.music) args.push('--embed-metadata', ...music.musicTagArgs(), ...extras.args);
     if (videoId && audioId) args.push('-f', `${videoId}+${audioId}`, '--merge-output-format', container || 'mkv');
     else if (videoId || audioId) args.push('-f', videoId || audioId);
-    else if (selector) {
-      args.push('-f', selector);
+    else if (selector || quick) {
+      args.push('-f', selector || quick.selector);
       if (sort) args.push('-S', sort);
       if (!o.music) args.push('--merge-output-format', container || 'mkv');
     }
@@ -1185,9 +1468,54 @@ const tools = {
     }
   },
 
+  // Playlist Converter → Nabbit playlist: each song downloaded (one at a time, remuxed: tagged OGG / M4A) into
+  // <Nabbit Music folder>\Playlist\<name>. → the song files, in the playlist's order (Player mode then
+  // makes the Nabbit playlist of them, with the songs you already had).
+  async playlist(job, o) {
+    const rows = (Array.isArray(o.rows) ? o.rows : []).filter((r) => r && typeof r.url === 'string' && /^https:\/\//.test(r.url)).slice(0, 1000);
+    if (!rows.length) throw new Error('No songs to download.');
+    const outDir = path.join(musicDownloadDir(), 'Playlist', music.safeName(o.name, 'Playlist'));
+    fs.mkdirSync(outDir, { recursive: true });
+    const n = rows.length, files = [], failed = [];
+    for (let i = 0; i < n; i++) {
+      if (job.cancelled) throw new Error('Cancelled');
+      const r = rows[i];
+      // The same job, its bar and status showing this song's part.
+      const sub = Object.create(job);
+      sub.progress = (p) => job.progress(((i + Math.max(0, Math.min(100, p)) / 100) / n) * 100);
+      sub.status = (t) => job.status(`${i + 1} of ${n} · ${t}`);
+      sub.status('Starting');
+      // A remux (the stream copied, no re-encoding) into a container that holds tags and cover art:
+      // Opus / Vorbis into OGG; a song with no such stream (some SoundCloud tracks) as its M4A.
+      let song = null, err = null;
+      for (const format of ['remux:ogg', 'orig:m4a']) {
+        try {
+          const out = await tools.download(sub, { url: r.url, music: true, format, cover: o.cover !== false, lyrics: o.lyrics !== false, outDir });
+          song = (out || []).find((f) => typeof f === 'string' && folders.kindOf(f) === 'audio' && isFile(f)) || null;
+          if (song) break;
+        } catch (e) {
+          if (job.cancelled) throw e;
+          err = e;
+          if (!/Requested format is not available|format.*not available/i.test(e.message)) break; // only a missing stream is worth the other one
+        }
+      }
+      if (song) files.push(song);
+      else {
+        job.log(`Couldn't download ${[r.artist, r.title].filter(Boolean).join(' - ') || r.url}${err ? `: ${err.message}` : ''}`);
+        failed.push(r.title || r.url);
+      }
+      job.progress(((i + 1) / n) * 100);
+    }
+    if (!files.length) throw new Error(`None of the songs downloaded${failed.length ? ` (${failed.length} failed)` : ''}.`);
+    job.status(failed.length ? `Done · ${failed.length} of ${n} failed` : 'Done');
+    return files;
+  },
+
   // Music Downloader: a whole album or playlist (all tracks, or the ones ticked in the track list).
   async album(job, o) {
     if (typeof o.url !== 'string' || !/^https?:\/\//i.test(o.url)) throw new Error('Invalid album link.');
+    // A list rebuilt from YouTube Music songs (a DRM service's playlist): each song's own link.
+    const urls = Array.isArray(o.urls) ? o.urls.filter((u) => typeof u === 'string' && /^https:\/\/[^\s]+$/.test(u)).slice(0, 1000) : null;
     if (typeof o.outDir !== 'string' || !fs.existsSync(o.outDir)) throw new Error('Choose a folder to save to.');
     const fmt = music.albumFormat(o.format);
     const post = fmt.post ? parsePost({ ...fmt.post, audioKbps: o.audioKbps, sampleBits: o.sampleBits, sampleRate: o.sampleRate }) : null;
@@ -1199,32 +1527,57 @@ const tools = {
     const fileList = path.join(os.tmpdir(), `nabbit-album-${job.id}-${Date.now()}.txt`);
     const tmpTag = `.nabbit-part-${job.id}-${Date.now()}`;
     // "01 - Album Artist - Title.ext" (album artist = the uploader, set by musicTagArgs before the name is made).
-    const name = `%(playlist_index)02d - %(meta_album_artist,uploader)s - %(track,title)s${post ? tmpTag : ''}.%(ext)s`;
-    const args = ['--newline', '--yes-playlist', '--playlist-items', items.join(','), '--ffmpeg-location', FFMPEG,
+    const name = `${urls ? '%(autonumber)02d' : '%(playlist_index)02d'} - %(meta_album_artist,uploader)s - %(track,title)s${post ? tmpTag : ''}.%(ext)s`;
+    const args = ['--newline', ...(urls ? ['--no-playlist'] : ['--yes-playlist', '--playlist-items', items.join(',')]), '--ffmpeg-location', FFMPEG,
       '-P', albumDir, '-o', name, '-f', fmt.selector, '--embed-metadata', ...music.musicTagArgs({ album: true }),
       // --no-write-playlist-metafiles: no "00 - Album - … .jpg" playlist thumbnail; cover.jpg is written below.
       ...extras.args, '--no-write-playlist-metafiles',
-      '--print-to-file', music.PRINT_TEMPLATE, fileList, '--no-simulate', '--ignore-errors', '--', o.url];
+      '--print-to-file', music.PRINT_TEMPLATE, fileList, '--no-simulate', '--ignore-errors', '--', ...(urls || [o.url])];
 
     // Progress: "[download] Downloading item 3 of 12" + per-item percentage.
     let item = 0;
     let count = items.length;
+    // Its tracks, each with its own state (Recent downloads → Tracks): titles from the window when sent.
+    const titles = Array.isArray(o.titles) ? o.titles.map((t) => (typeof t === 'string' ? t : '')) : [];
+    const rowKey = (i) => `yt${i}`;
+    job.tracks((urls || items).map((x, i) => ({ key: rowKey(i), name: titles[i] || `Track ${urls ? i + 1 : x}` })), !!o.keepRows);
+    const started = [];
+    let cur = -1;
+    const begin = (i) => {
+      if (i === cur) return;
+      if (cur >= 0) { const r = job.rows && job.rows.find((x) => x.key === rowKey(cur)); if (r && r.state === 'downloading') job.track(rowKey(cur), { state: 'downloaded' }); }
+      cur = i;
+      started.push(i);
+      job.track(rowKey(i), { state: 'downloading', pct: 0 });
+    };
     const percent = (line) => {
+      // One song per link: "[youtube] Extracting URL: <link>" starts the next.
+      const u = urls && /^\[\w+\] Extracting URL: (\S+)/.exec(line);
+      if (u && urls.includes(u[1])) {
+        item = urls.indexOf(u[1]);
+        count = urls.length;
+        begin(item);
+        job.status(`Downloading track ${item + 1} of ${count}`);
+        return (item / count) * 100;
+      }
       const m = /^\[download\] Downloading item (\d+) of (\d+)/.exec(line);
       if (m) {
         item = Number(m[1]) - 1;
         count = Number(m[2]);
+        begin(item);
         job.status(`Downloading track ${m[1]} of ${m[2]}`);
         return (item / count) * 100;
       }
       const pct = ytPercent(line);
+      if (pct != null && cur >= 0) job.track(rowKey(cur), { state: 'downloading', pct });
       return pct == null ? null : ((item + pct / 100) / count) * 100;
     };
+    const onLine = (line) => { if (cur >= 0 && /^ERROR:/.test(line)) job.track(rowKey(cur), { state: 'failed', note: line.replace(/^ERROR:\s*(\[[^\]]+\]\s*)?([\w-]{6,}:\s*)?/, '').slice(0, 80) }); };
     job.status('Starting');
     fs.mkdirSync(albumDir, { recursive: true });
     let tracks = [];
     try {
-      await job.exec(ytDlpPath(), args, { percent, range: [0, 70] });
+      await job.exec(ytDlpPath(), args, { percent, range: [0, 70], onLine });
     } catch (err) {
       // --ignore-errors: a few unavailable tracks shouldn't lose the rest; fail only if nothing arrived.
       if (!fs.existsSync(fileList)) { extras.cleanup(); throw err; }
@@ -1233,7 +1586,14 @@ const tools = {
       if (fs.existsSync(fileList)) tracks = fs.readFileSync(fileList, 'utf8').split(/\r?\n/).filter(Boolean).map(music.parsePrintLine).filter(Boolean);
       fs.rmSync(fileList, { force: true });
     }
-    if (!tracks.length) { extras.cleanup(); throw new Error('No tracks were downloaded.'); }
+    // Which row each downloaded track is (in the order they came, leaving out the ones that failed).
+    const rowState = (i) => { const r = job.rows && job.rows.find((x) => x.key === rowKey(i)); return r ? r.state : ''; };
+    const okRows = [...new Set(started)].filter((i) => rowState(i) !== 'failed');
+    const rowOf = (i) => (okRows.length === tracks.length ? okRows[i] : -1);
+    if (!tracks.length) {
+      for (const i of okRows) job.track(rowKey(i), { state: 'failed', note: 'not downloaded' });
+      extras.cleanup(); throw new Error('No tracks were downloaded.');
+    }
 
     const finals = [];
     try {
@@ -1242,10 +1602,15 @@ const tools = {
         const span = [70 + (30 * i) / tracks.length, 70 + (30 * (i + 1)) / tracks.length];
         const mid = (span[0] + span[1]) / 2;
         job.status(`Finishing track ${i + 1} of ${tracks.length}`);
+        if (rowOf(i) >= 0) job.track(rowKey(rowOf(i)), { state: 'finishing' });
         let outs = [t.filepath];
         if (post) outs = await applyPost(job, t.filepath, post, tmpTag, [span[0], mid]);
         for (const f of outs) finals.push(f, ...(await finishMusic(job, f, t, extras, [mid, span[1]])));
+        if (rowOf(i) >= 0) job.track(rowKey(rowOf(i)), { state: 'done' });
       }
+      // (Counts that don't line up: every track that came is done.)
+      if (!okRows.length || okRows.length !== tracks.length) for (const i of okRows) job.track(rowKey(i), { state: 'done' });
+      for (const r of job.rows || []) if (r.key.startsWith('yt') && ['waiting', 'downloading', 'downloaded'].includes(r.state)) job.track(r.key, { state: 'failed', note: 'not downloaded' });
       // Album art as cover.jpg in the album folder (square, from the first track that has a thumbnail).
       if (extras.cover) {
         const cover = await albumCover(job, tracks, extras, albumDir);
@@ -1324,7 +1689,9 @@ const tools = {
     await convertSlot();
     try {
       if (job.cancelled) throw new Error('Cancelled');
-      return await converter.convert(converterCtx(job), preset, o.input, { hwAccel });
+      // Into Music / Videos / Documents\\Nabbit (by what it makes), unless results stay beside the original.
+      const out = saveLayout() !== 'beside' ? { ...preset, outputFileNameTemplate: folders.retarget(preset.outputFileNameTemplate, resultDir(o.input, preset.outputType || 'x', 'convert')) } : preset;
+      return await converter.convert(converterCtx(job), out, o.input, { hwAccel });
     } finally {
       releaseConvertSlot();
     }
@@ -1370,8 +1737,8 @@ const tools = {
       } finally {
         releaseConvertSlot();
       }
-      // Next to the original, named after it.
-      const dir = path.dirname(o.input);
+      // In the Nabbit folder for what it made (or next to the original), named after the original.
+      const dir = resultDir(o.input, path.extname(files[0]).slice(1), 'convert');
       const name = path.parse(o.input).name;
       return files.map((f) => {
         const p = path.parse(f);
@@ -1405,8 +1772,9 @@ const tools = {
         { windowsHide: true, maxBuffer: 256 << 20 }, (_e, out) => resolve(out || '')));
       segs = trimmer.keyframeStarts(segs, trimmer.parseKeyframes(text));
     }
-    const { dir, name, ext } = path.parse(o.input);
+    const { name, ext } = path.parse(o.input);
     const outExt = trimmer.outputExt(ext, mode);
+    const dir = resultDir(o.input, outExt, 'trim');
     const total = segs.reduce((n, g) => n + g[1] - g[0], 0);
     const merge = !!o.merge && segs.length > 1;
     // Optional output format: a Converter preset run on each finished cut (keeps the tags).
@@ -1454,6 +1822,10 @@ const tools = {
 
   // Compressor: one file of any kind (video, audio, image, GIF, PDF) with that kind's settings.
   // o: { input, kind?, settings?, keepIfBigger? }. Old callers (the right-click menu): { input, quality, targetMB }.
+  // Audio Tools · Mastering: the chain (mastering.js) over the whole file in a worker thread, then
+  // encoded next to it as "<name> (master).<ext>" with the source's tags and cover.
+  // o: { input, settings, format: 'auto' | 'wav' | 'flac' | 'mp3' }
+  async master(job, o) { return masterFile(job, o); },
   async compress(job, o) {
     if (!isFile(o.input)) throw new Error('Input file not found.');
     const kind = compressor.kindOf(o.input);
@@ -1465,8 +1837,12 @@ const tools = {
         : { ...s, mode: 'quality', codec: 'h264', q: { high: 80, medium: 62, low: 40 }[o.quality] ?? 62 };
       s.hw = { cuda: 'nvenc', amf: 'amf' }[readSettings().hwAccel] || 'cpu';
     }
-    const { dir, name } = path.parse(o.input);
+    // Right-click menu on a song or a picture: High quality / Balanced / Smallest file.
+    if (!o.settings && kind === 'audio') s = { ...s, kbps: { high: 192, medium: 128, low: 96 }[o.quality] ?? 128 };
+    if (!o.settings && kind === 'image') s = { ...s, q: { high: 85, medium: 75, low: 55 }[o.quality] ?? 75 };
+    const { name } = path.parse(o.input);
     const ext = compressor.outExt(o.input, kind, s);
+    const dir = resultDir(o.input, ext, 'compress');
     const out = uniquePath(dir, `${name}_small`, ext);
     const before = fs.statSync(o.input).size;
     if (kind === 'pdf') {
@@ -1549,6 +1925,16 @@ const tools = {
   },
 };
 
+const DL_QUEUED = new Set(['download', 'playlist', 'album', 'slsk', 'slsk-auto']);
+let dlChain = Promise.resolve();
+const dlWaiting = []; // jobs waiting for their turn, in order
+function dlWaitingPaint() {
+  dlWaiting.forEach((j, i) => {
+    j.status(i ? `Waiting: ${i} ahead of it in line` : 'Waiting: next in line');
+    const info = jobInfo.get(j.id);
+    if (info) info.status = 'Waiting';
+  });
+}
 // Starts a job. fromBrowser: started from the browser extension's menu, so the main window is told
 // about it (it didn't start it) and the jobs popup opens.
 function startJob(type, opts, title, { fromBrowser = false } = {}) {
@@ -1556,20 +1942,2836 @@ function startJob(type, opts, title, { fromBrowser = false } = {}) {
   if (!tool) throw new Error(`Unknown tool: ${type}`);
   const job = new Job(nextId++);
   jobs.set(job.id, job);
-  jobInfo.set(job.id, { id: job.id, title: String(title || 'Job').slice(0, 200), status: 'Starting', percent: 0, done: false });
+  jobInfo.set(job.id, { id: job.id, type, title: String(title || 'Job').slice(0, 200), status: 'Starting', percent: 0, done: false });
   if (jobInfo.size > 50) jobInfo.delete(jobInfo.keys().next().value);
   updateTray();
   if (fromBrowser) {
     send('job-added', { id: job.id, title: jobInfo.get(job.id).title });
     showJobsPopup();
   }
-  tool(job, opts || {})
-    .then((outputs) => send('job-done', { id: job.id, ok: true, output: outputs[0], outputs }))
+  // Downloads (songs, albums, playlists, Soulseek) wait their turn: one at a time, in the order you
+  // started them (Settings → Music downloader → One download at a time; on unless you turn it off), so
+  // you can line up a pile and leave it.
+  let run;
+  if (DL_QUEUED.has(type) && readSettings().downloadOneAtATime !== false) {
+    dlWaiting.push(job);
+    dlWaitingPaint();
+    // (Cancelled while it waits: out of the line at once.)
+    const gaveUp = new Promise((_, reject) => { job.onCancelWait = () => { const i = dlWaiting.indexOf(job); if (i >= 0) { dlWaiting.splice(i, 1); dlWaitingPaint(); } reject(new Error('Cancelled')); }; });
+    const turn = dlChain = dlChain.catch(() => {}).then(() => {
+      job.onCancelWait = null;
+      const i = dlWaiting.indexOf(job);
+      if (i >= 0) dlWaiting.splice(i, 1);
+      dlWaitingPaint();
+      if (job.cancelled) throw new Error('Cancelled before it started');
+      job.status('Starting');
+      return tool(job, opts || {});
+    });
+    run = Promise.race([turn, gaveUp]);
+  } else run = tool(job, opts || {});
+  run
+    .then((outputs) => {
+      recentAdd(outputs, { title: jobInfo.get(job.id) && jobInfo.get(job.id).title, type, url: opts && typeof opts.url === 'string' ? opts.url : null });
+      // New music in a library folder: into Local Files now (not only when the folder watch sees it).
+      try { if (lib && (outputs || []).some((f) => typeof f === 'string' && libCovers(lib.folders, f))) libWatchSoon(); } catch { /* later */ }
+      send('job-done', { id: job.id, ok: true, output: outputs[0], outputs });
+    })
     .catch((err) => send('job-done', { id: job.id, ok: false, error: err.message }))
-    .finally(() => { jobs.delete(job.id); updateTray(); });
+    .finally(() => { jobs.delete(job.id); updateTray(); dcUpdate(); });
+  dcUpdate();
   return job.id;
 }
 ipcMain.handle('run-job', async (_e, type, opts, title) => ({ id: startJob(type, opts, title) }));
+
+// ---------- Player mode: the music library ----------
+// The folders you pick (default: Music and the download folder) are scanned for audio files; each
+// file's tags are read with ffprobe once and kept in library.json with its size and date, so later
+// scans only read new or changed files. Ratings and loved songs are Nabbit's own (not written to files).
+const libFile = () => path.join(app.getPath('userData'), 'library.json');
+let lib = null;
+function libLoad() {
+  if (lib) return lib;
+  try { lib = JSON.parse(fs.readFileSync(libFile(), 'utf8')); } catch { lib = null; }
+  if (!lib || typeof lib !== 'object') lib = {};
+  if (!Array.isArray(lib.folders)) {
+    // Music, and your music download folder if it isn't in there already.
+    const m = musicDownloadDir();
+    lib.folders = [app.getPath('music')].filter((d) => fs.existsSync(d));
+    if (!libCovers(lib.folders, m)) lib.folders.push(m);
+    lib.autoMusic = m;
+  }
+  // The old "Save downloads to" folder (now replaced by Where results go) stays in your library.
+  const old = readSettings().downloadDir;
+  if (typeof old === 'string' && old) {
+    if (isDir(old) && !libCovers(lib.folders, old)) lib.folders.push(old);
+    writeSettings({ downloadDir: '' });
+  }
+  if (!lib.tracks || typeof lib.tracks !== 'object') lib.tracks = {};
+  // v2: tracks record whether they have a video; read every file's tags again once.
+  if (lib.v !== 2) { lib.tracks = {}; lib.v = 2; }
+  if (!lib.user || typeof lib.user !== 'object') lib.user = {};
+  return lib;
+}
+let libSaveTimer = null;
+function libSave() {
+  clearTimeout(libSaveTimer);
+  libSaveTimer = setTimeout(() => { try { fs.writeFileSync(libFile(), JSON.stringify(lib)); } catch { /* read-only profile */ } }, 500);
+}
+// Folders you switched off (Local Files → Folders): their songs stay scanned but aren't shown in the
+// library (or used for Discovery). A song belongs to the innermost library folder it's in, so a folder
+// inside a switched-off one can still be on.
+const libNorm = (d) => path.resolve(d).toLowerCase().replace(/[\\/]+$/, '');
+function libOwner(L, p) {
+  const f = libNorm(p);
+  let best = null, len = -1;
+  for (const d of L.folders) { const n = libNorm(d); if ((f === n || f.startsWith(n + path.sep.toLowerCase()) || f.startsWith(n + '/')) && n.length > len) { best = d; len = n.length; } }
+  return best;
+}
+function libHiddenTest(L) {
+  const off = new Set((L.off || []).filter((d) => L.folders.includes(d)));
+  if (!off.size) return () => false;
+  return (p) => off.has(libOwner(L, p));
+}
+const libView = () => {
+  const L = libLoad();
+  const hidden = libHiddenTest(L);
+  const counts = new Map(L.folders.map((d) => [d, 0]));
+  const tracks = [];
+  const ix = lfPlays(); // your plays, from your Last.fm history (Player → Last.fm stats)
+  for (const t of Object.values(L.tracks)) {
+    const o = libOwner(L, t.path);
+    if (o) counts.set(o, counts.get(o) + 1);
+    if (hidden(t.path)) continue;
+    const pl = ix ? ix.get(lfsync.songKey(t.artist || t.albumArtist, t.title)) : null;
+    tracks.push({ ...t, ...(L.user[t.path] || {}), ...(pl ? { lfPlays: pl.n, lfLast: pl.last } : {}) });
+  }
+  // dlDir: Nabbit's own download folder (Music\Nabbit): its artist folders are artists too (not "Nabbit").
+  let dlDir = '';
+  try { dlDir = musicDownloadDir(); } catch { dlDir = ''; }
+  return { folders: L.folders, off: (L.off || []).filter((d) => L.folders.includes(d)), counts: Object.fromEntries(counts), tracks, scanning: libScanning, dlDir };
+};
+function probeJson(file) {
+  return new Promise((resolve) => {
+    execFile(FFPROBE, ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', file], { windowsHide: true, maxBuffer: 8 << 20, timeout: 20000 }, (err, out) => {
+      if (err) return resolve(null);
+      try { resolve(JSON.parse(out)); } catch { resolve(null); }
+    });
+  });
+}
+// Every audio file under a folder (skips hidden and system folders). Folder links and junctions are
+// followed (OneDrive, a second drive linked in), each real folder once.
+async function walkAudio(dir, out, depth = 0, seen = new Set()) {
+  if (depth > 24 || out.length > 100000) return;
+  let real = dir;
+  try { real = await fs.promises.realpath(dir); } catch { /* as it is */ }
+  const key = real.toLowerCase();
+  if (seen.has(key)) return;
+  seen.add(key);
+  let ents;
+  try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of ents) {
+    if (e.name.startsWith('.') || e.name.startsWith('$')) continue;
+    const p = path.join(dir, e.name);
+    let isDir = e.isDirectory(), isFile = e.isFile();
+    if (e.isSymbolicLink() || (!isDir && !isFile)) { try { const st = await fs.promises.stat(p); isDir = st.isDirectory(); isFile = st.isFile(); } catch { continue; } }
+    if (isDir) await walkAudio(p, out, depth + 1, seen);
+    else if (isFile && libCore.isAudio(e.name) && !e.name.includes('.nabbit-')) out.push(p);
+  }
+}
+// A file's tags. If ffprobe can't open it by its name (some characters in a name can be read as part of
+// a pattern or an address), again as file:<path>; if that fails too it still goes in the library, by its
+// file name, and is read again on the next scan.
+async function probeTrack(f, st) {
+  let j = await probeJson(f);
+  if (!j) j = await probeJson(`file:${f}`);
+  if (j) return libCore.trackFromProbe(f, j, st);
+  const t = libCore.trackFromProbe(f, { streams: [{ codec_type: 'audio' }], format: {} }, st);
+  if (t) { t.unread = true; t.mtime = -1; }
+  return t;
+}
+let libScanning = false, libScanAgain = false;
+async function libScan() {
+  if (libScanning) { libScanAgain = true; return; }
+  libScanning = true;
+  const L = libLoad();
+  try {
+    const files = [];
+    for (const d of L.folders) await walkAudio(d, files);
+    const seen = new Set(files);
+    let changed = false;
+    for (const p of Object.keys(L.tracks)) if (!seen.has(p)) { delete L.tracks[p]; changed = true; }
+    const todo = [];
+    for (const f of files) {
+      let st;
+      try { st = fs.statSync(f); } catch { continue; }
+      const old = L.tracks[f];
+      if (!old || old.size !== st.size || Math.round(old.mtime) !== Math.round(st.mtimeMs)) todo.push({ f, st });
+    }
+    let done = 0;
+    send('lib-progress', { done, total: todo.length });
+    const worker = async () => {
+      while (todo.length) {
+        const { f, st } = todo.shift();
+        const t = await probeTrack(f, st);
+        if (t) L.tracks[f] = t; else delete L.tracks[f];
+        changed = true;
+        done++;
+        if (done % 25 === 0) { send('lib-progress', { done, total: done + todo.length }); send('lib-changed'); }
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, worker));
+    if (changed) libSave();
+    send('lib-progress', { done, total: done });
+  } finally {
+    libScanning = false;
+    send('lib-changed');
+    if (libScanAgain) { libScanAgain = false; libScan(); }
+  }
+}
+// Kept in step with your folders: a change in one (an album copied in, a download finished, a file
+// renamed or deleted) scans again a couple of seconds after things go quiet.
+const libWatchers = new Map(); // folder → FSWatcher
+let libWatchTimer = null;
+function libWatchSoon() { clearTimeout(libWatchTimer); libWatchTimer = setTimeout(() => libScan(), 2500); }
+function libWatch() {
+  const L = libLoad();
+  for (const [d, w] of libWatchers) if (!L.folders.includes(d)) { try { w.close(); } catch { /* gone */ } libWatchers.delete(d); }
+  for (const d of L.folders) {
+    if (libWatchers.has(d) || !isDir(d)) continue;
+    try {
+      const w = fs.watch(d, { recursive: true, persistent: false }, (ev, name) => {
+        const n = String(name || '');
+        if (n.includes('.nabbit-') || /(^|[\\/])\./.test(n)) return; // our own part files, hidden files
+        const ext = path.extname(n).slice(1).toLowerCase();
+        if (!n || !ext || libCore.isAudio(n) || ev === 'rename') libWatchSoon();
+      });
+      w.on('error', () => { try { w.close(); } catch { /* gone */ } libWatchers.delete(d); });
+      libWatchers.set(d, w);
+    } catch { /* a drive that can't be watched: scanned at start and on Rescan */ }
+  }
+}
+ipcMain.handle('lib-get', () => {
+  const first = !lib;
+  const v = libView();
+  if (first) { setTimeout(libScan, 300); setTimeout(libWatch, 1500); } // look for new files each time Nabbit starts
+  return v;
+});
+// Is dir one of the library folders, or inside one?
+function libCovers(list, dir) {
+  const norm = (d) => path.resolve(d).toLowerCase().replace(/[\\/]+$/, '');
+  const d = norm(dir);
+  return list.some((f) => { const x = norm(f); return d === x || d.startsWith(x + path.sep.toLowerCase()) || d.startsWith(x + '/'); });
+}
+// Your music download folder is in Local Files by default, so downloads build your library. Added
+// once per folder (when it changes): remove it in Local Files and it stays removed.
+function libAddMusicFolder() {
+  try {
+    const L = libLoad();
+    const dir = musicDownloadDir();
+    if (L.autoMusic === dir) return;
+    L.autoMusic = dir;
+    if (!libCovers(L.folders, dir)) { L.folders.push(dir); libSave(); libScan(); if (libWatchers.size) libWatch(); } else libSave();
+  } catch { /* the library loads later */ }
+}
+ipcMain.handle('lib-scan', () => { libScan(); return true; });
+ipcMain.handle('lib-add-folder', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Add a music folder', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const L = libLoad();
+  if (!L.folders.includes(r.filePaths[0])) L.folders.push(r.filePaths[0]);
+  libSave(); libScan(); libWatch();
+  return L.folders;
+});
+// Switch a library folder on or off (its songs shown or hidden). → the library as lib-get gives it.
+ipcMain.handle('lib-folder-on', (_e, dir, on) => {
+  const L = libLoad();
+  if (!L.folders.includes(dir)) return libView();
+  const off = new Set(L.off || []);
+  if (on) off.delete(dir); else off.add(dir);
+  L.off = [...off].filter((d) => L.folders.includes(d));
+  libSave();
+  send('lib-changed');
+  return libView();
+});
+ipcMain.handle('lib-remove-folder', (_e, dir) => {
+  const L = libLoad();
+  L.folders = L.folders.filter((d) => d !== dir);
+  libSave(); libScan(); libWatch();
+  return L.folders;
+});
+// Files you play from the Toolbox (Recent, the stem splitter, the compressor, ...) that aren't in the
+// library: for this session the player treats them like library songs (covers, waveform, effects).
+const extraTracks = new Map(); // path → track
+const libKnown = (p) => typeof p === 'string' && (!!libLoad().tracks[p] || extraTracks.has(p));
+const libTrack = (p) => libLoad().tracks[p] || extraTracks.get(p);
+// → the tracks for these files (library entries, or read now), in order; files that can't be read are left out.
+ipcMain.handle('play-files-info', async (_e, paths) => {
+  const out = [];
+  for (const raw of (Array.isArray(paths) ? paths : []).slice(0, 500)) {
+    const f = typeof raw === 'string' ? path.resolve(raw) : '';
+    if (!f || !isFile(f)) continue;
+    let t = libLoad().tracks[f] || extraTracks.get(f);
+    if (!t) {
+      try { t = libCore.trackFromProbe(f, await probeJson(f), fs.statSync(f)); } catch { t = null; }
+      if (t) extraTracks.set(f, t);
+    }
+    if (t) out.push(t);
+  }
+  return out;
+});
+ipcMain.handle('lib-rate', (_e, p, o = {}) => {
+  if (!libKnown(p)) return false;
+  const L = libLoad();
+  const u = { ...(L.user[p] || {}) };
+  if (o.rating != null) u.rating = Math.max(0, Math.min(5, Math.round(Number(o.rating) || 0)));
+  if (o.loved != null) u.loved = !!o.loved;
+  L.user[p] = u;
+  libSave();
+  return u;
+});
+// A song's lyrics, looked for in order: the file's tags; a .lrc file beside it (same name, or the
+// title); LRCLIB (online, matched on artist, title, album and length; results cached so each song is
+// looked up once; a miss is retried after a week). → { text, source: 'tags' | 'lrc' | 'lrclib' } | null
+const lyricsMem = new Map();
+ipcMain.handle('lib-lyrics', async (_e, p, { online = true } = {}) => {
+  if (!libKnown(p)) return null;
+  const t = libTrack(p);
+  const j = await probeJson(p);
+  if (j) {
+    const all = { ...((j.streams || []).find((x) => x.codec_type === 'audio') || {}).tags, ...(j.format || {}).tags };
+    for (const [k, v] of Object.entries(all)) if (/^(lyrics(-\w+)?|unsyncedlyrics|uslt|©lyr)$/i.test(k) && String(v).trim()) return { text: String(v), source: 'tags' };
+  }
+  const dir = path.dirname(p), stem = path.parse(p).name;
+  const clean = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((n) => /\.lrc$/i.test(n)); } catch { /* none */ }
+  const lrc = names.find((n) => path.parse(n).name === stem)
+    || names.find((n) => clean(path.parse(n).name) === clean(stem))
+    || (t.title ? names.find((n) => clean(path.parse(n).name).endsWith(clean(t.title))) : null);
+  if (lrc) {
+    try {
+      const buf = fs.readFileSync(path.join(dir, lrc));
+      const text = (buf[0] === 0xff && buf[1] === 0xfe ? buf.toString('utf16le') : buf.toString('utf8')).replace(/^﻿/, '');
+      if (text.trim()) return { text, source: 'lrc' };
+    } catch { /* unreadable */ }
+  }
+  if (!online || !t.title) return null;
+  const key = crypto.createHash('sha1').update(`${(t.artist || '').toLowerCase()}|${t.title.toLowerCase()}|${Math.round(t.duration || 0)}`).digest('hex').slice(0, 20);
+  const cacheDir = path.join(app.getPath('userData'), 'lyrics');
+  const cache = path.join(cacheDir, `${key}.json`);
+  try {
+    const c = JSON.parse(fs.readFileSync(cache, 'utf8'));
+    if (c.text) return { text: c.text, source: 'lrclib' };
+    if (Date.now() - c.at < 7 * 86400000) return null;
+  } catch { /* not cached */ }
+  if (lyricsMem.has(key)) return lyricsMem.get(key);
+  const job = (async () => {
+    try {
+      const found = await music.findLyrics((url, opts) => net.fetch(url, { ...opts, signal: AbortSignal.timeout(10000) }),
+        { artist: t.artist || t.albumArtist, title: t.title, album: t.album, duration: t.duration }, LRCLIB_UA);
+      const text = found && !found.instrumental ? found.synced || found.plain : null;
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(cache, JSON.stringify({ text, instrumental: !!(found && found.instrumental), at: Date.now() }));
+      return text ? { text, source: 'lrclib' } : found && found.instrumental ? { text: '', source: 'lrclib', instrumental: true } : null;
+    } catch { return null; } finally { setTimeout(() => lyricsMem.delete(key), 1000); }
+  })();
+  lyricsMem.set(key, job);
+  return job;
+});
+// A song's music video from YouTube (Player mode's Video switch when there's no local one): found by
+// artist and title (library.pickMusicVideo), remembered for the song, and downloaded at up to 720p
+// into the temp folder (only the one showing is kept). next: "Not this one", try the next result.
+let ytvChild = null, ytvFor = null;
+// The official music video on YouTube for a song (library.pickMusicVideo), or null.
+// In order:
+//   1. YouTube Music's own link: the song (its URL when it came from YouTube Music, else found there by
+//      artist and title, in its language) and the official music video it's paired with. Exact and fast.
+//   2. A YouTube search, "<artist> <title> official music video", picked by library.pickMusicVideo (by
+//      name in either writing: YouTube Music's title for the song counts too).
+//   3. The same with "MV" (how many Japanese and Korean videos are named), then the YouTube Music title.
+async function searchMusicVideo({ title, artist, duration, url }, skip = []) {
+  title = music.searchTitle(title); // the song's name only (no "(feat. …)", "[prod. …]")
+  const titles = [];
+  const ok = (v) => v && v.id && !skip.includes(v.id);
+  try {
+    let vid = ytVideoId(url);
+    if (!vid) {
+      const row = await findOnYtm({ kind: 'track', title, artist: artist || null, duration: Number(duration) || null }).catch(() => null);
+      vid = row ? ytVideoId(row.url) : null;
+      if (row && row.title) titles.push(music.searchTitle(row.title));
+    }
+    if (vid) {
+      const mv = ytcomments.officialVideoFor(await ytJson(ytmusic.nextRequest(vid)), vid);
+      if (ok(mv)) return { ...mv, synced: !!(duration && mv.duration && Math.abs(mv.duration - duration) <= 10), via: 'ytm' };
+    }
+  } catch { /* YouTube Music didn't answer: search YouTube */ }
+  const want = { title, artist, duration, titles };
+  const queries = [`${artist} ${title} official music video`, `${artist} ${title} MV`];
+  if (titles[0] && titles[0].toLowerCase() !== title.toLowerCase()) queries.push(`${artist} ${titles[0]} MV`);
+  let answered = false, err = null;
+  for (const q of queries) {
+    const json = await ytDlpJson(`ytsearch8:${q.trim()}`, ['--flat-playlist'], 60000, { shared: false }).catch((e) => { err = e; return null; });
+    if (json) answered = true;
+    const found = json && libCore.pickMusicVideo(json.entries || [], want, skip);
+    if (found) return { ...found.pick, synced: found.synced };
+  }
+  if (!answered && err) throw err; // YouTube didn't answer at all: not remembered as "no video"
+  return null;
+}
+const YT_PICK_V = 3; // raise when pickMusicVideo changes, so remembered picks are looked up again
+// The song's music video on YouTube: remembered, else looked up. next: skip the one remembered.
+const ytFinding = new Map();
+async function findYtFor(p, next = false) {
+  const L = libLoad();
+  const t = L.tracks[p];
+  const u = (L.user[p] = { ...(L.user[p] || {}) });
+  if (next && u.yt) { u.ytSkip = [...new Set([...(u.ytSkip || []), u.yt.id])].slice(-20); delete u.yt; }
+  if (u.yt && u.ytV !== YT_PICK_V) delete u.yt; // picked before the way of picking changed: looked up again
+  if (!u.yt) {
+    if (!next && ytFinding.has(p)) return ytFinding.get(p);
+    const job = (async () => {
+      const artist = libCore.splitArtists(t.artist || t.albumArtist)[0] || '';
+      const yt = await searchMusicVideo({ title: t.title, artist, duration: t.duration }, u.ytSkip || []);
+      if (!yt) { libSave(); throw new Error(next ? 'No other music video found.' : 'No music video found on YouTube.'); }
+      u.yt = yt; u.ytV = YT_PICK_V;
+      libSave();
+      return u;
+    })();
+    ytFinding.set(p, job);
+    try { return await job; } finally { ytFinding.delete(p); }
+  }
+  libSave();
+  return u;
+}
+const ytTempDir = () => path.join(app.getPath('temp'), 'nabbit-mv');
+const ytHave = (id) => { try { const f = fs.readdirSync(ytTempDir()).find((n) => n.startsWith(`${id}.`) && !/\.(part|ytdl|temp)/.test(n)); return f ? path.join(ytTempDir(), f) : null; } catch { return null; } };
+// Why a music video didn't come (userData\video-log.txt, the newest 256 KB): the song, the error and
+// yt-dlp's last lines, so a failure on someone else's PC can be read.
+const videoLogFile = () => path.join(app.getPath('userData'), 'video-log.txt');
+function videoLog(text) {
+  try {
+    const f = videoLogFile();
+    if (isFile(f) && fs.statSync(f).size > 256e3) { const keep = fs.readFileSync(f, 'utf8').slice(-128e3); fs.writeFileSync(f, keep.slice(keep.indexOf('\n') + 1)); }
+    const deno = bundled('bin', 'deno.exe');
+    fs.appendFileSync(f, `[${new Date().toISOString()}] yt-dlp ${ytDlpPath()} · deno ${deno || 'not bundled'}\n${text}\n\n`);
+  } catch { /* not kept */ }
+}
+ipcMain.handle('video-log', () => { const f = videoLogFile(); if (!isFile(f)) fs.writeFileSync(f, ''); shell.openPath(f); });
+ipcMain.handle('lib-yt-video', async (_e, p, o = {}) => {
+  try { return await libYtVideo(p, o); } catch (e) {
+    const t = (libLoad().tracks || {})[p] || {};
+    videoLog(`${t.artist || '?'} - ${t.title || path.basename(p)}\n${e.message}${e.tail ? `\n${e.tail}` : ''}`);
+    throw e;
+  }
+});
+// A video YouTube won't play here (blocked in this country, age-restricted, private, removed): the next
+// match is tried instead (and this one isn't picked again for the song).
+const YT_GONE_RE = /not available|unavailable|private video|blocked|copyright|confirm your age|age-restricted|inappropriate|been removed|terminated|members[- ]only|join this channel/i;
+const YT_GONE = { test: (m) => YT_GONE_RE.test(m) && !/format is not available/i.test(m) }; // a missing format is yt-dlp's problem, not the video's
+async function libYtVideo(p, { next = false } = {}) {
+  let tries = 0;
+  for (;;) {
+    try { return await libYtVideoOnce(p, { next: next || tries > 0 }); } catch (e) {
+      if (!YT_GONE.test(e.message) || ++tries > 4) {
+        if (YT_GONE.test(e.message)) throw Object.assign(new Error('No music video that plays here was found on YouTube.'), { tail: `${e.message}${e.tail ? `\n${e.tail}` : ''}` });
+        throw e;
+      }
+      const t = (libLoad().tracks || {})[p] || {};
+      videoLog(`${t.artist || '?'} - ${t.title || path.basename(p)}\nSkipped (trying the next match): ${e.message}`);
+    }
+  }
+}
+async function libYtVideoOnce(p, { next = false } = {}) {
+  if (!libKnown(p)) throw new Error('Not in the library.');
+  const u = await findYtFor(p, next);
+  return { ...u.yt, file: await ytVideoFile(u.yt.id, p) };
+}
+// A YouTube video (id) downloaded to the temp folder (720p at most, mp4), progress sent as
+// lib-yt-progress { path: progKey }. Only the newest one is kept. → its file.
+async function ytVideoFile(rawId, progKey) {
+  const dir = ytTempDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const id = String(rawId).replace(/[^\w-]/g, '');
+  const p = progKey;
+  const have = () => ytHave(id);
+  // Only the video showing is kept: the others go.
+  const tidy = () => { try { for (const n of fs.readdirSync(dir)) if (!n.startsWith(`${id}.`)) fs.rm(path.join(dir, n), { force: true }, () => {}); } catch { /* fine */ } };
+  let file = have();
+  if (!file) {
+    if (ytvChild && ytvFor !== id) { try { ytvChild.kill(); } catch { /* gone */ } }
+    ytvFor = id;
+    await new Promise((resolve, reject) => {
+      const child = spawn(ytDlpPath(), ['--newline', '--no-playlist', '--ffmpeg-location', FFMPEG, '-N', '4', '--http-chunk-size', '10M',
+        '-f', 'bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720]+ba/b[height<=720]/b',
+        '--merge-output-format', 'mp4', '-P', dir, '-o', `${id}.%(ext)s`, '--', `https://www.youtube.com/watch?v=${id}`], { windowsHide: true });
+      ytvChild = child;
+      let err = '';
+      const lines = [];
+      const onLine = (d) => {
+        for (const line of String(d).split(/\r?\n/)) {
+          if (line.trim() && !/^\[download\]\s+[\d.]+%/.test(line)) { lines.push(line); if (lines.length > 40) lines.shift(); }
+          const pct = ytPercent(line);
+          if (pct != null) send('lib-yt-progress', { path: p, percent: pct });
+          if (/ERROR/.test(line)) err = line.replace(/^ERROR:\s*/, '');
+        }
+      };
+      child.stdout.on('data', onLine);
+      child.stderr.on('data', onLine);
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (ytvChild === child) ytvChild = null;
+        if (code === 0) resolve();
+        else reject(Object.assign(new Error(child.killed ? 'Stopped' : err || "Couldn't download the video."), { tail: lines.slice(-15).join('\n') }));
+      });
+    });
+    file = have();
+    if (!file) throw new Error("Couldn't download the video.");
+  }
+  tidy();
+  return file;
+}
+
+// The loop on the cover (Player mode, like a "canvas"): 8 seconds cut from the song's music video,
+// silent, 480 × 640 from the middle, the last second faded into the first so it loops without a jump. Cut from a
+// video beside the song (local) or from YouTube's, fetching just that part (a few seconds); kept in
+// userData/loops (the newest 400).
+const LOOP_S = 8;
+const loopJobs = new Map();
+function loopStart(d) {
+  d = Number(d) || 0;
+  if (!d) return 30;
+  if (d < LOOP_S + 4) return 0;
+  return Math.max(0, Math.min(d - LOOP_S - 2, Math.max(Math.min(15, d / 4), d * 0.4)));
+}
+function loopCut(input, ss, out) {
+  const tmp = `${out}.part.mp4`;
+  // Upright (3:4), from the middle: the panel shows it zoomed to fill the top of the panel.
+  const scale = 'fps=30,scale=480:640:force_original_aspect_ratio=increase,crop=480:640,format=yuv420p';
+  const blend = `[0:v]${scale},split[a][b];[a]trim=1:${LOOP_S + 1},setpts=PTS-STARTPTS[m];[b]trim=0:1,setpts=PTS-STARTPTS[h];[m][h]xfade=transition=fade:duration=1:offset=${LOOP_S - 1}[v]`;
+  const run = (filter) => new Promise((resolve) => execFile(FFMPEG, ['-v', 'error', '-y', ...(ss ? ['-ss', String(ss)] : []), '-i', input, '-t', String(LOOP_S + 1), '-an',
+    '-filter_complex', filter, '-map', '[v]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-movflags', '+faststart', '-f', 'mp4', tmp],
+  { windowsHide: true, timeout: 60000 }, (err) => resolve(!err && fs.existsSync(tmp) && fs.statSync(tmp).size > 0)));
+  return run(blend).then((ok) => ok || run(`[0:v]${scale},trim=0:${LOOP_S},setpts=PTS-STARTPTS[v]`)).then((ok) => {
+    if (!ok) { fs.rm(tmp, { force: true }, () => {}); throw new Error("Couldn't make the loop."); }
+    moveFile(tmp, out);
+  });
+}
+function ytSection(id, from, to, dir) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(ytDlpPath(), ['--no-playlist', '--no-part', '--ffmpeg-location', FFMPEG,
+      '-f', 'bv*[height<=720][vcodec^=avc1]/bv*[height<=720]/bv*/b', '--download-sections', `*${from}-${to}`,
+      '-P', dir, '-o', 'clip.%(ext)s', '--', `https://www.youtube.com/watch?v=${id}`], { windowsHide: true });
+    let err = '';
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 90000);
+    child.stderr.on('data', (d) => { const m = /ERROR:\s*(.*)/.exec(String(d)); if (m) err = m[1]; });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      const f = (() => { try { return fs.readdirSync(dir).find((n) => n.startsWith('clip.')); } catch { return null; } })();
+      if (code === 0 && f) resolve(path.join(dir, f)); else reject(new Error(err || "Couldn't fetch the video."));
+    });
+  });
+}
+// A loop cut from a YouTube video: { key, make }.
+function ytLoopJob(yt) {
+  const id = yt.id.replace(/[^\w-]/g, '');
+  const ss = Math.floor(loopStart(yt.duration));
+  return {
+    key: `p34|y|${id}|${ss}`,
+    make: async (out) => {
+      const full = ytHave(id);
+      if (full) return loopCut(full, ss, out);
+      const tmp = fs.mkdtempSync(path.join(app.getPath('temp'), 'nabbit-loop-'));
+      try {
+        // A couple of seconds either side: the cut starts on a keyframe near the start.
+        const clip = await ytSection(id, Math.max(0, ss - 2), ss + LOOP_S + 3, tmp);
+        await loopCut(clip, Math.min(2, ss), out);
+      } finally { fs.rm(tmp, { recursive: true, force: true }, () => {}); }
+    },
+  };
+}
+// find: only look the music video up (and remember it), so a later loop needs just the clip.
+// No music video for the song is an answer, not an error: { file: null } / { found: false } (an error
+// thrown here gets printed in the console every time).
+const NO_VIDEO = /^No (other )?music video found/;
+ipcMain.handle('lib-yt-loop', async (_e, p, o = {}) => {
+  try { return await libYtLoop(p, o || {}); } catch (e) {
+    if (NO_VIDEO.test(String(e && e.message))) return (o && o.find) ? { found: false } : { file: null, none: true };
+    throw e;
+  }
+});
+async function libYtLoop(p, { local = null, find = false } = {}) {
+  if (!libKnown(p)) throw new Error('Not in the library.');
+  if (find) { if (local && libKnown(local)) return { found: true }; const u = await findYtFor(p); return { found: !!u.yt }; }
+  const L = libLoad();
+  let key, make;
+  if (local && libKnown(local)) {
+    const v = L.tracks[local];
+    const ss = loopStart(v.duration);
+    key = `p34|f|${local}|${v.size}|${v.mtime}|${ss}`;
+    make = (out) => loopCut(local, ss, out);
+    return { file: await loopMade(key, make) };
+  }
+  for (let tries = 0; ; tries++) {
+    ({ key, make } = ytLoopJob((await findYtFor(p, tries > 0)).yt));
+    try { return { file: await loopMade(key, make) }; } catch (e) { if (!YT_GONE.test(e.message) || tries >= 3) throw e; }
+  }
+}
+// A song played from the Music Downloader: its music video is looked up by artist and title (the
+// answer, found or not, is remembered in userData/loops/found.json), then cut the same way.
+let loopFound = null;
+const loopFoundFile = () => path.join(app.getPath('userData'), 'loops', 'found.json');
+function loopFoundGet() {
+  if (!loopFound) { try { loopFound = JSON.parse(fs.readFileSync(loopFoundFile(), 'utf8')); } catch { loopFound = {}; } }
+  return loopFound;
+}
+const loopSearching = new Map();
+ipcMain.handle('stream-loop', async (_e, meta) => {
+  try { return await streamLoop(meta || {}); } catch (e) {
+    if (/^No (title|(other )?music video)/.test(String(e && e.message))) return (meta && meta.find) ? { found: false } : { file: null, none: true };
+    throw e;
+  }
+});
+async function streamLoop(meta = {}) {
+  const title = music.searchTitle(String(meta.title || '').trim()); // the song's name only
+  const artist = libCore.firstArtist(meta.artist);
+  if (!title) throw new Error('No title.');
+  const k = `${artist.toLowerCase()}|${title.toLowerCase()}`;
+  const found = loopFoundGet();
+  let yt = found[k] && found[k].yt;
+  const fresh = found[k] && found[k].v === YT_PICK_V && (found[k].yt || Date.now() - found[k].at < 7 * 86400000); // a miss is tried again after a week
+  if (!fresh) {
+    if (!loopSearching.has(k)) {
+      loopSearching.set(k, searchMusicVideo({ title, artist, duration: Number(meta.duration) || 0, url: meta.url }, (found[k] && found[k].skip) || []).finally(() => loopSearching.delete(k)));
+    }
+    yt = await loopSearching.get(k);
+    found[k] = { yt, at: Date.now(), v: YT_PICK_V, skip: (found[k] && found[k].skip) || [] };
+    try { fs.mkdirSync(path.dirname(loopFoundFile()), { recursive: true }); fs.writeFileSync(loopFoundFile(), JSON.stringify(found)); } catch { /* not saved */ }
+  }
+  if (!yt) throw new Error('No music video found on YouTube.');
+  if (meta.find) return { found: true };
+  for (let tries = 0; ; tries++) {
+    const { key, make } = ytLoopJob(yt);
+    try { return { file: await loopMade(key, make) }; } catch (e) {
+      if (!YT_GONE.test(e.message) || tries >= 3) throw e;
+      // Not playable here: the next match, and this one remembered as skipped.
+      const skip = [...new Set([...((found[k] && found[k].skip) || []), yt.id])].slice(-20);
+      yt = await searchMusicVideo({ title, artist, duration: Number(meta.duration) || 0, url: meta.url }, skip);
+      found[k] = { yt, at: Date.now(), skip, v: YT_PICK_V };
+      try { fs.writeFileSync(loopFoundFile(), JSON.stringify(found)); } catch { /* not saved */ }
+      if (!yt) throw new Error('No music video that plays here was found on YouTube.');
+    }
+  }
+}
+// A streamed song's music video (YouTube Music, SoundCloud): looked up by artist and title (remembered
+// with the loops' finds), downloaded like a library song's, played muted in step with the song. next:
+// skip the one found; one YouTube won't play here is skipped the same way.
+async function streamYtPick(meta, next) {
+  const title = music.searchTitle(String(meta.title || '').trim());
+  const artist = libCore.firstArtist(meta.artist);
+  if (!title) throw new Error('No title.');
+  const k = `${artist.toLowerCase()}|${title.toLowerCase()}`;
+  const found = loopFoundGet();
+  let f = found[k] || {};
+  let skip = f.skip || [];
+  if (next && f.yt) { skip = [...new Set([...skip, f.yt.id])].slice(-20); f = {}; }
+  let yt = f.v === YT_PICK_V ? f.yt : null;
+  if (!yt) {
+    yt = await searchMusicVideo({ title, artist, duration: Number(meta.duration) || 0, url: meta.url }, skip);
+    found[k] = { yt, at: Date.now(), skip, v: YT_PICK_V };
+    try { fs.mkdirSync(path.dirname(loopFoundFile()), { recursive: true }); fs.writeFileSync(loopFoundFile(), JSON.stringify(found)); } catch { /* not saved */ }
+  }
+  if (!yt) throw new Error(next ? 'No other music video found.' : 'No music video found on YouTube.');
+  return yt;
+}
+ipcMain.handle('stream-yt-video', async (_e, meta = {}) => {
+  const who = `${meta.artist || '?'} - ${meta.title || '?'} (streamed)`;
+  for (let tries = 0; ; tries++) {
+    let yt;
+    try {
+      yt = await streamYtPick(meta, !!meta.next || tries > 0);
+      return { ...yt, file: await ytVideoFile(yt.id, String(meta.key || '')) };
+    } catch (e) {
+      if (!yt || !YT_GONE.test(e.message) || tries >= 4) { videoLog(`${who}\n${e.message}${e.tail ? `\n${e.tail}` : ''}`); throw e; }
+      videoLog(`${who}\nSkipped (trying the next match): ${e.message}`);
+    }
+  }
+});
+// Makes the loop (once, even when asked twice) and keeps the newest 400.
+async function loopMade(key, make) {
+  const dir = path.join(app.getPath('userData'), 'loops');
+  fs.mkdirSync(dir, { recursive: true });
+  const out = path.join(dir, `${crypto.createHash('sha1').update(key).digest('hex').slice(0, 20)}.mp4`);
+  if (fs.existsSync(out)) { const now = new Date(); fs.utimes(out, now, now, () => {}); return out; }
+  if (!loopJobs.has(out)) {
+    loopJobs.set(out, make(out).finally(() => {
+      loopJobs.delete(out);
+      // Keep the newest 400.
+      try {
+        const all = fs.readdirSync(dir).filter((n) => n.endsWith('.mp4')).map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t);
+        for (const x of all.slice(400)) fs.rm(path.join(dir, x.n), { force: true }, () => {});
+      } catch { /* fine */ }
+    }));
+  }
+  await loopJobs.get(out);
+  return out;
+}
+
+// Cover art for a song: a cover image in its folder first ("cover", "front", "folder", "albumart" …,
+// also in an Artwork / Covers / Scans subfolder), else the picture embedded in the file, else any
+// other image in the folder. Made into a square JPEG and cached (a changed image is picked up).
+const COVER_RE = /\.(jpe?g|png|webp|bmp|gif)$/i;
+function folderCover(dir) {
+  const rank = (n) => {
+    const b = path.parse(n).name.toLowerCase();
+    if (/^cover$|^\[?cover\]?$|^album ?cover$/.test(b)) return 0;
+    if (/cover/.test(b) && !/back|inside|inlay|disc|cd\d?$/.test(b)) return 1;
+    if (/^front$|front/.test(b)) return 2;
+    if (/^folder$/.test(b)) return 3;
+    if (/albumart|album art|artwork|^art$/.test(b) && !/small/.test(b)) return 4;
+    if (/albumartsmall/.test(b)) return 6;
+    return 9;
+  };
+  const look = (d) => { try { return fs.readdirSync(d).filter((n) => COVER_RE.test(n)).map((n) => ({ p: path.join(d, n), r: rank(n) })); } catch { return []; } };
+  let found = look(dir);
+  for (const sub of ['Artwork', 'artwork', 'Covers', 'covers', 'Cover', 'Scans', 'scans', 'Art']) {
+    const d = path.join(dir, sub);
+    if (fs.existsSync(d)) found = found.concat(look(d).map((x) => ({ ...x, r: x.r + 0.5 })));
+  }
+  found.sort((x, y) => x.r - y.r);
+  return { named: found.find((x) => x.r < 6) || null, any: found[0] || null };
+}
+const coverJobs = new Map();
+ipcMain.handle('lib-cover', async (_e, p, size = 360) => {
+  if (!libKnown(p)) return null;
+  const out = await coverFile(p, size);
+  return out ? `data:image/jpeg;base64,${fs.readFileSync(out).toString('base64')}` : null;
+});
+// The cached JPEG of a library song's cover (made if needed), or null.
+async function coverFile(p, size = 360) {
+  // size 'full': the picture as it is (no scaling or cropping), for the full-size view.
+  const full = size === 'full';
+  const px = full ? 0 : Math.max(48, Math.min(600, Number(size) || 360));
+  const { named, any } = folderCover(path.dirname(p));
+  const embedded = libTrack(p).hasCover;
+  // Where the picture comes from decides the cache name, so a new or changed cover image shows.
+  const src = named ? named.p : embedded ? p : any ? any.p : null;
+  if (!src) return null;
+  let st;
+  try { st = fs.statSync(src); } catch { return null; }
+  const dir = path.join(app.getPath('userData'), 'covers');
+  fs.mkdirSync(dir, { recursive: true });
+  const out = path.join(dir, `${crypto.createHash('sha1').update(`${src}|${st.mtimeMs}|${st.size}|${px}`).digest('hex').slice(0, 20)}.jpg`);
+  if (!fs.existsSync(out)) {
+    if (!coverJobs.has(out)) {
+      coverJobs.set(out, (async () => {
+        const run = (from, args) => new Promise((resolve) => execFile(FFMPEG, ['-v', 'error', '-y', '-i', from, ...args, ...(full ? [] : ['-vf', `scale=${px}:${px}:force_original_aspect_ratio=increase,crop=${px}:${px}`]), '-frames:v', '1', '-q:v', full ? '2' : '4', out],
+          { windowsHide: true, timeout: 20000 }, (err) => resolve(!err && fs.existsSync(out) && fs.statSync(out).size > 0)));
+        if (src === p ? await run(p, ['-map', '0:v:0']) : await run(src, [])) return;
+        // The chosen image wouldn't open: fall back to the embedded picture, then any image.
+        if (src !== p && embedded && await run(p, ['-map', '0:v:0'])) return;
+        if (any && any.p !== src) await run(any.p, []);
+      })().finally(() => coverJobs.delete(out)));
+    }
+    await coverJobs.get(out);
+  }
+  return isFile(out) && fs.statSync(out).size > 0 ? out : null;
+}
+
+// ---------- Recent downloads (the right-hand box) ----------
+// Every file a job makes, newest first, kept in recent.json (at most 300). The box lists them, plays
+// them, and lets you drag one out of the window onto the desktop or into another app.
+const recentFile = () => path.join(app.getPath('userData'), 'recent.json');
+let recentCache = null;
+function recentLoad() {
+  if (recentCache) return recentCache;
+  try { recentCache = JSON.parse(fs.readFileSync(recentFile(), 'utf8')); } catch { recentCache = []; }
+  if (!Array.isArray(recentCache)) recentCache = [];
+  return recentCache;
+}
+function recentSave() {
+  try { fs.writeFileSync(recentFile(), JSON.stringify(recentCache.slice(0, 300))); } catch { /* read-only profile */ }
+}
+function recentAdd(outputs, { title, type, url }) {
+  const list = recentLoad();
+  const files = (outputs || []).filter((f) => typeof f === 'string' && isFile(f));
+  if (!files.length) return;
+  for (const f of files.slice(0, 100).reverse()) {
+    const i = list.findIndex((r) => r.path === f);
+    if (i >= 0) list.splice(i, 1);
+    let size = 0;
+    try { size = fs.statSync(f).size; } catch { /* gone */ }
+    list.unshift({ path: f, name: path.basename(f), size, at: Date.now(), type, title: title || path.basename(f), url: url && /^https?:\/\//i.test(url) ? url : null });
+  }
+  recentCache = list.slice(0, 300);
+  recentSave();
+  send('recent-changed');
+}
+const recentKnown = (p) => typeof p === 'string' && recentLoad().some((r) => r.path === p);
+ipcMain.handle('recent-list', () => recentLoad().map((r) => ({ ...r, exists: isFile(r.path) })));
+ipcMain.handle('recent-remove', (_e, p) => { recentCache = recentLoad().filter((r) => r.path !== p); recentSave(); return true; });
+ipcMain.handle('recent-clear', () => { recentCache = []; recentSave(); return true; });
+ipcMain.handle('recent-trash', async (_e, p) => {
+  if (!recentKnown(p)) throw new Error('Not in the list.');
+  if (isFile(p)) await shell.trashItem(p);
+  recentCache = recentLoad().filter((r) => r.path !== p); recentSave();
+  return true;
+});
+ipcMain.handle('recent-open', (_e, p) => (recentKnown(p) && isFile(p) ? shell.openPath(p) : 'File not found.'));
+ipcMain.handle('recent-folder', () => shell.openPath(downloadDir()));
+// A small JPEG of a frame (video) or the cover (audio), cached; null when there's no picture.
+const thumbJobs = new Map();
+function recentThumbPath(p) {
+  let st;
+  try { st = fs.statSync(p); } catch { return null; }
+  const dir = path.join(app.getPath('userData'), 'thumbs');
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, `${crypto.createHash('sha1').update(`${p}|${st.mtimeMs}|${st.size}`).digest('hex').slice(0, 20)}.jpg`);
+}
+function recentThumb(p) {
+  if (!recentKnown(p) || !isFile(p)) return Promise.resolve(null);
+  const out = recentThumbPath(p);
+  if (!out) return Promise.resolve(null);
+  if (fs.existsSync(out)) return Promise.resolve(out);
+  if (thumbJobs.has(out)) return thumbJobs.get(out);
+  const ext = path.extname(p).slice(1).toLowerCase();
+  const video = ['mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', 'ogv', 'flv', 'wmv', 'ts', 'gif'].includes(ext);
+  const run = (args) => new Promise((resolve) => {
+    execFile(FFMPEG, args, { windowsHide: true, timeout: 20000 }, (err) => resolve(!err && fs.existsSync(out) && fs.statSync(out).size > 0));
+  });
+  const scale = 'scale=160:90:force_original_aspect_ratio=increase,crop=160:90';
+  const job = (async () => {
+    // A frame a little way in (skips black intros); short clips: the first frame. Audio: its cover.
+    const ok = video
+      ? (await run(['-v', 'error', '-y', '-ss', '3', '-i', p, '-frames:v', '1', '-vf', scale, '-q:v', '5', out]))
+        || (await run(['-v', 'error', '-y', '-i', p, '-frames:v', '1', '-vf', scale, '-q:v', '5', out]))
+      : await run(['-v', 'error', '-y', '-i', p, '-map', '0:v:0', '-frames:v', '1', '-vf', scale, '-q:v', '5', out]);
+    thumbJobs.delete(out);
+    return ok ? out : null;
+  })();
+  thumbJobs.set(out, job);
+  return job;
+}
+ipcMain.handle('recent-thumb', async (_e, p) => {
+  const f = await recentThumb(p);
+  return f ? `data:image/jpeg;base64,${fs.readFileSync(f).toString('base64')}` : null;
+});
+// Drag a file out of the window (desktop, Explorer, Discord, an editor …), like a browser's downloads.
+// ---------- VST3 plugins for the player's effects (vsthost/ → bin\nabbit-vsthost.exe) ----------
+// The host is a separate program: plugins are native code, and a crash takes only the host down.
+// Frames both ways: u32 "NBX1", u32 type (1 command / JSON, 2 audio), u32 length, payload.
+const VST_MAGIC = 0x3158424E;
+const vstHostPath = () => bundled('bin', 'nabbit-vsthost.exe') || [path.join(__dirname, 'vsthost', 'build', 'Release', 'nabbit-vsthost.exe')].find((p) => isFile(p)) || null;
+const vstDefaultDir = () => path.join(process.env.CommonProgramFiles || 'C:\\Program Files\\Common Files', 'VST3');
+let vst = null; // { child, owner, reqs, nextReq, initKey }
+function vstFrame(type, payload) {
+  const head = Buffer.alloc(12);
+  head.writeUInt32LE(VST_MAGIC, 0); head.writeUInt32LE(type, 4); head.writeUInt32LE(payload.length, 8);
+  return Buffer.concat([head, payload]);
+}
+function vstSend(text) { if (vst && vst.child.stdin.writable) vst.child.stdin.write(vstFrame(1, Buffer.from(text, 'utf8'))); }
+function vstToOwner(ch, ...args) { if (vst && vst.owner && !vst.owner.isDestroyed()) vst.owner.send(ch, ...args); }
+function vstStart(owner) {
+  if (vst) { vst.owner = owner; return true; }
+  const exe = vstHostPath();
+  if (!exe) return false;
+  const child = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  const me = { child, owner, reqs: new Map(), nextReq: 1, initKey: '' };
+  vst = me;
+  let buf = Buffer.alloc(0);
+  child.stdout.on('data', (d) => {
+    buf = buf.length ? Buffer.concat([buf, d]) : d;
+    while (buf.length >= 12) {
+      if (buf.readUInt32LE(0) !== VST_MAGIC) { try { child.kill(); } catch { /* gone */ } return; }
+      const type = buf.readUInt32LE(4), len = buf.readUInt32LE(8);
+      if (buf.length < 12 + len) break;
+      const body = buf.subarray(12, 12 + len);
+      buf = buf.subarray(12 + len);
+      if (type === 2) { if (vst === me) vstToOwner('vst-audio', Buffer.from(body)); continue; }
+      let m;
+      try { m = JSON.parse(body.toString('utf8')); } catch { continue; }
+      if (m.re != null && me.reqs.has(m.re)) { me.reqs.get(m.re)(m); me.reqs.delete(m.re); } else if (m.ev && vst === me) vstToOwner('vst-event', m);
+    }
+  });
+  child.stdin.on('error', () => {});
+  const gone = (code) => {
+    for (const done of me.reqs.values()) done({ ok: false, error: 'The plugin host stopped.' });
+    me.reqs.clear();
+    if (vst === me) { vstToOwner('vst-event', { ev: 'exit', code }); vst = null; }
+  };
+  child.on('error', () => gone(-1));
+  child.on('exit', (code) => gone(code));
+  return true;
+}
+function vstAsk(text) {
+  return new Promise((resolve) => {
+    if (!vst) return resolve({ ok: false, error: 'The plugin host isn\'t running.' });
+    const re = vst.nextReq++;
+    vst.reqs.set(re, resolve);
+    vstSend(text.replace('{re}', String(re)));
+    setTimeout(() => { if (vst && vst.reqs.has(re)) { vst.reqs.delete(re); resolve({ ok: false, error: 'The plugin didn\'t answer.' }); } }, 30000);
+  });
+}
+// Plugin files: *.vst3 (files or bundles) in the usual folder and the ones you added.
+function vstScan() {
+  const dirs = [vstDefaultDir(), ...(readSettings().vstDirs || [])];
+  const found = new Map();
+  const walk = (dir, depth) => {
+    let list;
+    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const d of list) {
+      const p = path.join(dir, d.name);
+      if (/\.vst3$/i.test(d.name)) { if (!found.has(p.toLowerCase())) found.set(p.toLowerCase(), { path: p, name: d.name.replace(/\.vst3$/i, '') }); continue; }
+      if (d.isDirectory() && depth < 4) walk(p, depth + 1);
+    }
+  };
+  for (const d of dirs) walk(d, 0);
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+}
+ipcMain.handle('vst-info', () => ({ host: !!vstHostPath(), dirs: [vstDefaultDir(), ...(readSettings().vstDirs || [])], plugins: vstScan() }));
+ipcMain.handle('vst-add-folder', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'A folder with VST3 plugins', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const dirs = [...new Set([...(readSettings().vstDirs || []), r.filePaths[0]])];
+  writeSettings({ vstDirs: dirs });
+  return { host: !!vstHostPath(), dirs: [vstDefaultDir(), ...dirs], plugins: vstScan() };
+});
+ipcMain.handle('vst-start', (e, sr, block) => {
+  if (!vstStart(e.sender)) return { ok: false, error: 'The plugin host isn\'t built yet (see vsthost\\README.md).' };
+  // Nabbit's window, so the plugins' windows belong to it (they stay above it and minimise with it).
+  let owner = '0';
+  try { const h = win.getNativeWindowHandle(); owner = (h.length >= 8 ? h.readBigUInt64LE(0) : BigInt(h.readUInt32LE(0))).toString(); } catch { /* none */ }
+  const key = `${Math.round(Number(sr) || 48000)}\t${Math.max(64, Math.min(16384, Number(block) || 4096))}\t${owner}`;
+  if (vst.initKey !== key) { vst.initKey = key; vstSend(`init\t${key}`); }
+  return { ok: true };
+});
+ipcMain.handle('vst-load', (_e, id, p, comp = '', ctrl = '') => {
+  if (!/\.vst3$/i.test(String(p)) || !fs.existsSync(p)) return { ok: false, error: 'Plugin not found.' };
+  const clean = (s) => String(s || '').replace(/[^A-Za-z0-9+/=]/g, '');
+  return vstAsk(`load\t{re}\t${Number(id) | 0}\t${p}\t${clean(comp)}\t${clean(ctrl)}`);
+});
+ipcMain.handle('vst-state', (_e, id) => vstAsk(`state\t{re}\t${Number(id) | 0}`));
+ipcMain.on('vst-cmd', (_e, cmd, arg) => {
+  if (cmd === 'unload' || cmd === 'editor') vstSend(`${cmd}\t${Number(arg) | 0}`);
+  else if (cmd === 'order') vstSend(`order\t${(Array.isArray(arg) ? arg : []).map((x) => Number(x) | 0).join(',')}`);
+});
+// A block of audio from the player: u32 seq, u32 frames, left, right (floats). Dropped if the host is behind.
+ipcMain.on('vst-audio', (_e, data) => {
+  if (!vst || !vst.child.stdin.writable || vst.child.stdin.writableLength > 1 << 20) return;
+  let b;
+  try { b = Buffer.isBuffer(data) ? data : ArrayBuffer.isView(data) ? Buffer.from(data.buffer, data.byteOffset, data.byteLength) : Buffer.from(new Uint8Array(data)); } catch { return; }
+  if (b.length < 8) return;
+  vst.child.stdin.write(vstFrame(2, b));
+});
+app.on('will-quit', () => { if (vst) { try { vstSend('quit'); setTimeout(() => { try { vst && vst.child.kill(); } catch { /* gone */ } }, 1500); } catch { /* gone */ } } });
+
+// The player's effects read audio through Web Audio, which gets only silence from file:// media; while
+// they're on, your files play through the local stream server instead (library songs and the music
+// videos in the temp folder only).
+ipcMain.handle('media-url', async (_e, p) => {
+  const inMv = typeof p === 'string' && path.resolve(p).toLowerCase().startsWith(path.resolve(ytTempDir()).toLowerCase() + path.sep);
+  if (!(libKnown(p) || inMv) || !isFile(p)) throw new Error('Not a library file.');
+  return getStreamer().localUrl(p);
+});
+// The play bar's waveform: the average loudness (RMS) of each of 1200 slices of the song, from ffmpeg
+// decoding it (mono, 16-bit); kept in userData/waves. (RMS rather than the loudest point: a loud,
+// compressed master peaks near full scale everywhere, which draws a solid block.)
+const WAVE_N = 1200;
+const waveJobs = new Map();
+function wavePeaks(file, cacheKey) {
+  const dir = path.join(app.getPath('userData'), 'waves');
+  const out = path.join(dir, `${crypto.createHash('sha1').update(`rms|${cacheKey}`).digest('hex').slice(0, 20)}.json`);
+  try { return Promise.resolve(JSON.parse(fs.readFileSync(out, 'utf8'))); } catch { /* not yet */ }
+  if (waveJobs.has(out)) return waveJobs.get(out);
+  const job = new Promise((resolve, reject) => {
+    const child = spawn(FFMPEG, ['-v', 'error', '-nostdin', '-i', file, '-map', '0:a:0', '-ac', '1', '-c:a', 'pcm_s16le', '-f', 's16le', '-'], { windowsHide: true });
+    const chunks = []; // the sum of squares of every 256 samples
+    let cur = 0, n = 0, carry = null;
+    child.stdout.on('data', (d) => {
+      if (carry) { d = Buffer.concat([carry, d]); carry = null; }
+      const end = d.length - (d.length % 2);
+      if (end < d.length) carry = d.subarray(end);
+      for (let i = 0; i < end; i += 2) {
+        const v = d.readInt16LE(i) / 32768;
+        cur += v * v;
+        if (++n === 256) { chunks.push(cur); cur = 0; n = 0; }
+      }
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (n) chunks.push(cur);
+      if (code !== 0 && !chunks.length) return reject(new Error("Couldn't read the audio."));
+      const sum = new Array(WAVE_N).fill(0), cnt = new Array(WAVE_N).fill(0);
+      for (let i = 0; i < chunks.length; i++) { const b = Math.min(WAVE_N - 1, Math.floor((i / chunks.length) * WAVE_N)); sum[b] += chunks[i]; cnt[b] += 256; }
+      const res = sum.map((v, b) => Math.round(Math.sqrt(cnt[b] ? v / cnt[b] : 0) * 1000) / 1000);
+      try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(out, JSON.stringify(res)); } catch { /* not kept */ }
+      resolve(res);
+    });
+    setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 120000);
+  }).finally(() => waveJobs.delete(out));
+  waveJobs.set(out, job);
+  return job;
+}
+ipcMain.handle('wave-peaks', async (_e, p) => {
+  if (!libKnown(p) || !isFile(p)) throw new Error('Not a library file.');
+  const st = fs.statSync(p);
+  return wavePeaks(p, `${p}|${st.size}|${st.mtimeMs}`);
+});
+ipcMain.handle('wave-peaks-stream', async (_e, key) => {
+  const f = stream ? stream.fileOf(String(key || '')) : null;
+  if (!f) return null; // not whole yet: asked again once it's cached
+  return wavePeaks(f, `stream|${key}`);
+});
+// ---------- Share links (Tailscale Funnel) ----------
+// Your videos at an https address while Nabbit is open, through Tailscale Funnel (your IP stays
+// hidden: viewers reach Tailscale's servers). A small server on 127.0.0.1 serves only the links in
+// userData/shares.json (share.js); `tailscale funnel` runs in the foreground as a child process, so the
+// address goes away when Nabbit closes.
+const shareLib = require('./share');
+const SHARE_MOUNT = '/nabbit';
+const SHARE_EXTS = new Set(['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'gif', 'mp3', 'm4a', 'flac', 'wav', 'ogg', 'opus']);
+const sharesFile = () => path.join(app.getPath('userData'), 'shares.json');
+let shares = null;
+function shareList() {
+  if (!shares) { try { shares = shareLib.normalize(JSON.parse(fs.readFileSync(sharesFile(), 'utf8'))); } catch { shares = []; } }
+  return shares;
+}
+let shareSaveTimer = 0;
+function shareSave() {
+  clearTimeout(shareSaveTimer);
+  shareSaveTimer = setTimeout(() => { try { fs.mkdirSync(path.dirname(sharesFile()), { recursive: true }); fs.writeFileSync(sharesFile(), JSON.stringify(shares || [], null, 1)); } catch { /* not saved */ } }, 300);
+}
+// state: off | starting | needs-enable | on | error | missing (no Tailscale) | signed-out
+const share = { server: null, port: 0, child: null, state: 'off', host: '', enableUrl: '', error: '', out: '' };
+// How links are copied: 'clean' (straight to the video: just the player in Discord) or 'page'.
+const shareStyle = () => (readSettings().shareStyle === 'page' ? 'page' : 'clean');
+const shareBase = () => (share.state === 'on' && share.host ? `https://${share.host}${SHARE_MOUNT}` : '');
+function tailscaleExe() {
+  if (process.platform === 'win32') {
+    for (const d of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], 'C:\\Program Files']) {
+      const f = d && path.join(d, 'Tailscale', 'tailscale.exe');
+      if (f && isFile(f)) return f;
+    }
+  }
+  if (process.platform === 'darwin' && isFile('/Applications/Tailscale.app/Contents/MacOS/Tailscale')) return '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
+  return 'tailscale';
+}
+const tsRun = (args, timeout = 8000) => new Promise((resolve, reject) => {
+  execFile(tailscaleExe(), args, { windowsHide: true, timeout, maxBuffer: 8 << 20 }, (err, out, errOut) => (err && !out ? reject(Object.assign(err, { out: String(errOut || '') })) : resolve(String(out))));
+});
+// Pictures for the embeds: a frame a second in (or the cover of an audio file), 640 wide.
+const shareThumbs = new Map();
+function shareThumb(s) {
+  const out = path.join(app.getPath('userData'), 'share-thumbs', `${s.token}.jpg`);
+  if (isFile(out)) return Promise.resolve(out);
+  if (shareThumbs.has(out)) return shareThumbs.get(out);
+  const job = new Promise((resolve) => {
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    const at = s.duration > 3 ? Math.min(5, s.duration / 3) : 0;
+    execFile(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-y', ...(at ? ['-ss', String(at)] : []), '-i', s.path, '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '4', out],
+      { windowsHide: true, timeout: 30000 }, () => resolve(isFile(out) ? out : null));
+  }).finally(() => shareThumbs.delete(out));
+  shareThumbs.set(out, job);
+  return job;
+}
+function shareStatus() {
+  const base = shareBase();
+  return {
+    state: share.state, host: share.host, enableUrl: share.enableUrl, error: share.error, on: !!readSettings().shareOn, hours: readSettings().shareHours ?? 24,
+    embedOn: readSettings().shareEmbed !== false, style: shareStyle(), upBps: Number(readSettings().shareUpBps) || 0, embedTarget: shareLib.embedTarget(readSettings().shareUpBps),
+    list: shareList().map((x) => ({ token: x.token, title: x.title, path: x.path, created: x.created, expires: x.expires, views: x.views,
+      exists: isFile(x.path), embeds: shareLib.embeds(x.path), fixed: x.fixed, source: x.source, light: !!x.embed, url: base ? shareLib.linkOf(x, base, shareStyle()) : '' })),
+  };
+}
+const shareLogFile = () => path.join(app.getPath('userData'), 'share-log.txt');
+function shareLog(line) {
+  try {
+    const f = shareLogFile();
+    if (isFile(f) && fs.statSync(f).size > 256e3) { const keep = fs.readFileSync(f, 'utf8').slice(-128e3); fs.writeFileSync(f, keep.slice(keep.indexOf('\n') + 1)); }
+    fs.appendFileSync(f, `${line}\n`);
+  } catch { /* not kept */ }
+}
+ipcMain.handle('share-log', () => { const f = shareLogFile(); if (!isFile(f)) fs.writeFileSync(f, ''); shell.openPath(f); });
+// ---------- Discord Rich Presence (discord-rpc.js) ----------
+// What you play in Player mode (and, if you like, what the Toolbox is doing) on your Discord profile,
+// with your Nabbit as the picture: exactly as he looks (clothes, colour) when Share links are on, as a
+// picture at your Share address; else the ready-made Nabbit nearest his colour, uploaded to Nabbit's
+// Discord app (scripts/discord-assets). Through the Discord app on this PC; nothing else is sent.
+const discord = require('./discord-rpc');
+const DISCORD_APP_ID = '1575729957387116544'; // Nabbit's app on discord.com/developers (its Application ID); Settings can set one too
+const NABBIT_PAGE = 'https://n0lses.github.io/Nabbit/'; // where to get Nabbit (Discord's "Get Nabbit" button)
+const presence = new discord.Presence({ log: (l) => console.warn(l) });
+let dcSong = null, dcToolsSince = 0, dcLook = { colour: '#ff2a1f', hash: '', grid: null, gridHash: '' };
+// Nabbit's look server (workers/nabbit-look): your dressed-up Nabbit for Discord when you have no share
+// link. Its address once it's deployed (Settings can set another: discordLookServer).
+const NABBIT_LOOK_SERVER = 'https://nabbit-look.nabbit-look.workers.dev';
+const lookServer = () => { const u = String(readSettings().discordLookServer || NABBIT_LOOK_SERVER || '').replace(/\/+$/, ''); return /^https:\/\/[\w.-]+(:\d+)?$/.test(u) ? u : ''; };
+let lookSending = null;
+// → the look server's address for your Nabbit as he looks now (sent once per look), or null.
+function lookUrl() {
+  const server = lookServer();
+  if (!server || !dcLook.grid || !dcLook.gridHash) return null;
+  const kept = readSettings().discordLookUrls || {};
+  const k = `${server}|${dcLook.gridHash}`;
+  if (kept[k]) return kept[k];
+  if (!lookSending) {
+    lookSending = (async () => {
+      const r = await net.fetch(`${server}/n`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(dcLook.grid), signal: AbortSignal.timeout(15000) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !/^https:\/\//.test(j.url || '')) throw new Error(j.error || `The look server answered ${r.status}`);
+      // Kept per look (the last few), so the same look isn't sent again.
+      const all = Object.entries({ ...(readSettings().discordLookUrls || {}), [k]: j.url }).slice(-8);
+      writeSettings({ discordLookUrls: Object.fromEntries(all) });
+      dcUpdate();
+    })().catch((e) => console.warn('Discord look:', e.message)).finally(() => { lookSending = null; });
+  }
+  return null;
+}
+const dcAvatarFile = () => path.join(app.getPath('userData'), 'discord-nabbit.png');
+function dcToken() {
+  let t = readSettings().discordToken;
+  if (!/^[A-Za-z0-9_-]{22}$/.test(t || '')) { t = crypto.randomBytes(16).toString('base64url'); writeSettings({ discordToken: t }); }
+  return t;
+}
+function dcOpts() {
+  const s = readSettings();
+  // On by default, showing the song you're listening to (not the tools); Off only once you choose it.
+  return { mode: ['off', 'songs', 'tools'].includes(s.discordMode) ? s.discordMode : 'songs', picture: s.discordPicture === 'preset' ? 'preset' : 'mine',
+    appId: /^\d{15,25}$/.test(s.discordAppId || '') ? s.discordAppId : DISCORD_APP_ID, album: s.discordAlbum !== false, time: s.discordTime !== false, play: s.discordPlay !== false };
+}
+function dcAvatarUrl() {
+  if (dcOpts().picture !== 'mine') return null;
+  const b = shareBase();
+  // No share link: from Nabbit's look server (it's sent there first; the ready-made one meanwhile).
+  if (!b) return lookUrl();
+  if (!dcLook.hash || !isFile(dcAvatarFile())) return null;
+  return `${b}/n/${dcToken()}-${dcLook.hash}.png`;
+}
+function dcView() {
+  const o = dcOpts();
+  return { discordMode: o.mode, discordPicture: o.picture, discordAppId: readSettings().discordAppId || '', discordBuiltIn: !!DISCORD_APP_ID, discordAlbum: o.album,
+    discordTime: o.time, discordPlay: o.play, discordConnected: presence.ready, discordHasApp: !!o.appId, discordExact: !!dcAvatarUrl() };
+}
+let dcWasReady = false;
+function dcUpdate() {
+  const o = dcOpts();
+  if (o.mode === 'off' || !o.appId) { presence.set(null); presence.setApp(''); return; }
+  presence.setApp(o.appId);
+  const tools = discord.toolsText([...jobs.keys()].map((id) => (jobInfo.get(id) || {}).type).filter(Boolean));
+  if (tools) tools.since = dcToolsSince || (dcToolsSince = Date.now()); else dcToolsSince = 0;
+  // Paused: no song on your status (what the tools are doing still shows, in Songs + tools).
+  const song = dcSong && dcSong.playing ? dcSong : null;
+  presence.set(discord.activity(song, tools, { ...o, avatar: dcAvatarUrl(), preset: discord.presetFor(dcLook.colour), getUrl: NABBIT_PAGE }));
+}
+// Settings shows whether Discord is connected.
+setInterval(() => { if (presence.ready !== dcWasReady) { dcWasReady = presence.ready; settingsChanged(); } }, 3000).unref();
+// The song in Player mode: { title, artist, album, year, duration, position, playing, rate, stream, url, art } or null.
+ipcMain.on('discord-song', (_e, song) => {
+  if (song && typeof song === 'object' && song.title) {
+    const keep = (v, n = 300) => (typeof v === 'string' ? v.slice(0, n) : '');
+    const was = dcSong;
+    dcSong = { title: keep(song.title), artist: keep(song.artist), album: keep(song.album), year: Number(song.year) || 0, duration: Number(song.duration) || 0, position: Number(song.position) || 0,
+      playing: !!song.playing, rate: Number(song.rate) || 1, speed: Number(song.speed) > 0 ? Number(song.speed) : 1, stream: !!song.stream, url: keep(song.url, 1000), art: /^https:/i.test(song.art || '') ? keep(song.art, 1000) : '' };
+    dcSong.pausedAt = dcSong.playing ? 0 : (was && !was.playing && was.title === dcSong.title && was.pausedAt) || Date.now();
+    // Your own file: its cover, once found (below).
+    const p = !dcSong.stream && typeof song.path === 'string' && libKnown(song.path) ? song.path : '';
+    if (p) {
+      dcSong.path = p;
+      const known = dcArtOf(p);
+      if (known != null) dcSong.art = known;
+      else dcLocalArt(p, dcSong).then((u) => { if (dcSong && dcSong.path === p && u) { dcSong.art = u; dcUpdate(); } });
+    }
+  } else dcSong = null;
+  dcUpdate();
+});
+// A cover for your own songs on Discord (it can only show a picture at a public https address):
+//   1. with Share links on: the song's own cover (as in Nabbit), at your Share address;
+//   2. else the album's cover from YouTube Music, when an album there matches the song's artist and
+//      album (or, with no album tag, a song matching its artist and title);
+//   3. else your Nabbit.
+const dcArtCache = new Map(); // path → { url ('' = none found), shared (made with Share links on) }
+const dcCovers = new Map();   // hash → cover file, served at /n/<token>-<hash>.jpg
+function dcArtOf(p) {
+  const c = dcArtCache.get(p);
+  // A shared cover is only good while Share links are on; one found online is kept.
+  if (!c || (c.shared && !shareBase()) || (!c.shared && shareBase())) return null;
+  return c.url;
+}
+const dcNorm = (x) => String(x || '').toLowerCase().replace(/\s*[([][^)\]]*(?:deluxe|edition|remaster|version|expanded|anniversary|bonus)[^)\]]*[)\]]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+async function dcLocalArt(p, song) {
+  const base = shareBase();
+  let url = '';
+  if (base) {
+    const f = await coverFile(p, 512).catch(() => null);
+    if (f) {
+      const hash = crypto.createHash('sha1').update(f).digest('hex').slice(0, 12);
+      dcCovers.set(hash, f);
+      if (dcCovers.size > 50) dcCovers.delete(dcCovers.keys().next().value);
+      url = `${base}/n/${dcToken()}-${hash}.jpg`;
+    }
+  }
+  // Data saver: no looking it up on YouTube Music (it shows without a cover).
+  if (!url && readSettings().dataSaver) return '';
+  if (!url) url = await dcFindCover(song).catch(() => '');
+  dcArtCache.set(p, { url, shared: !!base });
+  if (dcArtCache.size > 500) dcArtCache.delete(dcArtCache.keys().next().value);
+  return url;
+}
+async function dcFindCover(song) {
+  const artist = String(song.artist || '').split(/\s*(?:,|&|;| x | feat\.?| ft\.?)\s*/i)[0];
+  if (!artist) return '';
+  const search = async (q, type) => {
+    const req = ytmusic.searchRequest(q, type);
+    const res = await net.fetch(req.url, { ...req.init, signal: AbortSignal.timeout(10000) });
+    return res.ok ? ytmusic.parseSearch(await res.json(), type) : [];
+  };
+  const byArtist = (r) => dcNorm(r.artist).includes(dcNorm(artist)) || (r.artistLinks || []).some((a) => dcNorm(a.name) === dcNorm(artist));
+  // Names compared loosely: anything in brackets ("(U.S.)", "(feat. …)", "[Remastered]") and "feat. …"
+  // left out, and one may be the start of the other ("Soft Machine (U.S.)" is "Soft Machine").
+  const core = (x) => dcNorm(String(x || '').replace(/\s*[([][^)\]]*[)\]]/g, ' ').replace(/\s+(?:feat\.?|ft\.?|featuring)\s.*$/i, ''));
+  const same = (a, b) => { const x = core(a), y = core(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x)))); };
+  let hit = null;
+  if (song.album) hit = (await search(`${artist} ${song.album}`, 'albums')).find((r) => same(r.title, song.album) && byArtist(r));
+  if (!hit) {
+    const songs = await search(`${artist} ${song.title}`, 'songs');
+    hit = songs.find((r) => same(r.title, song.title) && byArtist(r))
+      // The song not found by its name: one of the artist's songs from the same album will do.
+      || (song.album ? songs.find((r) => byArtist(r) && r.album && same(r.album, song.album)) : null);
+  }
+  return hit && /^https:/i.test(hit.thumbnail || '') ? hit.thumbnail : '';
+}
+// Your Nabbit as he looks (a PNG drawn by nabbit-pet.js) and his colour.
+ipcMain.on('discord-look', (_e, look = {}) => {
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(look.png || ''));
+  if (/^#[0-9a-f]{6}$/i.test(look.colour || '')) dcLook.colour = look.colour;
+  // His pixel grid (for the look server): checked the way the server checks it.
+  const gr = look.grid;
+  if (gr && Number.isInteger(gr.w) && Number.isInteger(gr.h) && gr.w <= 48 && gr.h <= 48 && Array.isArray(gr.pal) && gr.pal.length <= 16 && gr.pal.every((c) => /^#[0-9a-f]{6}$/i.test(c)) && typeof gr.px === 'string' && gr.px.length < 4000) {
+    dcLook.grid = { w: gr.w, h: gr.h, pal: gr.pal, px: gr.px };
+    dcLook.gridHash = crypto.createHash('sha1').update(JSON.stringify(dcLook.grid)).digest('hex').slice(0, 16);
+  }
+  if (m && m[1].length < 2e6) {
+    const buf = Buffer.from(m[1], 'base64');
+    const hash = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12);
+    if (hash !== dcLook.hash) { try { fs.writeFileSync(dcAvatarFile(), buf); dcLook.hash = hash; } catch { /* the ready-made one */ } }
+  }
+  dcUpdate();
+});
+// The share server's extra addresses: /n/<token>-<hash>.png, your Nabbit (the token is kept, the hash
+// changes with his look, so Discord fetches the new one), and /n/<token>-<hash>.jpg, a song's cover.
+function dcServe(req, res) {
+  let p;
+  try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { return false; }
+  const m = /^(?:\/nabbit)?\/n\/([A-Za-z0-9_-]{22})-([0-9a-f]{12})\.(png|jpg)$/.exec(p);
+  if (!m) return false;
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return true; }
+  // .png: your Nabbit; .jpg: the cover of the song you're playing (only covers Nabbit gave Discord).
+  const file = m[3] === 'png' ? dcAvatarFile() : dcCovers.get(m[2]);
+  if (m[1] !== dcToken() || !file || !isFile(file)) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); return true; }
+  res.writeHead(200, { 'Content-Type': m[3] === 'png' ? 'image/png' : 'image/jpeg', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Content-Length': fs.statSync(file).size });
+  if (req.method === 'HEAD') { res.end(); return true; }
+  fs.createReadStream(file).pipe(res);
+  return true;
+}
+app.whenReady().then(() => setTimeout(dcUpdate, 3000));
+// Nabbit's sound ahead of other programs when the PC is busy (fewer crackles and dropouts): the window's
+// process (where the sound is worked out) and Chromium's audio service, one step above normal.
+// Checked now and then (they can restart).
+function audioPriority() {
+  try {
+    const os = require('os');
+    const want = os.constants.priority.PRIORITY_ABOVE_NORMAL;
+    const pids = [];
+    if (win && !win.isDestroyed()) pids.push(win.webContents.getOSProcessId());
+    for (const m of app.getAppMetrics()) if (m.type === 'Utility' && /audio/i.test(m.name || m.serviceName || '')) pids.push(m.pid);
+    for (const pid of pids) { try { if (os.getPriority(pid) !== want) os.setPriority(pid, want); } catch { /* not allowed: as it is */ } }
+  } catch { /* as it is */ }
+}
+app.whenReady().then(() => { setTimeout(audioPriority, 5000); setInterval(audioPriority, 60000).unref(); });
+
+function shareNotify() { if (win && !win.isDestroyed()) win.webContents.send('share-status', shareStatus()); dcUpdate(); }
+function shareServer() {
+  if (share.server) return Promise.resolve(share.port);
+  return new Promise((resolve, reject) => {
+    const handle = shareLib.handler({
+      getList: shareList, base: shareBase, fs, thumb: shareThumb, prefix: SHARE_MOUNT,
+      onView: (t) => { const x = shareList().find((y) => y.token === t); if (x) { x.views++; shareSave(); shareNotify(); } },
+    });
+    // Every request in userData/share-log.txt (who asked for what, and the answer): shows what Discord
+    // fetched when an embed doesn't appear. Kept short.
+    const srv = require('http').createServer((req, res) => {
+      if (dcServe(req, res)) return; // your Nabbit, for Discord
+      const t0 = Date.now(), sock = req.socket, w0 = sock ? sock.bytesWritten : 0;
+      res.on('close', () => {
+        const ms = Date.now() - t0, bytes = sock ? Math.max(0, sock.bytesWritten - w0) : 0;
+        const mb = bytes >= 1e6 ? ` ${(bytes / 1e6).toFixed(1)} MB${ms > 50 ? ` at ${((bytes / 1e6) / (ms / 1000)).toFixed(1)} MB/s` : ''}` : bytes ? ` ${Math.round(bytes / 1e3)} KB` : '';
+        shareLog(`${new Date().toISOString()} ${req.method} ${String(req.url).replace(/\/v\/[A-Za-z0-9_-]{8}[A-Za-z0-9_-]*/, (m) => `${m.slice(0, 11)}…`)} ${req.headers.range || '-'} → ${res.statusCode} ${res.writableFinished ? 'done' : 'cut off'}${mb} ${ms} ms · ${String(req.headers['user-agent'] || '-').slice(0, 120)}`);
+        // Discord's whole-file downloads show how fast your upload reaches it: kept (averaged) to size
+        // the lighter copies.
+        // A download Discord gave up on counts too: what got through in that time is the speed.
+        if (shareLib.isDiscordBot(req.headers['user-agent']) && /\/video\./.test(req.url) && ((res.writableFinished && bytes > 2e6 && ms > 200) || (!res.writableFinished && bytes > 5e5 && ms > 1000))) {
+          const bps = bytes / (ms / 1000), old = Number(readSettings().shareUpBps) || 0;
+          writeSettings({ shareUpBps: Math.round(old ? old * 0.5 + bps * 0.5 : bps) });
+          shareNotify();
+        }
+      });
+      handle(req, res);
+    });
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => { share.server = srv; share.port = srv.address().port; resolve(share.port); });
+  });
+}
+function setShare(patch) { Object.assign(share, patch); shareNotify(); }
+async function shareStart() {
+  if (share.child || share.state === 'starting') return;
+  setShare({ state: 'starting', error: '', enableUrl: '' });
+  let st;
+  try { st = shareLib.tailscaleState(await tsRun(['status', '--json'])); }
+  catch (e) {
+    if (e.code === 'ENOENT') return setShare({ state: 'missing' });
+    st = shareLib.tailscaleState(e.out || '');
+  }
+  if (st.state === 'NeedsLogin' || st.state === 'NoState' || st.state === 'Stopped') return setShare({ state: 'signed-out' });
+  if (st.state !== 'Running' || !st.host) return setShare({ state: 'error', error: "Tailscale isn't running. Open Tailscale and sign in, then try again." });
+  let port;
+  try { port = await shareServer(); } catch (e) { return setShare({ state: 'error', error: `Couldn't start the share server: ${e.message}` }); }
+  share.host = st.host;
+  share.out = '';
+  // In the foreground: the Funnel stays up while this runs and goes when it stops.
+  const child = spawn(tailscaleExe(), ['funnel', '--https=443', `--set-path=${SHARE_MOUNT}`, `http://127.0.0.1:${port}`], { windowsHide: true });
+  share.child = child;
+  const onOut = (d) => {
+    share.out = (share.out + d).slice(-6000);
+    const u = shareLib.enableUrl(share.out);
+    if (u && share.state !== 'on' && !/Available on the internet/i.test(share.out)) setShare({ state: 'needs-enable', enableUrl: u });
+    if (/Available on the internet|Press Ctrl\+C/i.test(share.out) && share.state !== 'on') setShare({ state: 'on', enableUrl: '' });
+  };
+  child.stdout.on('data', onOut);
+  child.stderr.on('data', onOut);
+  child.on('error', (e) => { if (share.child === child) { share.child = null; setShare({ state: e.code === 'ENOENT' ? 'missing' : 'error', error: e.message }); } });
+  child.on('close', () => {
+    if (share.child !== child) return;
+    share.child = null;
+    const last = share.out.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ');
+    setShare({ state: 'error', error: last || 'Tailscale Funnel stopped.' });
+  });
+  // Older CLIs print nothing in particular: still running after a few seconds counts as on.
+  setTimeout(() => { if (share.child === child && share.state === 'starting') setShare({ state: 'on' }); }, 6000);
+}
+function shareStop() {
+  const c = share.child;
+  share.child = null;
+  if (c) { try { c.kill(); } catch { /* gone */ } }
+  setShare({ state: 'off', enableUrl: '', error: '' });
+}
+app.whenReady().then(() => {
+  if (readSettings().shareOn) shareStart();
+  // Discord copies whose links have gone (ended while Nabbit was closed).
+  const keep = new Set(shareList().flatMap((x) => [`${x.token}.mp4`, `${x.token}.embed.mp4`]));
+  fs.readdir(shareFilesDir(), (err, names) => { if (!err) for (const n of names) if (!keep.has(n)) fs.rm(path.join(shareFilesDir(), n), { force: true }, () => {}); });
+});
+app.on('will-quit', () => { if (share.child) { try { share.child.kill(); } catch { /* gone */ } } });
+ipcMain.handle('share-status', () => shareStatus());
+ipcMain.handle('share-set', async (_e, o = {}) => {
+  if (o.hours !== undefined) writeSettings({ shareHours: Math.max(0, Math.min(24 * 30, Number(o.hours) || 0)) });
+  if (o.embed !== undefined) writeSettings({ shareEmbed: !!o.embed });
+  if (o.style !== undefined) writeSettings({ shareStyle: o.style === 'page' ? 'page' : 'clean' });
+  if (o.on !== undefined) {
+    writeSettings({ shareOn: !!o.on });
+    if (o.on) await shareStart(); else shareStop();
+  }
+  if (o.retry) { shareStop(); writeSettings({ shareOn: true }); await shareStart(); }
+  return shareStatus();
+});
+ipcMain.handle('share-enable', () => { if (share.enableUrl) shell.openExternal(share.enableUrl); });
+// Get Tailscale: on Windows, the current installer straight away (its name from Tailscale's package
+// list); else, or if that can't be read, the download page.
+ipcMain.handle('share-get-tailscale', async () => {
+  if (process.platform === 'win32') {
+    try {
+      const j = await (await net.fetch('https://pkgs.tailscale.com/stable/?mode=json', { signal: AbortSignal.timeout(8000) })).json();
+      const exe = (j.Exes || []).find((x) => /^tailscale-setup-[\d.]+\.exe$/.test(x));
+      if (exe) { shell.openExternal(`https://pkgs.tailscale.com/stable/${exe}`); return 'installer'; }
+    } catch { /* the page instead */ }
+  }
+  shell.openExternal('https://tailscale.com/download');
+  return 'page';
+});
+// Waiting for Tailscale to be installed or signed in: tried again every 10 seconds while sharing is on.
+setInterval(() => { if (readSettings().shareOn && !share.child && ['missing', 'signed-out'].includes(share.state)) shareStart(); }, 10000);
+// Resolves when the Funnel is up (true) or after ms (false).
+function shareReady(ms = 20000) {
+  if (share.state === 'on') return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const iv = setInterval(() => {
+      if (share.state === 'on' || Date.now() - t0 > ms || ['missing', 'signed-out', 'error', 'off'].includes(share.state)) { clearInterval(iv); resolve(share.state === 'on'); }
+    }, 250);
+  });
+}
+// Discord copies (share.js discordFix): userData/share-files/<token>.mp4, gone with their link.
+const shareFilesDir = () => path.join(app.getPath('userData'), 'share-files');
+function shareDropFiles(before, after) {
+  const keep = new Set(after.map((x) => x.token));
+  for (const x of before) {
+    if (keep.has(x.token)) continue;
+    if (x.fixed) fs.rm(path.join(shareFilesDir(), `${x.token}.mp4`), { force: true }, () => {});
+    if (x.embed) fs.rm(path.join(shareFilesDir(), `${x.token}.embed.mp4`), { force: true }, () => {});
+    fs.rm(path.join(app.getPath('userData'), 'share-thumbs', `${x.token}.jpg`), { force: true }, () => {});
+  }
+}
+function shareFix(file, out, kind, duration, onPct, plan) {
+  return new Promise((resolve, reject) => {
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    const child = spawn(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-y', '-i', file, ...shareLib.fixArgs(kind, plan), '-progress', 'pipe:1', out], { windowsHide: true });
+    let err = '';
+    child.stdout.on('data', (d) => {
+      const m = /out_time_(?:us|ms)=(\d+)/.exec(String(d).split('\n').reverse().join('\n'));
+      if (m && duration) onPct(Math.min(99, Math.round((Number(m[1]) / 1e6 / duration) * 100)));
+    });
+    child.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 && (out === '-' || isFile(out)) ? resolve(out)
+      : (out !== '-' && fs.rm(out, { force: true }, () => {}), reject(new Error(err.trim().split(/\r?\n/).pop() || `ffmpeg ${code}`)))));
+  });
+}
+// Discord's lighter copy: two passes, then checked; over its size, done again at a lower bitrate (up to
+// three tries). { file } or { tooLong } (even the lowest quality won't fit) or { tooBig }.
+async function shareEmbedCopy(src, out, duration, srcHeight, target, say) {
+  let plan = shareLib.embedPlan(duration, target, srcHeight);
+  if (!plan) return { tooLong: true };
+  const log = path.join(app.getPath('temp'), `nabbit-pass-${process.pid}-${Date.now()}`);
+  const clean = () => { for (const ext of ['-0.log', '-0.log.mbtree', '-0.log.temp', '-0.log.mbtree.temp']) fs.rm(log + ext, { force: true }, () => {}); };
+  try {
+    for (let n = 0; n < 3 && plan; n++) {
+      const span = (a, b) => (pct) => say(Math.round(a + ((b - a) * pct) / 100));
+      const lo = n === 0 ? 0 : 50 + n * 15, mid = n === 0 ? 40 : lo + 6, hi = n === 0 ? 92 : lo + 14;
+      await shareFix(src, '-', 'embed', duration, span(lo, mid), { ...plan, pass: 1, log });
+      await shareFix(src, out, 'embed', duration, span(mid, hi), { ...plan, pass: 2, log });
+      const size = fs.statSync(out).size;
+      if (size <= target) return { file: out, size };
+      plan = shareLib.embedRetry(plan, size, target);
+    }
+    fs.rm(out, { force: true }, () => {});
+    return plan ? { tooBig: true } : { tooLong: true };
+  } finally { clean(); }
+}
+// A new link for a file (Recent, Explorer, a drop or the picker): copied to the clipboard once the
+// Funnel is up. Videos that wouldn't play inside Discord get an MP4 copy first (progress: 'share-progress').
+async function shareCreate(file, hours) {
+  if (typeof file !== 'string' || !isFile(file)) throw new Error('File not found.');
+  if (!SHARE_EXTS.has(shareLib.extOf(file))) throw new Error('Only videos and audio files can be shared.');
+  let info = {};
+  try { info = await probeMedia(file); } catch { /* the page still works */ }
+  if (!readSettings().shareOn) writeSettings({ shareOn: true });
+  if (!share.child && share.state !== 'on') shareStart();
+  const h = hours === undefined ? readSettings().shareHours ?? 24 : Number(hours) || 0;
+  const token = shareLib.newToken(), name = path.basename(file);
+  // MP4 / MOV with the index at the end: a quick copy with it first (Discord measures the video in 10 s).
+  let moovLate = false;
+  if (['mp4', 'm4v', 'mov'].includes(shareLib.extOf(file))) {
+    try {
+      const fd = fs.openSync(file, 'r'), size = fs.fstatSync(fd).size;
+      try { moovLate = shareLib.moovAfterData((o, n) => { const b = Buffer.alloc(n); const got = fs.readSync(fd, b, 0, n, o); return b.subarray(0, got); }, size); } finally { fs.closeSync(fd); }
+    } catch { /* leave it */ }
+  }
+  const kind = shareLib.discordFix(file, info, { moovLate });
+  let served = file, fixedNote = '';
+  if (kind === 'remux' || kind === 'audio' || kind === 'encode') {
+    const say = (pct) => { if (win && !win.isDestroyed()) win.webContents.send('share-progress', { name, pct, kind }); };
+    say(0);
+    try { served = await shareFix(file, path.join(shareFilesDir(), `${token}.mp4`), kind, info.duration || 0, say); fixedNote = kind; }
+    catch (e) { fixedNote = `failed: ${e.message}`; }
+    say(100);
+  }
+  // Too big to reach Discord in time at your upload speed: a lighter copy, for Discord's player only.
+  let embed = '';
+  const target = shareLib.embedTarget(readSettings().shareUpBps);
+  let servedSize = 0;
+  try { servedSize = fs.statSync(served).size; } catch { /* none */ }
+  let embedNote = '';
+  if (kind !== 'skip' && readSettings().shareEmbed !== false && servedSize > target && info.duration > 0) {
+    const say = (pct) => { if (win && !win.isDestroyed()) win.webContents.send('share-progress', { name, pct: Math.min(99, pct), kind: 'embed' }); };
+    say(0);
+    try {
+      const e = await shareEmbedCopy(served, path.join(shareFilesDir(), `${token}.embed.mp4`), info.duration, info.height || 1080, target, say);
+      if (e.file) embed = e.file; else embedNote = e.tooLong ? 'too-long' : 'too-big';
+    } catch (err) { embedNote = `failed: ${err.message}`; }
+    say(100);
+  }
+  const r = shareLib.create(shareList(), served, { token, hours: h, width: info.width || 0, height: info.height || 0, duration: info.duration || 0, source: served === file ? '' : file });
+  if (embed) r.share.embed = embed;
+  shares = r.list;
+  shareSave();
+  shareThumb(r.share).catch(() => {});
+  shareNotify();
+  const ready = await shareReady();
+  const url = ready ? shareLib.linkOf(r.share, shareBase(), shareStyle()) : '';
+  if (url) require('electron').clipboard.writeText(url);
+  shareNotify();
+  return { token, url, copied: !!url, embeds: shareLib.embeds(served), fixed: fixedNote, embed: !!embed, embedNote, target, state: share.state, name };
+}
+ipcMain.handle('share-create', (_e, file, hours) => shareCreate(file, hours));
+ipcMain.handle('share-pick', async (_e, hours) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Share a video', properties: ['openFile'], filters: [{ name: 'Videos and audio', extensions: [...SHARE_EXTS] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return shareCreate(r.filePaths[0], hours);
+});
+ipcMain.handle('share-copy', (_e, token, style) => {
+  const base = shareBase(), x = shareList().find((y) => y.token === token);
+  if (!base || !x) return false;
+  require('electron').clipboard.writeText(shareLib.linkOf(x, base, style === 'page' || style === 'clean' ? style : shareStyle()));
+  return true;
+});
+ipcMain.handle('share-revoke', (_e, token) => {
+  const before = shareList();
+  shares = shareLib.revoke(before, String(token));
+  shareDropFiles(before, shares);
+  shareSave();
+  return shareStatus();
+});
+// Links that ran out drop off the list (checked every minute).
+setInterval(() => {
+  if (!shares) return;
+  const before = shares;
+  shares = shareLib.normalize(shares);
+  if (shares.length !== before.length) { shareDropFiles(before, shares); shareSave(); shareNotify(); }
+}, 60000);
+
+// ---------- Last.fm (Player mode: now playing, scrobbles, ♥) ----------
+// Your own Last.fm API account's key and shared secret, and the session from signing in; the secret and
+// the session are encrypted with Windows' account protection (safeStorage).
+const enc = (s) => (s ? (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(s) : Buffer.from(s, 'utf8')).toString('base64') : '');
+const dec = (b) => { if (!b) return ''; try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(b, 'base64')) : Buffer.from(b, 'base64').toString('utf8'); } catch { return ''; } };
+let lastfm = null;
+function getLastfm() {
+  if (lastfm) return lastfm;
+  lastfm = require('./lastfm').createLastfm({
+    fetch: (url, opts) => net.fetch(url, { ...opts, signal: AbortSignal.timeout(15000) }),
+    getKeys: () => { const s = readSettings(); return { key: s.lastfmKey || '', secret: dec(s.lastfmSecret), sk: dec(s.lastfmSk), user: s.lastfmUser || '' }; },
+    setSession: (sk, user) => { writeSettings({ lastfmSk: enc(sk), lastfmUser: user || '' }); lastfmNotify(); },
+    queueFile: path.join(app.getPath('userData'), 'lastfm-queue.json'),
+    openUrl: (u) => shell.openExternal(u),
+  });
+  return lastfm;
+}
+function lastfmStatus() {
+  const s = readSettings();
+  const lf = getLastfm();
+  return { key: s.lastfmKey || '', hasSecret: !!s.lastfmSecret, user: dec(s.lastfmSk) ? s.lastfmUser || '' : '', on: s.lastfmOn !== false, love: s.lastfmLove !== false, pending: lf.pendingCount(), connecting: lf.connecting(),
+    loveSync: s.lastfmLoveSync !== false, loveSyncInfo: lfLoveInfo };
+}
+function lastfmNotify() { if (win && !win.isDestroyed()) win.webContents.send('lastfm-status', lastfmStatus()); }
+ipcMain.handle('lastfm-status', () => lastfmStatus());
+ipcMain.handle('lastfm-keys', (_e, key, secret) => {
+  const k = String(key || '').trim(), sc = String(secret || '').trim();
+  if (k && !/^[0-9a-f]{32}$/i.test(k)) throw new Error('The API key is 32 letters and digits.');
+  if (sc && !/^[0-9a-f]{32}$/i.test(sc)) throw new Error('The shared secret is 32 letters and digits.');
+  const patch = { lastfmKey: k };
+  if (sc) patch.lastfmSecret = enc(sc);
+  if (!k) { patch.lastfmSecret = ''; patch.lastfmSk = ''; patch.lastfmUser = ''; }
+  writeSettings(patch);
+  return lastfmStatus();
+});
+ipcMain.handle('lastfm-connect', async () => {
+  const p = getLastfm().connect();
+  lastfmNotify();
+  try { await p; } finally { lastfmNotify(); }
+  setTimeout(() => lfLoveSync().catch(() => {}), 2000); // signed in: your loves, both ways
+  return lastfmStatus();
+});
+ipcMain.handle('lastfm-cancel', () => { getLastfm().cancelConnect(); return lastfmStatus(); });
+ipcMain.handle('lastfm-disconnect', () => { writeSettings({ lastfmSk: '', lastfmUser: '' }); return lastfmStatus(); });
+ipcMain.handle('lastfm-set', (_e, o = {}) => {
+  const patch = {};
+  if ('on' in o) patch.lastfmOn = !!o.on;
+  if ('love' in o) patch.lastfmLove = !!o.love;
+  if ('loveSync' in o) patch.lastfmLoveSync = !!o.loveSync;
+  writeSettings(patch);
+  if (patch.lastfmLoveSync) setTimeout(() => lfLoveSync().catch(() => {}), 500);
+  return lastfmStatus();
+});
+// From the player: only while scrobbling is on (and ♥ only with "Send loves").
+const lfTrack = (t) => (t && typeof t === 'object' ? { title: String(t.title || ''), artist: String(t.artist || ''), albumArtist: String(t.albumArtist || ''), album: String(t.album || ''), duration: Number(t.duration) || 0 } : null);
+ipcMain.handle('lastfm-now', (_e, t) => (readSettings().lastfmOn !== false ? getLastfm().nowPlaying(lfTrack(t) || {}) : false));
+ipcMain.handle('lastfm-scrobble', (_e, t, ts) => {
+  if (readSettings().lastfmOn === false) return false;
+  const ok = getLastfm().scrobble(lfTrack(t) || {}, Number(ts));
+  setTimeout(lastfmNotify, 3000);
+  if (ok) lfsAddPlay(lfTrack(t), Number(ts)); // in your stats (and the plays in Local Files) right away
+  return ok;
+});
+ipcMain.handle('lastfm-love', (_e, t, on) => (readSettings().lastfmOn !== false && readSettings().lastfmLove !== false ? getLastfm().love(lfTrack(t) || {}, !!on) : false));
+app.whenReady().then(() => setTimeout(() => { try { getLastfm().flush(); } catch { /* later */ } }, 15000)); // plays waiting from last time
+
+// yt-dlp keeps up with YouTube by updating often; the copy in an installer goes stale. Once a day, a
+// minute after start, the bundled yt-dlp updates itself (quietly; a failure is tried again next day).
+// A yt-dlp.pin file beside it holds it at the version it is (no updates) until the file is deleted.
+// With a way back (ytdlp-guard.js): the copy in use is kept first (yt-dlp.prev.exe); song lookups are
+// timed, and a new version clearly slower than the old (or failing where it worked) is swapped back
+// out after its first few lookups — kept as yt-dlp-latest.exe — and updates wait a few days.
+const ytGuard = require('./ytdlp-guard');
+const ytGuardFile = () => path.join(app.getPath('userData'), 'yt-dlp-guard.json');
+let ytGuardState = null;
+const ytGuardGet = () => { if (!ytGuardState) { try { ytGuardState = ytGuard.clean(JSON.parse(fs.readFileSync(ytGuardFile(), 'utf8'))); } catch { ytGuardState = ytGuard.clean(null); } } return ytGuardState; };
+const ytGuardSet = (st) => { ytGuardState = st; try { fs.writeFileSync(ytGuardFile(), JSON.stringify(st)); } catch { /* next time */ } };
+const ytExeId = (exe) => { try { const st = fs.statSync(exe); return `${st.size}:${Math.round(st.mtimeMs)}`; } catch { return ''; } };
+const ytPinned = (exe) => isFile(path.join(path.dirname(exe), 'yt-dlp.pin'));
+function ytDlpSelfUpdate() {
+  const exe = bundled('bin', isWin ? 'yt-dlp.exe' : 'yt-dlp');
+  if (!exe) return;
+  if (ytPinned(exe)) return;
+  if (!ytGuard.mayUpdate(ytGuardGet())) return; // judging a new one, or holding off after going back
+  const stamp = path.join(app.getPath('userData'), 'yt-dlp-updated.txt');
+  let last = 0;
+  try { last = Number(fs.readFileSync(stamp, 'utf8')) || 0; } catch { /* never */ }
+  if (Date.now() - last < 20 * 3600 * 1000) return;
+  const prev = path.join(path.dirname(exe), isWin ? 'yt-dlp.prev.exe' : 'yt-dlp.prev');
+  const before = ytExeId(exe);
+  try { fs.copyFileSync(exe, prev); } catch { return; } // no way back: not now
+  execFile(exe, ['-U'], { windowsHide: true, timeout: 120000 }, (err) => {
+    if (err) return;
+    try { fs.writeFileSync(stamp, String(Date.now())); } catch { /* next time */ }
+    const after = ytExeId(exe);
+    if (after && after !== before) {
+      // Make sure the old one's times are noted under its own name, then judge the new one.
+      const st = ytGuardGet();
+      ytGuardSet(ytGuard.updated(st.id === before ? st : { ...st, id: before }, after));
+    } else { try { fs.rmSync(prev, { force: true }); } catch { /* fine */ } } // already the newest
+  });
+}
+// A song lookup's time (or failure), for judging a new yt-dlp; a clearly worse one is swapped back out.
+let ytSwapTimer = null;
+function ytDlpTimed(ms, ok) {
+  const exe = bundled('bin', isWin ? 'yt-dlp.exe' : 'yt-dlp');
+  if (!exe) return; // (timed while pinned too: the times to compare an update with later)
+  const st = ytGuard.record(ytGuardGet(), ytExeId(exe), ms, ok);
+  ytGuardSet(st);
+  if (!st.trial) return;
+  const verdict = ytGuard.judge(st);
+  if (verdict === 'keep') ytGuardSet({ ...st, trial: false });
+  else if (verdict === 'rollback') ytRollback(exe);
+}
+function ytRollback(exe) {
+  clearTimeout(ytSwapTimer);
+  const dir = path.dirname(exe), prev = path.join(dir, isWin ? 'yt-dlp.prev.exe' : 'yt-dlp.prev');
+  if (!isFile(prev)) { ytGuardSet({ ...ytGuardGet(), trial: false }); return; } // nothing to go back to
+  try {
+    fs.copyFileSync(exe, path.join(dir, isWin ? 'yt-dlp-latest.exe' : 'yt-dlp-latest'));
+    fs.copyFileSync(prev, exe); // fails while a yt-dlp is running: tried again in a bit
+  } catch { ytSwapTimer = setTimeout(() => ytRollback(exe), 20000); return; }
+  const st = ytGuard.rolledBack(ytGuardGet());
+  ytGuardSet({ ...st, id: ytExeId(exe) });
+  const r = st.rolledBack || {};
+  console.warn(`yt-dlp: the new version was slower (${Math.round(r.msNew)} ms vs ${Math.round(r.msOld)} ms a lookup) — back to the previous one for ${ytGuard.HOLD_DAYS} days.`);
+  if (Notification.isSupported()) new Notification({ title: 'Nabbit went back to the previous yt-dlp', body: `The update was slower at looking songs up, so the version before it is back. Updates try again in ${ytGuard.HOLD_DAYS} days.`, silent: true }).show();
+}
+app.whenReady().then(() => setTimeout(ytDlpSelfUpdate, 60000));
+// A sign-in copy an earlier version kept for yt-dlp (its "not a bot" retries, since taken out): removed.
+app.whenReady().then(() => { try { fs.rmSync(path.join(app.getPath('userData'), 'yt-cookies.txt'), { force: true }); } catch { /* not there */ } });
+
+// ---------- Game playlists (Settings → Game playlists; game-watch.js) ----------
+// Every 5 s while you have a game set up: which programs are running (tasklist) and which game Steam
+// says is running (its registry). A game of yours starting → the window is told (src/game-playlists.js
+// plays its playlist); quitting → told again. Off when you have none, or on other systems.
+const gameWatch = require('./game-watch');
+const gameRules = () => (Array.isArray(readSettings().gameRules) ? readSettings().gameRules : []).map(gameWatch.cleanRule).filter(Boolean);
+let gameTimer = null, gameNow = null, gameBusy = false;
+const runCmd = (exe, args, ms = 8000) => new Promise((resolve) => {
+  execFile(exe, args, { windowsHide: true, timeout: ms, maxBuffer: 8 * 1024 * 1024 }, (err, out) => resolve(err ? '' : String(out || '')));
+});
+async function steamRunning() {
+  const id = gameWatch.parseRegDword(await runCmd('reg', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'RunningAppID'], 4000), 'RunningAppID');
+  if (!id) return { id: 0, name: '' };
+  const name = gameWatch.parseRegString(await runCmd('reg', ['query', `HKCU\\Software\\Valve\\Steam\\Apps\\${id}`, '/v', 'Name'], 4000), 'Name');
+  return { id, name };
+}
+async function gameTick() {
+  if (gameBusy) return;
+  gameBusy = true;
+  try {
+    const rules = gameRules();
+    if (!rules.some((r) => r.on && r.playlist)) { if (gameNow) gameStopped(); return; }
+    const procs = gameWatch.parseTasklist(await runCmd('tasklist', ['/fo', 'csv', '/nh']));
+    const steam = rules.some((r) => r.steam) ? (await steamRunning()).id : 0;
+    const hit = gameWatch.matchRule(rules, procs.map((p) => p.exe), steam);
+    if (hit && (!gameNow || gameNow.id !== hit.id)) {
+      if (gameNow) gameStopped();
+      gameNow = hit;
+      if (win && !win.isDestroyed()) win.webContents.send('game-event', { type: 'start', rule: hit });
+    } else if (!hit && gameNow) gameStopped();
+  } catch { /* next time */ } finally { gameBusy = false; }
+}
+function gameStopped() {
+  const was = gameNow;
+  gameNow = null;
+  if (was && win && !win.isDestroyed()) win.webContents.send('game-event', { type: 'stop', rule: was });
+}
+// Performance mode's "while a game runs" (src/perf.js): every 10 s, what's running: a Steam game (any
+// of them), a game from your game playlists, any game installed where game stores put them (Steam, Epic,
+// Riot, Xbox, GOG, EA, Ubisoft, Battle.net…) or a well-known one, or an app you added (Settings →
+// Appearance). Where each program lives is asked of Windows once per program (PowerShell), then kept.
+const procPaths = new Map(); // exe → its path ('' when Windows won't say)
+async function procsWithPaths() {
+  const procs = gameWatch.parseTasklist(await runCmd('tasklist', ['/fo', 'csv', '/nh']));
+  const want = [...new Set(procs.map((p) => p.exe))].filter((e) => e.endsWith('.exe') && !gameWatch.NOT_GAMES.has(e) && !procPaths.has(e));
+  const names = want.map((e) => e.replace(/\.exe$/, '')).filter((n) => /^[\w .()+!&-]{1,80}$/.test(n)).slice(0, 80);
+  if (names.length) {
+    const ps = `Get-Process -Name ${names.map((n) => `'${n.replace(/'/g, "''")}'`).join(',')} -ErrorAction SilentlyContinue | Select-Object Name,Path | ConvertTo-Csv -NoTypeInformation`;
+    const m = gameWatch.parseProcPaths(await runCmd('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], 10000));
+    for (const e of want) procPaths.set(e, m.get(e) || '');
+    if (procPaths.size > 3000) procPaths.clear();
+  }
+  return procs.map((p) => ({ ...p, path: procPaths.get(p.exe) || '' }));
+}
+const perfLists = () => { const s = readSettings(); const arr = (v) => (Array.isArray(v) ? v.map((x) => String(x).toLowerCase()).filter((x) => /\.exe$/.test(x)).slice(0, 100) : []); return { apps: arr(s.perfApps), ignore: arr(s.perfIgnore) }; };
+let perfTimer = null, perfGame = null;
+async function perfTick() {
+  let name = '', exe = '', why = '';
+  try { const st = await steamRunning(); if (st.id) { name = st.name || 'A Steam game'; why = 'steam'; } } catch { /* no Steam */ }
+  if (!name && gameNow) { name = gameNow.name || gameNow.exe || 'Your game'; exe = gameNow.exe || ''; why = 'playlist'; }
+  if (!name) {
+    try {
+      const { apps, ignore } = perfLists();
+      const hit = gameWatch.perfHit(await procsWithPaths(), apps, ignore);
+      if (hit) { name = gameWatch.prettyExe(hit.exe); exe = hit.exe; why = hit.why; }
+    } catch { /* next time */ }
+  }
+  const now = name ? `${name}|${exe}|${why}` : null;
+  if (now !== perfGame) { perfGame = now; if (win && !win.isDestroyed()) win.webContents.send('perf-game', { on: !!name, name, exe, why }); }
+}
+// The apps that turn it on too, and the programs it took for games that aren't.
+ipcMain.handle('perf-lists', (_e, patch) => {
+  if (patch && typeof patch === 'object') {
+    const clean = (v) => [...new Set((Array.isArray(v) ? v : []).map((x) => String(x).trim().toLowerCase().replace(/^.*[\\/]/, '')).filter((x) => /^[^<>:"|?*]{1,120}\.exe$/.test(x)))].slice(0, 100);
+    const w = {};
+    if ('apps' in patch) w.perfApps = clean(patch.apps);
+    if ('ignore' in patch) w.perfIgnore = clean(patch.ignore);
+    writeSettings(w);
+    perfGame = undefined; // told again on the next look
+    if (perfTimer) setTimeout(perfTick, 300);
+  }
+  return perfLists();
+});
+ipcMain.handle('perf-watch', (_e, on) => {
+  if (!isWin) return false;
+  if (on && !perfTimer) { perfTimer = setInterval(perfTick, 10000); setTimeout(perfTick, 1500); }
+  else if (!on && perfTimer) { clearInterval(perfTimer); perfTimer = null; perfGame = null; }
+  return true;
+});
+function gameWatchStart() {
+  if (!isWin || gameTimer) return;
+  gameTimer = setInterval(gameTick, 5000);
+  setTimeout(gameTick, 3000);
+}
+app.whenReady().then(gameWatchStart);
+
+// ---------- Lights & screens (Settings → Lights & screens; lights.js, src/lights-sync.js) ----------
+// SignalRGB: events to Nabbit's effect (it does nothing unless SignalRGB runs it). SteelSeries GG: the
+// song on OLED screens. Both on this PC only (127.0.0.1); when one isn't running, Nabbit stops trying
+// for a minute at a time.
+const lights = require('./lights');
+const http = require('http');
+// When one isn't answering: how long to leave it (a refused connection: not running, 20 s; three
+// slow answers in a row: busy, 5 s). One slow answer alone doesn't stop anything (it used to stop the
+// lights for a whole minute).
+const lightsOff = { signal: 0, gs: 0 }, lightsFails = { signal: 0, gs: 0 };
+function lightsFailed(k, e) {
+  lightsFails[k]++;
+  if (e && e.code === 'ECONNREFUSED') lightsOff[k] = Date.now() + 20000;
+  else if (lightsFails[k] >= 3) { lightsOff[k] = Date.now() + 5000; lightsFails[k] = 0; }
+}
+function postOnce(host, u, data, ms) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname: host, port: u.port, path: u.pathname + u.search, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) }, timeout: ms }, (res) => {
+      res.resume();
+      res.on('end', () => (res.statusCode < 400 ? resolve(res.statusCode) : reject(Object.assign(new Error(String(res.statusCode)), { status: res.statusCode }))));
+    });
+    req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })));
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+// To an app on this PC: 127.0.0.1, then ::1 (some listen on one, some on the other: "localhost" can
+// pick the wrong one).
+async function postLocal(url, body, ms = 800) {
+  const u = new URL(url);
+  if (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') throw new Error('not local');
+  const data = body == null ? '' : JSON.stringify(body);
+  try { return await postOnce('127.0.0.1', u, data, ms); } catch (e) {
+    if (u.hostname !== 'localhost' || e.code !== 'ECONNREFUSED') throw e;
+    return postOnce('::1', u, data, ms);
+  }
+}
+async function signalSend(event) {
+  if (!event || Date.now() < lightsOff.signal) return false;
+  try { await postLocal(lights.signalUrl(event), null, 1000); lightsFails.signal = 0; return true; } catch (e) { lightsFailed('signal', e); return false; }
+}
+let gsBase = null, gsReady = false, gsTick = 0;
+function gsFind() {
+  const pd = process.env.PROGRAMDATA || 'C:\\ProgramData';
+  for (const f of [path.join(pd, 'SteelSeries', 'SteelSeries Engine 3', 'coreProps.json'), path.join(pd, 'SteelSeries', 'GG', 'coreProps.json')]) {
+    try { const a = lights.gsAddress(fs.readFileSync(f, 'utf8')); if (a) return a; } catch { /* not there */ }
+  }
+  return null;
+}
+async function gsSend(now) {
+  if (!isWin || Date.now() < lightsOff.gs) return false;
+  try {
+    const base = gsFind();
+    if (!base) { lightsOff.gs = Date.now() + 20000; return false; }
+    if (base !== gsBase || !gsReady) {
+      gsBase = base; gsReady = false;
+      await postLocal(`${base}/game_metadata`, lights.gsMetadata(), 2000);
+      await postLocal(`${base}/bind_game_event`, lights.gsBind(), 2000);
+      gsReady = true;
+    }
+    await postLocal(`${base}/game_event`, lights.gsNowPlaying(now, ++gsTick), 1500);
+    lightsFails.gs = 0;
+    return true;
+  } catch (e) {
+    // GG restarted (it forgets Nabbit): registered again next time.
+    if (e.status === 400 || e.code === 'ECONNREFUSED') gsReady = false;
+    lightsFailed('gs', e);
+    return false;
+  }
+}
+async function gsStop() { if (gsBase && gsReady) { try { await postLocal(`${gsBase}/stop_game`, { game: lights.GAME }, 1500); } catch { /* it times out by itself */ } } }
+// ---------- OpenRGB (openrgb.js): Nabbit lights the devices itself, through OpenRGB's SDK server ----------
+// Settings → Lights & screens → OpenRGB: an effect for all devices (Nabbit's music effects), and per
+// device: that, another of them, the device's own built-in effect, or left alone. Keyboards light up
+// where you type (while Nabbit is in front, or everywhere with bin\nabbit-keys.exe: keyhook/).
+const openrgb = require('./openrgb');
+const orgb = { on: false, client: null, opening: null, retryAt: 0, state: openrgb.newState(), timer: null, last: 0, error: '', cfg: {}, keys: null };
+const ORGB_DEFAULT = { effect: 'flow', colors: 'cover', color1: '#ff2a6d', color2: '#05d9e8', brightness: 1, speed: 0.35, pulse: 0.6, idleColor: '#e2231a',
+  typing: 'off', typingColor: 'cover', typingCustom: '#ffffff', typingFade: 0.6, typingEverywhere: false, devices: {} };
+const orgbCfg = () => ({ ...ORGB_DEFAULT, ...orgb.cfg });
+// A device's key in the settings: its name (and which one, for two the same).
+function orgbKeys(devs) {
+  const seen = new Map();
+  for (const d of devs) { const n = (seen.get(d.name) || 0) + 1; seen.set(d.name, n); d.key = n > 1 ? `${d.name} #${n}` : d.name; }
+}
+async function orgbOpen() {
+  if (orgb.opening || Date.now() < orgb.retryAt) return;
+  const c = new openrgb.Client({ name: 'Nabbit' });
+  orgb.opening = c.open().then((devs) => {
+    if (!orgb.on) { c.close(); return; }
+    orgbKeys(devs);
+    orgb.client = c; orgb.error = devs.length ? '' : 'OpenRGB has no devices it can light.';
+    c.sock.on('close', () => { if (orgb.client === c) { orgb.client = null; orgb.retryAt = Date.now() + 3000; settingsChanged(); } });
+    settingsChanged();
+  }).catch((e) => {
+    c.close();
+    orgb.retryAt = Date.now() + 10000;
+    orgb.error = e.code === 'ECONNREFUSED' ? 'OpenRGB isn\'t running its SDK server (OpenRGB → SDK Server → Start Server).' : `OpenRGB: ${e.message}`;
+  }).finally(() => { orgb.opening = null; });
+}
+const hexOf = (h, d) => { const v = parseInt(String(h || '').replace('#', ''), 16); return Number.isNaN(v) ? d : [(v >> 16) & 255, (v >> 8) & 255, v & 255]; };
+function orgbTick() {
+  const now = Date.now(), dt = Math.min(0.1, (now - (orgb.last || now)) / 1000);
+  orgb.last = now;
+  if (!orgb.client) { orgbOpen(); return; }
+  const cfg = orgbCfg();
+  const f = openrgb.step(orgb.state, now, dt, { pulse: cfg.pulse, speed: cfg.speed, idle: hexOf(cfg.idleColor, [226, 35, 26]) });
+  const pal = openrgb.palette(orgb.state, cfg);
+  for (const d of orgb.client.devices) {
+    const dc = { use: 'nabbit', effect: '', brightness: 1, ...(cfg.devices[d.key] || {}) };
+    if (dc.use === 'off') { if (d.lit) orgb.client.release(d); continue; }
+    if (dc.use === 'device') {
+      // Its own effect: set when chosen, and again when its colours should follow a new cover.
+      const m = d.modes.find((x) => x.name === dc.mode) || d.modes[d.activeMode];
+      if (!m) continue;
+      const cols = dc.modeCover !== false ? [pal(1), pal(0)] : null;
+      const want = `mode:${m.index}:${dc.modeSpeed}:${cols ? cols.map((c) => c.map((v) => Math.round(v / 24)).join(',')).join(';') : ''}`;
+      if (d.want !== want && (!d.modeAt || now - d.modeAt > 400)) { orgb.client.setMode(d, m, { speed: dc.modeSpeed != null ? dc.modeSpeed : null, colors: cols }); d.want = want; d.modeAt = now; }
+      continue;
+    }
+    d.want = null;
+    const eff = openrgb.EFFECTS[dc.effect] || openrgb.EFFECTS[cfg.effect] || openrgb.EFFECTS.flow;
+    let out = eff.paint(orgb.state, f, d.pos, cfg);
+    out = openrgb.typing(orgb.state, d, d.pos, out, cfg, now);
+    const k = Math.max(0, Math.min(1, (cfg.brightness != null ? cfg.brightness : 1) * (dc.brightness != null ? dc.brightness : 1)));
+    if (k < 1) out = out.map((c) => c.map((v) => Math.round(v * k)));
+    orgb.client.setLeds(d, out);
+  }
+  openrgb.forgetKeys(orgb.state, now, cfg);
+}
+// Typing everywhere (not only while Nabbit is in front): bin\nabbit-keys.exe tells which keys go down
+// (only that: no text, nothing kept), for the lights.
+const VK_CODE = (() => {
+  const m = { 0x1b: 'Escape', 0x08: 'Backspace', 0x09: 'Tab', 0x0d: 'Enter', 0x10: 'ShiftLeft', 0xa0: 'ShiftLeft', 0xa1: 'ShiftRight', 0x11: 'ControlLeft', 0xa2: 'ControlLeft', 0xa3: 'ControlRight',
+    0x12: 'AltLeft', 0xa4: 'AltLeft', 0xa5: 'AltRight', 0x5b: 'MetaLeft', 0x5c: 'MetaRight', 0x5d: 'ContextMenu', 0x20: 'Space', 0x14: 'CapsLock', 0x90: 'NumLock', 0x91: 'ScrollLock',
+    0x13: 'Pause', 0x2c: 'PrintScreen', 0x2d: 'Insert', 0x2e: 'Delete', 0x24: 'Home', 0x23: 'End', 0x21: 'PageUp', 0x22: 'PageDown', 0x25: 'ArrowLeft', 0x26: 'ArrowUp',
+    0x27: 'ArrowRight', 0x28: 'ArrowDown', 0x6a: 'NumpadMultiply', 0x6b: 'NumpadAdd', 0x6d: 'NumpadSubtract', 0x6e: 'NumpadDecimal', 0x6f: 'NumpadDivide', 0xba: 'Semicolon',
+    0xbb: 'Equal', 0xbc: 'Comma', 0xbd: 'Minus', 0xbe: 'Period', 0xbf: 'Slash', 0xc0: 'Backquote', 0xdb: 'BracketLeft', 0xdc: 'Backslash', 0xdd: 'BracketRight', 0xde: 'Quote', 0xe2: 'IntlBackslash' };
+  for (let i = 0; i < 26; i++) m[0x41 + i] = `Key${String.fromCharCode(65 + i)}`;
+  for (let i = 0; i < 10; i++) { m[0x30 + i] = `Digit${i}`; m[0x60 + i] = `Numpad${i}`; }
+  for (let i = 0; i < 24; i++) m[0x70 + i] = `F${i + 1}`;
+  return m;
+})();
+const keysHelper = () => bundled('bin', 'nabbit-keys.exe') || [path.join(__dirname, 'keyhook', 'build', 'Release', 'nabbit-keys.exe')].find((p) => isFile(p)) || null;
+function orgbKeysEverywhere(on) {
+  if (!on || !isWin) { if (orgb.keys) { try { orgb.keys.kill(); } catch { /* gone */ } orgb.keys = null; } return; }
+  if (orgb.keys) return;
+  const exe = keysHelper();
+  if (!exe) return;
+  const p = spawn(exe, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  orgb.keys = p;
+  let rest = '';
+  p.stdout.on('data', (d) => {
+    rest += d.toString('ascii');
+    const lines = rest.split('\n');
+    rest = lines.pop();
+    for (const ln of lines) {
+      const m = /^d (\d+) (\d)/.exec(ln.trim());
+      if (!m || !orgb.client) continue;
+      let code = VK_CODE[Number(m[1])];
+      if (code === 'Enter' && m[2] === '1') code = 'NumpadEnter';
+      if (code) openrgb.keyHit(orgb.state, orgb.client.devices, code, Date.now());
+    }
+  });
+  p.on('exit', () => { if (orgb.keys === p) orgb.keys = null; });
+}
+function orgbSet(on) {
+  orgb.on = !!on;
+  if (orgb.on && !orgb.timer) { orgb.retryAt = 0; orgb.timer = setInterval(orgbTick, 33); }
+  const c = orgbCfg();
+  orgbKeysEverywhere(orgb.on && c.typing !== 'off' && c.typingEverywhere);
+  if (!orgb.on) {
+    clearInterval(orgb.timer); orgb.timer = null;
+    // Each device back in its own effect.
+    if (orgb.client) { orgb.client.release(); const cl = orgb.client; setTimeout(() => cl.close(), 300); orgb.client = null; }
+  }
+}
+app.on('before-quit', () => { if (orgb.client) orgb.client.release(); orgbKeysEverywhere(false); });
+const lightsCfg = { signal: true, orgb: false };
+// One lighting event (c:…, bpm:…, e:…, play / pause / stop) to whichever is on.
+function rgbEvent(ev) {
+  if (!ev) return false;
+  if (orgb.on) openrgb.event(orgb.state, ev, Date.now());
+  return lightsCfg.signal ? signalSend(ev) : true;
+}
+// Settings: what's connected, each device's built-in effects, Nabbit's effects, and whether typing can
+// be seen everywhere (the helper's there).
+ipcMain.handle('lights-orgb-status', () => ({
+  on: orgb.on, connected: !!orgb.client, error: orgb.error, keysHelper: !!keysHelper(), keysRunning: !!orgb.keys,
+  effects: Object.entries(openrgb.EFFECTS).map(([id, e]) => ({ id, name: e.name, about: e.about })),
+  typing: Object.entries(openrgb.TYPING).map(([id, e]) => ({ id, name: e.name, about: e.about || '' })),
+  devices: orgb.client ? orgb.client.devices.map((d) => ({ key: d.key, name: d.name, type: d.typeName, leds: d.leds, keyboard: d.type === 5 || d.ledNames.some((n) => /^key:/i.test(n)),
+    modes: d.modes.filter((m) => !/^direct$|^custom$/i.test(m.name)).map((m) => ({ name: m.name, speed: !!(m.flags & openrgb.MODE.HAS_SPEED), colors: m.colorMode === openrgb.COLOR_MODE.MODE_SPECIFIC })) })) : [],
+}));
+// The settings (Settings → Lights & screens → OpenRGB), and keys pressed while Nabbit is in front.
+ipcMain.handle('lights-orgb-cfg', (_e, c = {}) => {
+  const o = c && typeof c === 'object' ? c : {};
+  orgb.cfg = { ...ORGB_DEFAULT, ...o, devices: o.devices && typeof o.devices === 'object' ? o.devices : {} };
+  for (const d of (orgb.client ? orgb.client.devices : [])) d.want = null; // their own effects set again
+  orgbKeysEverywhere(orgb.on && orgb.cfg.typing !== 'off' && orgb.cfg.typingEverywhere);
+  return true;
+});
+ipcMain.handle('lights', async (_e, kind, arg) => {
+  if (kind === 'cfg') { lightsCfg.signal = !!(arg && arg.signal); lightsCfg.orgb = !!(arg && arg.orgb); orgbSet(lightsCfg.orgb); return true; }
+  if (kind === 'signal') return rgbEvent(String(arg || '').slice(0, 64));
+  if (kind === 'bands') { if (orgb.on) openrgb.bands(orgb.state, arg); return true; }
+  if (kind === 'key') { if (orgb.client && !orgb.keys) openrgb.keyHit(orgb.state, orgb.client.devices, String(arg || '').slice(0, 30), Date.now()); return true; }
+  if (kind === 'cover') {
+    const px = Array.isArray(arg) ? arg.slice(0, 64 * 64 * 4) : [];
+    const [a, b] = lights.coverColors(px);
+    return rgbEvent(lights.colorEvent(a, b));
+  }
+  // A cover at a web address (YouTube Music's, SoundCloud's…): fetched here, where it can be read
+  // (the page can't read another site's picture's pixels).
+  if (kind === 'cover-url') {
+    try {
+      const u = String(arg || '');
+      if (!/^https:\/\//.test(u)) return false;
+      const r = await net.fetch(u, { signal: AbortSignal.timeout(8000) });
+      if (!r.ok) return false;
+      const img = nativeImage.createFromBuffer(Buffer.from(await r.arrayBuffer()));
+      if (img.isEmpty()) return false;
+      const small = img.resize({ width: 32, height: 32 });
+      const bgra = small.toBitmap();
+      const px = new Array(bgra.length);
+      for (let i = 0; i < bgra.length; i += 4) { px[i] = bgra[i + 2]; px[i + 1] = bgra[i + 1]; px[i + 2] = bgra[i]; px[i + 3] = bgra[i + 3]; }
+      const [a, b] = lights.coverColors(px);
+      return rgbEvent(lights.colorEvent(a, b));
+    } catch { return false; }
+  }
+  if (kind === 'beat') { const ev = lights.bpmEvent(arg); return ev ? rgbEvent(ev) : false; }
+  if (kind === 'energy') return rgbEvent(lights.energyEvent(arg));
+  if (kind === 'gs-now') return gsSend({ title: String((arg && arg.title) || ''), artist: String((arg && arg.artist) || ''), position: Number(arg && arg.position) || 0, duration: Number(arg && arg.duration) || 0, playing: !!(arg && arg.playing) });
+  if (kind === 'gs-stop') return gsStop();
+  if (kind === 'retry') { lightsOff.signal = 0; lightsOff.gs = 0; lightsFails.signal = lightsFails.gs = 0; gsReady = false; return true; }
+  return false;
+});
+// Settings → Lights & screens → Add Nabbit's effect to SignalRGB: the effect into
+// Documents\WhirlwindFX\Effects (where SignalRGB finds its custom effects; it's shown after a restart).
+ipcMain.handle('lights-signal-install', async () => {
+  const src = path.join(__dirname, 'src', 'assets', 'signalrgb', 'Nabbit.html');
+  const dir = path.join(app.getPath('documents'), 'WhirlwindFX', 'Effects');
+  const had = fs.existsSync(path.join(app.getPath('documents'), 'WhirlwindFX'));
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = path.join(dir, 'Nabbit.html');
+  fs.copyFileSync(src, dest);
+  lightsOff.signal = 0;
+  return { path: dest, signalrgbFound: had };
+});
+ipcMain.handle('lights-signal-apply', () => shell.openExternal('signalrgb://effect/apply/Nabbit?-silentlaunch-').then(() => true).catch(() => false));
+ipcMain.handle('games-get', () => ({ rules: gameRules(), now: gameNow ? gameNow.id : null, supported: isWin }));
+ipcMain.handle('games-set', (_e, rules) => {
+  const clean = (Array.isArray(rules) ? rules : []).slice(0, 100).map(gameWatch.cleanRule).filter(Boolean);
+  writeSettings({ gameRules: clean });
+  if (gameNow && !clean.some((r) => r.id === gameNow.id && r.on)) gameStopped();
+  setTimeout(gameTick, 200);
+  return clean;
+});
+// "Pick a running program": what's running now (with window titles), and the Steam game if one is.
+ipcMain.handle('games-running', async (_e, o = {}) => {
+  if (!isWin) return { procs: [], steam: null };
+  const all = gameWatch.parseTasklist(await runCmd('tasklist', ['/v', '/fo', 'csv', '/nh'], 15000));
+  const procs = o && o.apps ? gameWatch.pickableApps(all) : gameWatch.pickable(all); // (apps: Performance mode's list)
+  const st = await steamRunning();
+  return { procs: procs.slice(0, 80), steam: st.id ? st : null };
+});
+ipcMain.handle('games-browse', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Pick the game', properties: ['openFile'], filters: [{ name: 'Programs', extensions: ['exe'] }] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+
+// Playlists (Player mode): [{ id, name, items: [library paths], created, changed }] in
+// userData/playlists.json, checked with player-core.js on the way in and out.
+const playerCore = require('./player-core');
+const plFile = () => path.join(app.getPath('userData'), 'playlists.json');
+// ---------- Library cleanup (Player → Local Files → Clean up; cleanup.js) ----------
+const cleanup = require('./cleanup');
+ipcMain.handle('lib-cleanup', () => {
+  const L = libLoad();
+  const tracks = Object.values(L.tracks);
+  const dupes = cleanup.findDupes(tracks, L.user).slice(0, 500);
+  for (const g of dupes) for (const f of g.files) Object.assign(f, L.user[f.path] || {});
+  return { dupes, missing: cleanup.missing(tracks), scanning: libScanning, total: tracks.length };
+});
+// Copies recycled: [{ keep, remove: [paths] }]. Asks first; they go to the Recycle Bin (not deleted).
+// Your playlists, ratings and loves move to the copy kept.
+ipcMain.handle('lib-recycle-copies', async (_e, groups) => {
+  const L = libLoad();
+  const list = (Array.isArray(groups) ? groups : []).map((g) => ({ keep: g && g.keep, remove: (g && Array.isArray(g.remove) ? g.remove : []).filter((p) => p !== g.keep && L.tracks[p]) }))
+    .filter((g) => L.tracks[g.keep] && g.remove.length);
+  const n = list.reduce((a, g) => a + g.remove.length, 0);
+  if (!n) return { done: 0, failed: [] };
+  const { response } = await dialog.showMessageBox(win, { type: 'question', buttons: [`Recycle ${n} file${n === 1 ? '' : 's'}`, 'Cancel'], defaultId: 0, cancelId: 1,
+    message: `Move ${n} copied song${n === 1 ? '' : 's'} to the Recycle Bin?`, detail: 'The best copy of each song is kept. Your playlists, ratings and loves move to it. You can restore the files from the Recycle Bin.' });
+  if (response !== 0) return null;
+  let pls = [];
+  try { pls = playerCore.normalizePlaylists(JSON.parse(fs.readFileSync(plFile(), 'utf8'))); } catch { pls = []; }
+  let done = 0;
+  const failed = [];
+  for (const g of list) {
+    const gone = [];
+    for (const p of g.remove) {
+      try { await shell.trashItem(p); gone.push(p); done++; } catch (e) { failed.push({ path: p, error: e.message }); }
+    }
+    if (!gone.length) continue;
+    const keepU = { ...(L.user[g.keep] || {}) };
+    for (const p of gone) {
+      const u = L.user[p] || {};
+      if (u.loved) keepU.loved = true;
+      if ((u.rating || 0) > (keepU.rating || 0)) keepU.rating = u.rating;
+      delete L.user[p];
+      delete L.tracks[p];
+    }
+    if (Object.keys(keepU).length) L.user[g.keep] = keepU;
+    pls = cleanup.repointPlaylists(pls, gone, g.keep);
+  }
+  libSave();
+  try { fs.writeFileSync(plFile(), JSON.stringify(pls)); } catch { /* not kept */ }
+  send('lib-changed');
+  return { done, failed };
+});
+// A song's details written into its file (copied with ffmpeg, everything else kept, then swapped in).
+// tags: { title, artist, albumArtist, album, year, genre, track, disc } (only those given change).
+ipcMain.handle('lib-tags', async (_e, p, tags = {}) => {
+  const L = libLoad();
+  if (!L.tracks[p] || !isFile(p)) throw new Error('That song isn’t in your library.');
+  const ext = path.extname(p);
+  const tmp = path.join(path.dirname(p), `.nabbit-tags-${process.pid}-${Date.now()}${ext}`);
+  try {
+    await new Promise((ok, fail) => execFile(FFMPEG, cleanup.tagArgs(p, tmp, tags || {}), { windowsHide: true, timeout: 120000 }, (e, _o, err) => (e ? fail(new Error(String(err || e.message).trim().split('\n').pop())) : ok())));
+    const st0 = fs.statSync(p);
+    try { moveFile(tmp, p); } catch (e) {
+      if (/EBUSY|EPERM|EACCES/.test(e.code || e.message)) throw new Error('The file is in use (playing, or open in another program). Stop it and try again.');
+      throw e;
+    }
+    try { fs.utimesSync(p, st0.atime, new Date()); } catch { /* fine */ }
+  } finally { try { fs.rmSync(tmp, { force: true }); } catch { /* gone */ } }
+  const t = libCore.trackFromProbe(p, await probeJson(p), fs.statSync(p));
+  if (t) { L.tracks[p] = t; libSave(); }
+  send('lib-changed');
+  return t;
+});
+// A playlist saved as an M3U8 file (for other players).
+ipcMain.handle('pl-export-m3u', async (_e, id) => {
+  let pls = [];
+  try { pls = playerCore.normalizePlaylists(JSON.parse(fs.readFileSync(plFile(), 'utf8'))); } catch { pls = []; }
+  const pl = pls.find((x) => x.id === id);
+  if (!pl) throw new Error('That playlist is gone.');
+  const safe = String(pl.name || 'Playlist').replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ').trim() || 'Playlist';
+  const r = await dialog.showSaveDialog(win, { title: 'Export playlist', defaultPath: path.join(app.getPath('music'), `${safe}.m3u8`), filters: [{ name: 'M3U8 playlist', extensions: ['m3u8'] }] });
+  if (r.canceled || !r.filePath) return null;
+  const rows = pl.items.map((p) => {
+    if (playerCore.isStreamItem(p)) { const m = pl.songs[p] || {}; return { url: p, title: m.title || p, artist: m.artist || '', duration: m.duration || 0 }; }
+    const t = libTrack(p) || {}; return { path: p, title: t.title || path.parse(p).name, artist: t.artist || '', duration: t.duration || 0 };
+  });
+  fs.writeFileSync(r.filePath, require('./downloader/playlist-convert').toM3U(pl.name, rows), 'utf8');
+  return { file: r.filePath, count: rows.length };
+});
+
+// Your own playlist covers: a picture you choose, cut square from the middle, 600 × 600, kept as
+// userData\playlist-covers\<playlist id>.jpg. The playlist records when (its cover stamp), so the
+// new one shows.
+const plCoverDir = () => path.join(app.getPath('userData'), 'playlist-covers');
+const plCoverFile = (id) => (/^[\w-]{1,60}$/.test(String(id || '')) ? path.join(plCoverDir(), `${id}.jpg`) : null);
+const COVER_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'];
+async function plCoverFrom(id, src) {
+  const out = plCoverFile(id);
+  if (!out || typeof src !== 'string' || !isFile(src) || !COVER_EXTS.includes(path.extname(src).slice(1).toLowerCase())) return null;
+  let img = nativeImage.createFromPath(src);
+  if (img.isEmpty()) {
+    // WebP and others nativeImage can't read: ffmpeg makes it a PNG first.
+    const tmp = path.join(app.getPath('temp'), `nabbit-cover-${id}.png`);
+    await new Promise((resolve) => execFile(FFMPEG, ['-v', 'error', '-y', '-i', src, '-frames:v', '1', tmp], { windowsHide: true, timeout: 20000 }, () => resolve()));
+    img = isFile(tmp) ? nativeImage.createFromPath(tmp) : img;
+    fs.rm(tmp, { force: true }, () => {});
+  }
+  if (img.isEmpty()) return null;
+  const { width: w, height: h } = img.getSize();
+  const side = Math.min(w, h);
+  const sq = img.crop({ x: Math.floor((w - side) / 2), y: Math.floor((h - side) / 2), width: side, height: side }).resize({ width: Math.min(600, side), height: Math.min(600, side), quality: 'best' });
+  fs.mkdirSync(plCoverDir(), { recursive: true });
+  fs.writeFileSync(out, sq.toJPEG(90));
+  return `c${Date.now().toString(36)}`;
+}
+// Choose a picture → its stamp (the renderer saves it on the playlist), or null.
+ipcMain.handle('pl-cover-pick', async (_e, id) => {
+  if (!plCoverFile(id)) return null;
+  const r = await dialog.showOpenDialog(win, { title: 'Choose a playlist cover', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: COVER_EXTS }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return plCoverFrom(id, r.filePaths[0]);
+});
+// A picture dropped on the cover.
+ipcMain.handle('pl-cover-file', (_e, id, file) => plCoverFrom(id, file));
+ipcMain.handle('pl-cover-get', (_e, id) => {
+  const f = plCoverFile(id);
+  return f && isFile(f) ? `data:image/jpeg;base64,${fs.readFileSync(f).toString('base64')}` : null;
+});
+ipcMain.handle('pl-cover-clear', (_e, id) => { const f = plCoverFile(id); if (f) fs.rm(f, { force: true }, () => {}); return true; });
+ipcMain.handle('pl-get', () => { try { return playerCore.normalizePlaylists(JSON.parse(fs.readFileSync(plFile(), 'utf8'))); } catch { return []; } });
+ipcMain.handle('pl-set', (_e, list) => {
+  const clean = playerCore.normalizePlaylists(list);
+  fs.mkdirSync(path.dirname(plFile()), { recursive: true });
+  const tmp = `${plFile()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(clean, null, 1));
+  moveFile(tmp, plFile());
+  return clean;
+});
+// The effects' AudioWorklet is built from these (mastering.js's stages, player-core.js's plugin delay).
+ipcMain.handle('fx-source', () => {
+  if (!masteringSrc) masteringSrc = fs.readFileSync(path.join(__dirname, 'mastering.js'), 'utf8');
+  return `${masteringSrc}\n${fs.readFileSync(path.join(__dirname, 'player-core.js'), 'utf8')}\n${fs.readFileSync(path.join(__dirname, 'pitch.js'), 'utf8')}`;
+});
+// Dragging the playing song out of the play bar: the file itself (its cover as the drag picture).
+ipcMain.on('lib-drag', (e, p, cover) => {
+  if (!libKnown(p) || !isFile(p)) return;
+  let icon = null;
+  try { if (typeof cover === 'string' && cover.startsWith('data:image/') && cover.length < 2e6) icon = nativeImage.createFromDataURL(cover).resize({ width: 96 }); } catch { /* none */ }
+  if (!icon || icon.isEmpty()) icon = nativeImage.createFromPath(path.join(__dirname, 'src', 'assets', 'icon.png')).resize({ width: 48 });
+  e.sender.startDrag({ file: p, icon });
+});
+ipcMain.on('recent-drag', async (e, p) => {
+  if (!recentKnown(p) || !isFile(p)) return;
+  const thumb = thumbJobs.size < 20 ? recentThumbPath(p) : null;
+  let icon = thumb && fs.existsSync(thumb) ? nativeImage.createFromPath(thumb).resize({ width: 96 }) : null;
+  if (!icon || icon.isEmpty()) icon = nativeImage.createFromPath(path.join(__dirname, 'src', 'assets', 'icon.png')).resize({ width: 48 });
+  e.sender.startDrag({ file: p, icon });
+});
+// Batch: what a link holds: a playlist's videos, or the one video (title, length, thumbnail).
+ipcMain.handle('batch-resolve', async (_e, url) => {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error('Not a link.');
+  const json = await ytDlpJson(url, ['--flat-playlist'], 90000, { shared: false });
+  const pick = (j, fallback) => ({
+    url: j.webpage_url || j.url || fallback,
+    title: j.title || fallback,
+    duration: Number(j.duration) || 0,
+    thumbnail: (Array.isArray(j.thumbnails) && j.thumbnails.length ? j.thumbnails[j.thumbnails.length - 1].url : j.thumbnail) || null,
+    site: j.extractor_key || j.ie_key || '',
+  });
+  if (json._type === 'playlist') {
+    return { playlist: json.title || 'Playlist', items: (json.entries || []).filter((x) => x && (x.url || x.webpage_url)).slice(0, 500).map((x) => {
+      const it = pick(x, x.url);
+      if (!/^https?:/i.test(it.url) && x.ie_key === 'Youtube') it.url = `https://www.youtube.com/watch?v=${x.id}`;
+      return it;
+    }) };
+  }
+  return { playlist: null, items: [pick(json, url)] };
+});
+
+// ---------- Soulseek ----------
+// Soulseek: an album (or song) from the best source, moving on to the next source that has it when a
+// user declines, can't be reached, stalls for 30 s, or keeps us queued (while other sources are left).
+// g: an entry of a search view; o.user / o.folder / o.files pick the source and files to start with.
+// report(fraction, text) replaces the job's own progress / status (batches).
+async function slskDownloadGroup(job, sess, g, o = {}, report = null) {
+  const client = await slskConnect();
+  const say = (text) => (report ? report(null, text) : job.status(text));
+  const prog = (f) => (report ? report(f, null) : job.progress(f * 100));
+  const isAlbum = sess.mode === 'albums';
+  let sources = g.sources.slice(0, o.maxSources || g.sources.length);
+  if (o.user) sources.sort((x, y) => (y.user === o.user && (!o.folder || y.folder === o.folder)) - (x.user === o.user && (!o.folder || x.folder === o.folder)));
+  // Song sources are single files; give them the album shape.
+  sources = sources.map((src) => (isAlbum ? src : { ...src, files: [{ file: src.file, name: src.name, size: src.size, ext: src.ext }] }));
+  const first = sources[0];
+  const pickFiles = Array.isArray(o.files) && o.files.length ? first.files.filter((f) => o.files.includes(f.file)) : first.files;
+  if (!pickFiles.length) throw new Error('Nothing to download.');
+  // What we still need, by track name and position (to match other sources' copies).
+  let missing = pickFiles.map((f) => ({ name: f.name, index: first.files.indexOf(f), total: first.files.length }));
+  // A row per file (Recent downloads → Tracks), when this job is just this download (not a batch).
+  const rows = !report;
+  const rk = (m) => `sl${m.index}`;
+  if (rows) job.tracks(missing.map((m) => ({ key: rk(m), name: slskSearch.trackName(m.name) || m.name })));
+  const clean = (n) => String(n).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').slice(0, 150) || 'file';
+  // Music\Nabbit\Music (or your download folder's Soulseek folder), an album in its own folder.
+  const slskRoot = musicDownloadDir();
+  const dir = isAlbum ? path.join(slskRoot, clean(first.name || g.name)) : slskRoot;
+  const outs = [];
+  const totalFiles = missing.length;
+  for (const [si, src] of sources.entries()) {
+    if (!missing.length) break;
+    if (job.cancelled) throw new Error('Cancelled');
+    if (si && (slskFails.get(src.user) || 0) >= 2) continue;
+    const pairs = si === 0 ? missing.map((m) => ({ m, f: first.files[m.index] })).filter((x) => x.f) : slskSearch.matchRemaining(missing, src);
+    if (!pairs.length) continue;
+    const more = sources.slice(si + 1).some((x) => (slskFails.get(x.user) || 0) < 2);
+    job.log(`Source ${si + 1}: ${src.user} · ${src.folder || src.name} (${pairs.length} file${pairs.length === 1 ? '' : 's'})`);
+    let failedHere = false;
+    for (const { m, f } of pairs) {
+      if (job.cancelled) throw new Error('Cancelled');
+      const dest = uniquePathKeep(path.join(dir, clean(slskLib.baseName(f.file))));
+      const done = outs.length;
+      const tag = `${totalFiles > 1 ? `${done + 1}/${totalFiles} · ` : ''}${si ? `source ${si + 1} (${src.user}) · ` : ''}`;
+      let lastMove = Date.now();
+      let queuedAt = null;
+      const from = si ? `from ${src.user}` : '';
+      if (rows) job.track(rk(m), { state: 'waiting', note: from || 'connecting' });
+      const d = client.download(src.user, f.file, f.size, dest, (u) => {
+        lastMove = Date.now();
+        if (u.state === 'queued' && !queuedAt) queuedAt = Date.now();
+        if (u.state !== 'queued') queuedAt = null;
+        if (u.text) say(`${tag}${u.text}`);
+        if (u.received != null && u.size) prog((done + u.received / u.size) / totalFiles);
+        if (rows) {
+          if (u.state === 'downloading') job.track(rk(m), { state: 'downloading', pct: u.size ? (u.received / u.size) * 100 : 0, note: from });
+          else if (u.state === 'queued') job.track(rk(m), { state: 'queued', note: u.place != null ? `place ${u.place} in ${src.user}'s queue` : `in ${src.user}'s queue` });
+        }
+      });
+      // Stalled mid-file, or queued too long while another source is left: try the next source.
+      const watch = setInterval(() => {
+        if (d.state === 'downloading' && Date.now() - lastMove > 30000) d.fail(new Error('Stalled for 30 s'));
+        else if (more && queuedAt && Date.now() - queuedAt > 120000) d.fail(new Error('Still queued after 2 min'));
+      }, 5000);
+      const handle = { kill: () => d.cancel() };
+      job.children.add(handle);
+      try {
+        outs.push(await d.promise);
+        missing = missing.filter((x) => x !== m);
+        if (o.meta) {
+          if (rows) job.track(rk(m), { state: 'tagging' });
+          say(`${tag}Tagging`);
+          await slskTag(job, dest, o.meta, m).catch((e) => job.log(`Tagging skipped: ${e.message}`));
+        }
+        job.log(`Saved ${dest}`);
+        if (rows) job.track(rk(m), { state: 'done', note: from });
+      } catch (e) {
+        if (job.cancelled || /^Cancelled$/.test(e.message)) throw new Error('Cancelled');
+        job.log(`${src.user}: ${slskLib.baseName(f.file)}: ${e.message}`);
+        if (rows) job.track(rk(m), { state: 'retry', note: `${src.user}: ${String(e.message).slice(0, 60)}` });
+        slskFails.set(src.user, (slskFails.get(src.user) || 0) + 1);
+        failedHere = true;
+      } finally { clearInterval(watch); job.children.delete(handle); }
+      if (failedHere) break; // the rest from the next source
+    }
+  }
+  if (rows) for (const m of missing) job.track(rk(m), { state: 'failed', note: 'no source could send it' });
+  if (!outs.length) throw new Error(`No source could send ${totalFiles === 1 ? 'it' : 'these files'} (see the log).`);
+  if (missing.length) say(`Done · ${missing.length} of ${totalFiles} files not found on any source (see the log)`);
+  outs.missing = missing; // (for slsk-auto: the rest from YouTube Music)
+  outs.dir = dir;
+  return outs;
+}
+
+// One client for the app; it logs in on first use with the account from Settings.
+let slsk = null;
+// A file name that doesn't overwrite one already there ("name (2).flac").
+function uniquePathKeep(p) {
+  if (!fs.existsSync(p)) return p;
+  const ext = path.extname(p), base = p.slice(0, p.length - ext.length);
+  for (let i = 2; ; i++) if (!fs.existsSync(`${base} (${i})${ext}`)) return `${base} (${i})${ext}`;
+}
+function slskPassword() {
+  const enc = readSettings().slskPass;
+  if (!enc) return '';
+  try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(enc, 'base64')) : Buffer.from(enc, 'base64').toString('utf8'); } catch { return ''; }
+}
+function slskReset() {
+  if (slsk) { slsk.removeAllListeners(); slsk.close(); }
+  slsk = null;
+}
+async function slskConnect() {
+  if (!slsk) {
+    const s = readSettings();
+    slsk = new slskLib.SlskClient({ username: s.slskUser, password: slskPassword(), port: Number(s.slskPort) || 2234 });
+    slsk.on('status', (st) => send('slsk-status', st));
+    slsk.on('results', (res) => {
+      const sess = slskByToken.get(res.token);
+      if (!sess) return;
+      // One user may answer each fallback query: keep their files together, without repeats.
+      const prev = sess.answers.get(res.user);
+      if (prev) {
+        const seen = new Set(prev.files.map((f) => f.file));
+        prev.files.push(...res.files.filter((f) => !seen.has(f.file)));
+        Object.assign(prev, { slotFree: res.slotFree, speed: res.speed, queue: res.queue });
+      } else sess.answers.set(res.user, { user: res.user, slotFree: res.slotFree, speed: res.speed, queue: res.queue, files: [...res.files] });
+      slskQueueView(sess);
+    });
+  }
+  await slsk.connect();
+  return slsk;
+}
+ipcMain.handle('slsk-account', async (_e, a = {}) => {
+  const user = String(a.username || '').trim().slice(0, 30);
+  const port = Math.min(65535, Math.max(1024, Number(a.port) || 2234));
+  const patch = { slskUser: user, slskPort: port };
+  if (typeof a.password === 'string' && a.password) {
+    patch.slskPass = (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(a.password) : Buffer.from(a.password, 'utf8')).toString('base64');
+  }
+  writeSettings(patch);
+  slskReset();
+  if (!user || !(patch.slskPass || readSettings().slskPass)) return { online: false };
+  try {
+    const info = await slskConnect();
+    return { online: true, message: `Logged in as ${user}`, ip: info && info.ip, port: slsk.port };
+  } catch (e) {
+    slskReset();
+    throw e;
+  }
+});
+ipcMain.handle('slsk-status', () => ({ configured: !!(readSettings().slskUser && readSettings().slskPass), online: !!(slsk && slsk.loggedIn), port: slsk && slsk.port }));
+// Searches. One search is a session: the query (or a song / album's details), then fallback queries while
+// too little matches (see slsk-search.js), with every answer collected, filtered, ranked and grouped, and
+// the view sent to the window a few times a second.
+const slskLimiter = new slskSearch.RateLimiter();
+const slskFails = new Map();      // user → failed downloads this run (downranked at 1, hidden at 2)
+const slskSessions = new Map();   // id → session (the last few, so their downloads can still find sources)
+const slskByToken = new Map();    // search token → session
+let slskSessionN = 0;
+function slskPrefs() {
+  const p = { ...slskSearch.DEFAULT_PREFS, ...(readSettings().slskPrefs || {}) };
+  if (!Array.isArray(p.formats) || !p.formats.length) p.formats = slskSearch.AUDIO;
+  if (!Array.isArray(p.bannedUsers)) p.bannedUsers = [];
+  return p;
+}
+function slskBuildView(sess) {
+  const prefs = sess.prefs ? { ...slskPrefs(), ...sess.prefs } : slskPrefs();
+  const answers = [...sess.answers.values()];
+  sess.view = sess.mode === 'albums' ? slskSearch.albumView(answers, prefs, sess.target, slskFails) : slskSearch.songView(answers, prefs, sess.target, slskFails);
+  return sess.view;
+}
+// What the window gets: the top entries, with files only for each entry's best source (more on request).
+function slskSlimView(sess) {
+  const strip = (x) => { const { files, ...rest } = x; return { ...rest, fileCount: files ? files.length : undefined }; };
+  return sess.view.slice(0, 60).map((g) => ({ ...g, sources: g.sources.slice(0, 12).map((src, i) => (i === 0 && src.files ? { ...src, files: src.files.slice(0, 200) } : strip(src))) }));
+}
+function slskSendView(sess) {
+  if (sess.silent) return; // batch searches aren't shown
+  if (!sess.view) slskBuildView(sess);
+  send('slsk-view', { id: sess.id, mode: sess.mode, items: slskSlimView(sess), total: sess.view.length, users: sess.answers.size, status: sess.status, done: sess.done });
+}
+function slskQueueView(sess) {
+  if (sess.viewTimer) return;
+  sess.viewTimer = setTimeout(() => { sess.viewTimer = null; slskBuildView(sess); slskSendView(sess); }, 350);
+}
+function slskStopSession(sess) {
+  sess.stopped = true;
+  for (const t of sess.tokens) { slskByToken.delete(t); if (slsk) slsk.stopSearch(t); }
+}
+async function slskRunSession(sess) {
+  const status = (text) => { sess.status = text; if (sess.onStatus) sess.onStatus(text); slskSendView(sess); };
+  try {
+    const c = await slskConnect();
+    for (const [i, q] of sess.queries.entries()) {
+      if (sess.stopped) return;
+      await slskLimiter.wait((ms) => status(`Waiting ${Math.ceil(ms / 1000)} s: Soulseek limits how often you can search…`));
+      if (sess.stopped) return;
+      status(i ? `Few matches; also searching “${q}” (${i + 1}/${sess.queries.length})…` : `Searching “${q}”…`);
+      const token = await c.search(q);
+      sess.tokens.add(token);
+      slskByToken.set(token, sess);
+      await new Promise((r) => setTimeout(r, i ? 5000 : 7000));
+      const good = slskBuildView(sess).filter((g) => g.matches).length;
+      if (good >= (sess.enough || (sess.mode === 'albums' ? 3 : 5))) break;
+    }
+    sess.done = true;
+    const n = (sess.view || []).length;
+    status(n ? '' : 'Nothing matched. Try fewer words, or loosen the filters.');
+  } catch (e) {
+    sess.done = true;
+    status(e.message);
+  }
+}
+ipcMain.handle('slsk-search', async (_e, req = {}) => {
+  const mode = req.mode === 'songs' ? 'songs' : 'albums';
+  let target;
+  if (req.target && typeof req.target === 'object') {
+    const t = req.target;
+    const str = (x) => (typeof x === 'string' ? x.slice(0, 200) : '');
+    target = { artist: str(t.artist), title: str(t.title), album: str(t.album), length: Number(t.length) || null, tracks: Number(t.tracks) || null };
+  } else {
+    const q = String(req.query || '').trim().slice(0, 200);
+    if (!q) throw new Error('Type something to search for.');
+    const { artist, title } = slskSearch.parseQuery(q);
+    target = mode === 'albums' ? { artist, title, album: title } : { artist, title };
+  }
+  await slskConnect(); // sign-in errors show straight away
+  for (const old of slskSessions.values()) if (!old.stopped) slskStopSession(old);
+  const sess = { id: ++slskSessionN, mode, target, queries: slskSearch.buildQueries(target, mode, slskPrefs().fallbackLevel),
+    answers: new Map(), tokens: new Set(), view: null, status: '', done: false, stopped: false };
+  if (!sess.queries.length) throw new Error('Type something to search for.');
+  slskSessions.set(sess.id, sess);
+  while (slskSessions.size > 5) slskSessions.delete(slskSessions.keys().next().value);
+  slskRunSession(sess);
+  return { id: sess.id, queries: sess.queries, target };
+});
+// Tags a downloaded file with YouTube Music's album: cover (also saved as cover.jpg), album, artist,
+// year, track number and that track's title (by position when the counts agree, else by name).
+const SLSK_TAGGABLE = ['flac', 'mp3', 'm4a', 'ogg', 'opus', 'wv', 'ape', 'aiff', 'aif', 'wav'];
+async function slskTag(job, file, meta, m) {
+  const ext = path.extname(file).slice(1).toLowerCase();
+  if (!SLSK_TAGGABLE.includes(ext)) return;
+  const tracks = meta.tracks || [];
+  let n = null;
+  if (m && tracks.length && m.total === tracks.length) n = m.index + 1;
+  else if (tracks.length) {
+    const want = slskSearch.norm(slskSearch.trackName(path.basename(file)));
+    const i = tracks.findIndex((t) => { const x = slskSearch.norm(t); return x && (want === x || want.endsWith(` ${x}`)); });
+    if (i >= 0) n = i + 1;
+  }
+  // The cover: fetched once per job, squared to 1000 px.
+  if (meta.cover && meta._cover === undefined) {
+    meta._cover = null;
+    try {
+      const big = meta.cover.replace(/=w\d+-h\d+[^/]*$/, '=w1200-h1200-l90-rj');
+      const r = await net.fetch(big, { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(`cover answered ${r.status}`);
+      const raw = path.join(app.getPath('temp'), `nabbit-${job.id}-cover-src`);
+      fs.writeFileSync(raw, Buffer.from(await r.arrayBuffer()));
+      const sq = path.join(app.getPath('temp'), `nabbit-${job.id}-cover.jpg`);
+      await job.exec(FFMPEG, ['-hide_banner', '-nostdin', '-y', '-i', raw, '-vf', "crop='min(iw,ih)':'min(iw,ih)',scale='min(1000,iw)':-2", '-q:v', '2', sq]);
+      fs.rmSync(raw, { force: true });
+      meta._cover = sq;
+    } catch (e) { job.log(`Cover skipped: ${e.message}`); }
+  }
+  const cover = meta._cover && ['flac', 'mp3', 'm4a'].includes(ext) ? meta._cover : null;
+  if (meta._cover) {
+    const dest = path.join(path.dirname(file), 'cover.jpg');
+    if (!fs.existsSync(dest)) fs.copyFileSync(meta._cover, dest);
+  }
+  const tags = { album: meta.album, album_artist: meta.artist, artist: meta.artist, date: meta.year,
+    ...(n ? { track: `${n}/${tracks.length}`, title: tracks[n - 1] } : {}) };
+  const tmp = path.join(path.dirname(file), `${path.parse(file).name}.nabbit-tag.${ext}`);
+  const args = ['-hide_banner', '-nostdin', '-y', '-i', file];
+  if (cover) args.push('-i', cover);
+  args.push('-map', '0:a');
+  if (cover) args.push('-map', '1:0', '-disposition:v:0', 'attached_pic', '-metadata:s:v', 'title=Album cover', '-metadata:s:v', 'comment=Cover (front)');
+  else args.push('-map', '0:v?'); // keep a cover the file already has
+  args.push('-c', 'copy', '-map_metadata', '0');
+  for (const [k, v] of Object.entries(tags)) if (v) args.push('-metadata', `${k}=${v}`);
+  if (ext === 'mp3') args.push('-id3v2_version', '3');
+  args.push(tmp);
+  try {
+    await job.exec(FFMPEG, args);
+    fs.rmSync(file, { force: true });
+    moveFile(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+const cleanMeta = (x) => {
+  if (!x || typeof x !== 'object') return null;
+  const str = (v, n = 300) => (typeof v === 'string' ? v.slice(0, n) : typeof v === 'number' ? String(v) : '');
+  const cover = /^https:\/\/[^\s]+$/.test(str(x.cover, 2000)) ? str(x.cover, 2000) : '';
+  return { album: str(x.album), artist: str(x.artist), year: str(x.year, 10), cover, tracks: Array.isArray(x.tracks) ? x.tracks.slice(0, 300).map((t) => str(t)) : [] };
+};
+
+// ----- Batches (any input type: lists, CSV, playlists, Bandcamp, MusicBrainz, slsk:// links) -----
+// slsk://user/folder/ or slsk://user/file: straight from that user, no search.
+async function slskLinkDownload(job, link, report) {
+  const client = await slskConnect();
+  const base = slskLib.baseName(link.path);
+  let files;
+  if (link.folder) {
+    report(null, `Asking ${link.user} for the folder…`);
+    files = await client.folderContents(link.user, link.path);
+    if (!files.length) throw new Error(`${link.user}'s folder is empty or not shared.`);
+  } else files = [{ file: link.path, name: base, size: 0, ext: (base.split('.').pop() || '').toLowerCase() }];
+  // Saved under the folder's name, like an album.
+  const folder = link.folder ? link.path : slskLib.folderOf(link.path);
+  const name = slskLib.baseName(folder) || link.user;
+  return slskDownloadGroup(job, { mode: 'albums' }, { name, sources: [{ user: link.user, folder, name, files }] }, {}, report);
+}
+// One search without the window, for a batch item: stops at the first good match.
+async function slskFindOne(item, onStatus) {
+  const prefs = { ...slskPrefs(), ...(item.prefs || {}) };
+  const sess = { id: ++slskSessionN, silent: true, enough: item.enough || 1, mode: item.mode, target: item.target, prefs: item.prefs || null,
+    queries: slskSearch.buildQueries(item.target, item.mode, prefs.fallbackLevel), answers: new Map(), tokens: new Set(), view: null, status: '', done: false, stopped: false, onStatus };
+  if (!sess.queries.length) throw new Error('Nothing to search for.');
+  try {
+    await slskRunSession(sess);
+    slskBuildView(sess);
+  } finally { slskStopSession(sess); }
+  return { sess, g: (sess.view || []).find((x) => x.matches) || null };
+}
+const cleanItem = (it) => {
+  const str = (x) => (typeof x === 'string' ? x.slice(0, 300) : '');
+  const t = it && typeof it.target === 'object' && it.target ? it.target : {};
+  const target = { artist: str(t.artist), title: str(t.title), album: str(t.album), length: Number(t.length) || null, tracks: Number(t.tracks) || null,
+    tracksMin: Number(t.tracksMin) || null, tracksMax: Number(t.tracksMax) || null };
+  const link = it && it.link && typeof it.link.user === 'string' && typeof it.link.path === 'string' ? { user: it.link.user, path: it.link.path, folder: !!it.link.folder } : null;
+  const prefs = it && it.prefs && typeof it.prefs === 'object' ? it.prefs : {};
+  return { mode: link ? 'link' : it && it.mode === 'songs' ? 'songs' : 'albums', target, link, prefs, label: str(it && it.label) || [target.artist, target.title || target.album].filter(Boolean).join(' - ') };
+};
+async function slskBatch(job, o) {
+  const items = (Array.isArray(o.items) ? o.items : []).slice(0, 5000).map(cleanItem);
+  if (!items.length) throw new Error('Nothing to find.');
+  await slskConnect();
+  const outs = [];
+  const missed = [];
+  job.tracks(items.map((it, i) => ({ key: `b${i}`, name: it.label })));
+  for (const [i, it] of items.entries()) {
+    if (job.cancelled) throw new Error('Cancelled');
+    const report = (f, text) => {
+      if (text) job.status(`${i + 1}/${items.length} · ${it.label} · ${text}`);
+      if (f != null) job.progress(((i + f) / items.length) * 100);
+      if (f != null && f > 0) job.track(`b${i}`, { state: 'downloading', pct: f * 100 });
+      else if (text) job.track(`b${i}`, { state: /^Search/.test(text) ? 'searching' : 'waiting', note: text.slice(0, 60) });
+    };
+    report(0, it.mode === 'link' ? 'Connecting…' : 'Searching…');
+    try {
+      if (it.mode === 'link') { outs.push(...(await slskLinkDownload(job, it.link, report))); job.track(`b${i}`, { state: 'done' }); continue; }
+      const { sess, g } = await slskFindOne(it, (text) => text && report(null, text));
+      if (job.cancelled) throw new Error('Cancelled');
+      if (!g) { missed.push(it.label); job.log(`Not found: ${it.label}`); job.track(`b${i}`, { state: 'failed', note: 'not found' }); continue; }
+      job.log(`${it.label} → ${g.name} · ${g.quality} · from ${g.sources[0].user}${g.users > 1 ? ` (+${g.users - 1} more)` : ''}`);
+      outs.push(...(await slskDownloadGroup(job, sess, g, {}, report)));
+      job.track(`b${i}`, { state: 'done', note: g.quality.split(' · ')[0] || '' });
+    } catch (e) {
+      if (job.cancelled || /^Cancelled$/.test(e.message)) throw new Error('Cancelled');
+      missed.push(it.label);
+      job.log(`${it.label}: ${e.message}`);
+      job.track(`b${i}`, { state: 'failed', note: String(e.message).slice(0, 60) });
+    }
+  }
+  job.progress(100);
+  job.status(`Done · ${items.length - missed.length} of ${items.length} found${missed.length ? ' (the log lists the rest)' : ''}`);
+  if (!outs.length) throw new Error('Nothing was found or downloaded (see the log).');
+  return outs;
+}
+// Pasted / dropped inputs → items to preview before a batch starts.
+let mbLast = 0;
+const slskInputDeps = {
+  readFile: async (p) => {
+    const st = await fs.promises.stat(p).catch(() => null);
+    if (!st || !st.isFile()) throw new Error(`File not found: ${p}`);
+    if (st.size > 20 * 1024 * 1024) throw new Error('That file is over 20 MB.');
+    return fs.promises.readFile(p, 'utf8');
+  },
+  fetchText: async (url) => {
+    const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', 'Accept-Language': 'en' }, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error(`${new URL(url).hostname} answered ${r.status}.`);
+    return r.text();
+  },
+  // MusicBrainz asks for a User-Agent naming the app and at most one request a second.
+  fetchJson: async (url) => {
+    const wait = mbLast + 1100 - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    mbLast = Date.now();
+    const r = await fetch(url, { headers: { 'User-Agent': `Nabbit/${app.getVersion()} ( https://github.com/nabbit )`, Accept: 'application/json' }, signal: AbortSignal.timeout(20000) });
+    if (r.status === 404) throw new Error('MusicBrainz doesn\'t have that.');
+    if (!r.ok) throw new Error(`MusicBrainz answered ${r.status}.`);
+    return r.json();
+  },
+  ytJson: async (url) => {
+    const j = await ytDlpJson(url, ['--flat-playlist'], 180000, { shared: false });
+    // SoundCloud's quick listing has no titles: read the set properly.
+    if (j.entries && j.entries.some((e) => e && !e.title)) return ytDlpJson(url, ['--yes-playlist'], 600000, { shared: false });
+    return j;
+  },
+};
+ipcMain.handle('slsk-resolve', async (_e, text, mode) => {
+  const m = mode === 'songs' ? 'songs' : 'albums';
+  return slskInputs.resolveInputs(String(text || '').slice(0, 2_000_000), m, slskInputDeps, (i, n, line) => send('slsk-resolve-progress', { i, n, line }));
+});
+ipcMain.handle('slsk-stop', (_e, id) => { const sess = slskSessions.get(Number(id)); if (sess) slskStopSession(sess); });
+// Filters / preferences changed in the window: save, and re-rank the open search.
+ipcMain.handle('slsk-prefs', (_e, patch = {}) => {
+  const cur = readSettings().slskPrefs || {};
+  const next = { ...cur };
+  const fmts = Array.isArray(patch.formats) ? patch.formats.filter((f) => slskSearch.AUDIO.includes(f)) : null;
+  if (fmts) next.formats = fmts.length ? fmts : slskSearch.AUDIO;
+  if ('minBitrate' in patch) next.minBitrate = Math.max(0, Math.min(2000, Number(patch.minBitrate) || 0));
+  if ('prefFormat' in patch && ['flac', 'mp3', 'any'].includes(patch.prefFormat)) next.prefFormat = patch.prefFormat;
+  for (const k of ['strictTitle', 'strictArtist', 'hiRes']) if (k in patch) next[k] = !!patch[k];
+  if ('fallbackLevel' in patch) next.fallbackLevel = Math.max(0, Math.min(3, Number(patch.fallbackLevel) || 0));
+  if ('lengthTol' in patch) next.lengthTol = Math.max(-1, Math.min(60, Number(patch.lengthTol)));
+  if (Array.isArray(patch.bannedUsers)) next.bannedUsers = patch.bannedUsers.map((u) => String(u).trim()).filter(Boolean).slice(0, 500);
+  writeSettings({ slskPrefs: next });
+  for (const sess of slskSessions.values()) if (sess.view) { slskBuildView(sess); slskSendView(sess); }
+  return slskPrefs();
+});
+ipcMain.handle('slsk-prefs-get', () => slskPrefs());
+// The files of one source (when you open a source that wasn't sent with its files).
+ipcMain.handle('slsk-source', (_e, id, key, user, folder) => {
+  const sess = slskSessions.get(Number(id));
+  const g = sess && sess.view && sess.view.find((x) => x.key === key);
+  const src = g && g.sources.find((x) => x.user === user && (x.folder === folder || !x.files));
+  return src && src.files ? src.files.slice(0, 500) : [];
+});
+
+// ---------- "Soulseek · lossless FLAC" in the Music Downloader ----------
+// Opening a song or album with that format looks on Soulseek (quietly) for what's on offer: the window
+// shows the qualities found (bit depth, sample rate or bitrate) and how many people have each. Get song /
+// Get album then downloads the best match (the search kept for it), and anything Soulseek can't deliver
+// comes from YouTube Music instead (the "Highest quality" FLAC it used to be).
+// "Soulseek · lossless FLAC" (flac) or "Soulseek · MP3 320 kbps" (mp3, to save space).
+const SLSK_AUTO_PREFS = { flac: { prefFormat: 'flac', hiRes: true }, mp3: { prefFormat: 'mp3', formats: ['mp3'], minBitrate: 320 } };
+const slskAutoKind = (k) => (k === 'mp3' ? 'mp3' : 'flac');
+const slskMatching = (sess) => ((sess && sess.view) || []).filter((x) => x.matches).slice(0, 20);
+const slskPeeks = new Map(); // target → { at, promise }
+const slskSignedUp = () => !!(readSettings().slskUser && readSettings().slskPass);
+ipcMain.handle('slsk-peek', async (_e, mode, t, kind) => {
+  if (!slskSignedUp()) return { signedOut: true };
+  const m = mode === 'songs' ? 'songs' : 'albums', q = slskAutoKind(kind);
+  const { target } = cleanItem({ mode: m, target: t });
+  if (!target.title && !target.album) return { none: true };
+  const k = JSON.stringify([m, q, target]);
+  const c = slskPeeks.get(k);
+  const alive = (r) => r && (r.none || slskSessions.has(r.id));
+  if (c && Date.now() - c.at < 15 * 60000 && (!c.value || alive(c.value))) return c.promise;
+  const promise = (async () => {
+    const { sess, g } = await slskFindOne({ mode: m, target, prefs: SLSK_AUTO_PREFS[q], enough: 6 });
+    if (!g) return { none: true };
+    slskSessions.set(sess.id, sess);
+    while (slskSessions.size > 8) slskSessions.delete(slskSessions.keys().next().value);
+    // Every quality on offer, from all the matching copies (other rips of the same song / album are often
+    // grouped apart: a 16-bit CD rip with one more file, a 24-bit one): up to 6, best first.
+    const all = slskMatching(sess);
+    return { id: sess.id, key: g.key, name: g.name, users: new Set(all.flatMap((x) => x.sources.map((src) => src.user))).size, tracks: g.tracks || null, offers: slskSearch.offers({ sources: all.flatMap((x) => x.sources) }, 6) };
+  })();
+  const entry = { at: Date.now(), promise, value: null };
+  slskPeeks.set(k, entry);
+  while (slskPeeks.size > 50) slskPeeks.delete(slskPeeks.keys().next().value);
+  try { entry.value = await promise; return entry.value; } catch (e) { slskPeeks.delete(k); return { error: e.message }; }
+});
+// The job: Soulseek first, YouTube Music for what it can't get. o: { mode, target, meta, session?, key?,
+// items? (an album's ticked track numbers), fallback: { tool: 'download' | 'album', opts } }
+async function slskAuto(job, o) {
+  const mode = o.mode === 'songs' ? 'songs' : 'albums', q = slskAutoKind(o.kind);
+  const meta = cleanMeta(o.meta);
+  const fb = o.fallback && ['download', 'album'].includes(o.fallback.tool) && o.fallback.opts && typeof o.fallback.opts === 'object' ? o.fallback : null;
+  const cancelled = (e) => job.cancelled || /^Cancelled$/.test(e && e.message);
+  const fallback = async (why, patch) => {
+    if (!fb) throw new Error(`Soulseek: ${why}`);
+    job.log(`Soulseek: ${why}. Getting ${patch ? 'the rest' : 'it'} from YouTube Music instead.`);
+    job.status('Soulseek couldn’t deliver: from YouTube Music instead…');
+    job.progress(0);
+    return tools[fb.tool](job, { ...fb.opts, ...(patch || {}) });
+  };
+  let sess = slskSessions.get(Number(o.session));
+  let g = sess && sess.view && sess.view.find((x) => x.key === o.key);
+  // The search the window's quality line made (or is making) for the same song / album.
+  if (!g) {
+    const { target } = cleanItem({ mode, target: o.target });
+    const c = slskPeeks.get(JSON.stringify([mode, q, target]));
+    if (c) {
+      job.status('Looking on Soulseek…');
+      const r = await c.promise.catch(() => null);
+      if (r && r.none) return fallback('no copies found');
+      sess = r && slskSessions.get(r.id);
+      g = sess && sess.view && sess.view.find((x) => x.key === r.key);
+    }
+  }
+  if (!g) {
+    try {
+      job.status('Looking on Soulseek…');
+      const { target } = cleanItem({ mode, target: o.target });
+      const r = await slskFindOne({ mode, target, prefs: SLSK_AUTO_PREFS[q] }, (t) => t && job.status(`Soulseek · ${t}`));
+      sess = r.sess; g = r.g;
+    } catch (e) {
+      if (cancelled(e)) throw new Error('Cancelled');
+      return fallback(e.message);
+    }
+  }
+  if (job.cancelled) throw new Error('Cancelled');
+  if (!g) return fallback('no copies found');
+  job.log(`Soulseek: ${g.name} · ${g.quality} · ${g.users} ${g.users === 1 ? 'person has' : 'people have'} it`);
+  // The quality picked in the window (one of the chips): only copies like that.
+  const want = typeof o.quality === 'string' ? o.quality.slice(0, 80) : '';
+  if (want) {
+    // The best-ranked matching copy that has it (maybe another rip than the top one).
+    const hit = [g, ...slskMatching(sess)].find((x) => x.sources.some((src) => slskSearch.offerText(src) === want));
+    if (hit) {
+      const like = hit.sources.filter((src) => slskSearch.offerText(src) === want);
+      g = { ...hit, sources: like };
+      job.log(`Only ${want} copies: ${hit.name} (${like.length} ${like.length === 1 ? 'source' : 'sources'})`);
+    } else job.log(`No ${want} copies any more; taking the best there is`);
+  }
+  // Some of an album's tracks ticked: just those files.
+  let files;
+  const items = Array.isArray(o.items) ? o.items.map(Number).filter((n) => n >= 1) : [];
+  if (mode === 'albums' && meta && meta.tracks.length && items.length && items.length < meta.tracks.length && g.sources[0] && g.sources[0].files) {
+    const picked = slskSearch.pickTracks(g.sources[0].files, items.map((n) => meta.tracks[n - 1]), items, meta.tracks.length);
+    if (!picked.length) return fallback('couldn’t tell which files are the tracks you ticked');
+    files = picked.map((f) => f.file);
+  }
+  let outs;
+  try {
+    outs = await slskDownloadGroup(job, sess, g, { meta, files, maxSources: 6 });
+  } catch (e) {
+    if (cancelled(e)) throw new Error('Cancelled');
+    return fallback(e.message.replace(/\s*\(see the log\)\.?$/, ''));
+  } finally { fs.rm(path.join(app.getPath('temp'), `nabbit-${job.id}-cover.jpg`), { force: true }, () => {}); }
+  // An album's tracks no source could send: those from YouTube Music, into the same folder.
+  if (outs.missing && outs.missing.length && fb && fb.tool === 'album' && !fb.opts.urls && meta && meta.tracks.length) {
+    const want = slskSearch.norm;
+    const rest = [...new Set(outs.missing.map((m) => {
+      const n = want(slskSearch.trackName(m.name));
+      const i = meta.tracks.findIndex((t) => { const x = want(t); return x && (n === x || n.endsWith(` ${x}`)); });
+      return i + 1;
+    }).filter((n) => n >= 1 && (!items.length || items.includes(n))))];
+    if (rest.length) {
+      for (const r of job.rows || []) if (r.state === 'failed' && r.key.startsWith('sl')) job.track(r.key, { state: 'fallback', note: 'not on Soulseek: from YouTube Music below' });
+      try { outs.push(...(await fallback(`${rest.length} track${rest.length === 1 ? '' : 's'} couldn’t be downloaded`, { items: rest, titles: rest.map((n) => meta.tracks[n - 1]), keepRows: true, outDir: path.dirname(outs.dir), folderName: path.basename(outs.dir) }))); } catch (e) { if (cancelled(e)) throw e; job.log(`YouTube Music: ${e.message}`); }
+    }
+  }
+  return outs;
+}
+
+// ---------- Mini player and the song popup (src/mini.html, src/song-popup.html) ----------
+// The player window sends what's playing (src/now-share.js: 'now-state', on every change and once a
+// second while playing); it goes on to the mini player when it's open. When a media key changes the
+// song and Nabbit isn't the window in front (and the mini player isn't showing), the song pops up for
+// a few seconds at the right edge of the screen, without taking focus. The mini player's buttons come back
+// here and go to the player window ('remote-cmd').
+let nowState = null, miniWin = null, popWin = null, popTimer = null, popHideTimer = null, mediaKeyAt = 0, popFor = '';
+const smallPrefs = () => ({ preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true });
+const smallAccentKeys = new WeakMap();
+async function accentToSmall() {
+  for (const w of [miniWin, popWin]) {
+    if (!w || w.isDestroyed()) continue;
+    const wc = w.webContents, old = smallAccentKeys.get(wc);
+    if (old) { try { await wc.removeInsertedCSS(old); } catch { /* gone */ } }
+    const a = readSettings().accent;
+    if (/^#[0-9a-f]{6}$/i.test(a || '')) smallAccentKeys.set(wc, await wc.insertCSS(`:root { --red: ${a} !important; }`).catch(() => null));
+  }
+}
+function miniBounds() {
+  const { screen } = require('electron');
+  const b = readSettings().miniBounds;
+  const W = 360, H = 112;
+  if (b && Number.isFinite(b.x) && Number.isFinite(b.y)) {
+    // Still on a screen (a monitor unplugged since: back to the main one).
+    const on = screen.getAllDisplays().some((d) => b.x >= d.workArea.x - 20 && b.y >= d.workArea.y - 20 && b.x + 60 <= d.workArea.x + d.workArea.width && b.y + 40 <= d.workArea.y + d.workArea.height);
+    if (on) return { x: Math.round(b.x), y: Math.round(b.y), width: W, height: H };
+  }
+  const area = screen.getPrimaryDisplay().workArea;
+  return { x: area.x + area.width - W - 16, y: area.y + area.height - H - 16, width: W, height: H };
+}
+function openMini() {
+  if (miniWin && !miniWin.isDestroyed()) { if (!miniWin.isVisible()) miniWin.showInactive(); hidePopup(); updateTray(); return; }
+  miniWin = new BrowserWindow({
+    ...miniBounds(), frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
+    alwaysOnTop: true, skipTaskbar: true, show: false, transparent: true, backgroundColor: '#00000000', title: 'Nabbit mini player',
+    webPreferences: smallPrefs(),
+  });
+  miniWin.setAlwaysOnTop(true, 'floating');
+  miniWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  miniWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  miniWin.loadFile(path.join(__dirname, 'src', 'mini.html'));
+  miniWin.webContents.on('did-finish-load', () => { accentToSmall(); if (nowState) miniWin.webContents.send('mini-state', nowState); });
+  miniWin.once('ready-to-show', () => { miniWin.showInactive(); hidePopup(); updateTray(); });
+  let moveTimer = null;
+  miniWin.on('moved', () => { clearTimeout(moveTimer); moveTimer = setTimeout(() => { if (miniWin && !miniWin.isDestroyed()) { const [x, y] = miniWin.getPosition(); writeSettings({ miniBounds: { x, y } }); } }, 300); });
+  miniWin.on('closed', () => { miniWin = null; updateTray(); if (win && !win.isDestroyed()) win.webContents.send('mini-open', false); });
+  if (win && !win.isDestroyed()) win.webContents.send('mini-open', true);
+}
+function closeMini() { if (miniWin && !miniWin.isDestroyed()) miniWin.close(); }
+const miniShowing = () => !!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible());
+function hidePopup() { clearTimeout(popTimer); clearTimeout(popHideTimer); if (popWin && !popWin.isDestroyed() && popWin.isVisible()) popWin.hide(); }
+function showPopup(st) {
+  const { screen } = require('electron');
+  // Flush with the screen's right edge (the card keeps its own gap inside), so it can slide in from
+  // past the edge and back out of it; about an eighth of the way down.
+  const W = 386, H = 92; // the card is 334 wide; 30 px spare on its left for the bounce's overshoot
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const at = { x: area.x + area.width - W, y: area.y + Math.max(48, Math.round(area.height * 0.12)), width: W, height: H };
+  if (!popWin || popWin.isDestroyed()) {
+    popWin = new BrowserWindow({
+      ...at, frame: false, resizable: false, focusable: false, alwaysOnTop: true, skipTaskbar: true, show: false,
+      transparent: true, backgroundColor: '#00000000', title: 'Nabbit', webPreferences: smallPrefs(),
+    });
+    popWin.setAlwaysOnTop(true, 'screen-saver');
+    popWin.setIgnoreMouseEvents(true);
+    popWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    popWin.webContents.on('will-navigate', (e) => e.preventDefault());
+    popWin.loadFile(path.join(__dirname, 'src', 'song-popup.html'));
+    popWin.webContents.on('did-finish-load', () => { accentToSmall(); if (popWin.pending) { popWin.webContents.send('popup-show', popWin.pending); popWin.showInactive(); } });
+    popWin.on('closed', () => { popWin = null; });
+    popWin.pending = st;
+  } else {
+    popWin.setBounds(at);
+    popWin.webContents.send('popup-show', st);
+    if (!popWin.isVisible()) popWin.showInactive();
+  }
+  clearTimeout(popTimer);
+  clearTimeout(popHideTimer);
+  popTimer = setTimeout(() => { if (popWin && !popWin.isDestroyed()) { popWin.webContents.send('popup-hide'); popHideTimer = setTimeout(() => { if (popWin && !popWin.isDestroyed()) popWin.hide(); }, 420); } }, 3600);
+}
+ipcMain.handle('now-state', (_e, st = {}) => {
+  const prev = nowState;
+  nowState = {
+    has: !!st.has, playing: !!st.playing, id: String(st.id || ''), title: String(st.title || '').slice(0, 300), artist: String(st.artist || '').slice(0, 300),
+    album: String(st.album || '').slice(0, 300), position: Number(st.position) || 0, duration: Number(st.duration) || 0,
+    cover: 'cover' in st ? (typeof st.cover === 'string' && /^(data:image\/|https?:\/\/|nbcover:\/\/art\/)/.test(st.cover) && st.cover.length < 2e6 ? st.cover : null) : (prev ? prev.cover : null),
+    beat: st.beat && st.beat.bpm > 0 ? { bpm: Number(st.beat.bpm), offset: Number(st.beat.offset) || 0, time: Number(st.beat.time) || 0, rate: Number(st.beat.rate) || 1 } : null,
+    frames: st.frames && typeof st.frames === 'object' ? st.frames : (prev ? prev.frames : null),
+    liked: st.liked == null ? null : !!st.liked, // null: not one of your files (nothing to love)
+  };
+  if (miniWin && !miniWin.isDestroyed()) miniWin.webContents.send('mini-state', nowState);
+  // A new song from a media key (within 4 s), Nabbit not in front, the mini player not showing.
+  const newSong = nowState.has && nowState.id && (!prev || prev.id !== nowState.id);
+  const byKey = st.viaKey || Date.now() - mediaKeyAt < 4000;
+  const inFront = win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused();
+  if (newSong && byKey && !inFront && !miniShowing() && readSettings().songPopup !== false) { showPopup(nowState); popFor = nowState.id; }
+  // Its cover (or play / pause) arriving a moment later: the popup showing it is brought up to date.
+  else if (popWin && !popWin.isDestroyed() && popWin.isVisible() && popFor === nowState.id && prev && (prev.cover !== nowState.cover || prev.playing !== nowState.playing)) popWin.webContents.send('popup-show', { ...nowState, update: true });
+  return true;
+});
+ipcMain.handle('mini-open', (_e, on) => { if (on === false) closeMini(); else openMini(); return true; });
+ipcMain.handle('mini-cmd', (_e, cmd, arg) => {
+  if (cmd === 'open') { showWindow(); return true; }
+  if (cmd === 'close') { closeMini(); return true; }
+  if (!['playpause', 'next', 'prev', 'seek', 'like', 'volume', 'mute'].includes(cmd)) return false;
+  if (win && !win.isDestroyed()) win.webContents.send('remote-cmd', { cmd, arg: Number(arg) || 0 });
+  return true;
+});
 
 // ---------- Jobs popup (bottom-right of the screen, for downloads started from the browser) ----------
 let jobsWin = null;
@@ -1600,6 +4802,7 @@ function showJobsPopup() {
   jobsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   jobsWin.webContents.on('will-navigate', (e) => e.preventDefault());
   jobsWin.loadFile(path.join(__dirname, 'src', 'jobs.html'));
+  jobsWin.webContents.on('did-finish-load', accentToJobs);
   jobsWin.once('ready-to-show', () => {
     jobsWin.webContents.send('jobs-snapshot', [...jobInfo.values()].filter((j) => !j.dismissed));
     jobsWin.showInactive(); // don't take focus away from the browser
@@ -1631,7 +4834,16 @@ let infoChild = null;
 // Asks yt-dlp for the video's metadata without downloading it.
 // shared: the window's lookups replace each other (a new search cancels the last); quick downloads
 // from the browser extension run their own.
-function ytDlpJson(url, extra = ['--no-playlist'], timeoutMs = 60000, { shared = true } = {}) {
+function ytDlpJson(url, extra = ['--no-playlist'], timeoutMs = 60000, opts = {}) {
+  // YouTube lookups are timed (a slower new yt-dlp is swapped back out: ytDlpTimed).
+  // Only single songs (searches take longer, and would muddle the comparison); a song that's simply
+  // gone (private, removed, blocked) isn't held against yt-dlp.
+  const t0 = Date.now(), timed = /youtube\.com\/watch|youtu\.be\//i.test(String(url)) && !/ytsearch/i.test(String(url));
+  const p = ytDlpJsonRun(url, extra, timeoutMs, opts);
+  if (timed) p.then(() => ytDlpTimed(Date.now() - t0, true), (e) => { if (!/cancelled|unavailable|private|removed|not available|copyright|members|age|terminated|deleted/i.test(String(e && e.message))) ytDlpTimed(Date.now() - t0, false); });
+  return p;
+}
+function ytDlpJsonRun(url, extra = ['--no-playlist'], timeoutMs = 60000, { shared = true } = {}) {
   if (shared && infoChild) infoChild.kill();
   return new Promise((resolve, reject) => {
     const child = spawn(ytDlpPath(), ['-J', ...extra, '--no-warnings', '--skip-download', '--', url], { windowsHide: true });
@@ -1723,6 +4935,589 @@ async function soundcloudSearch(query, type) {
   return [];
 }
 
+// ---------- Your accounts (Player → YouTube Music / SoundCloud homes) ----------
+// Signing in happens on the site's own page, in a window of Nabbit's with its own storage (a
+// "partition"); Nabbit keeps only what the site sets there for your session, encrypted for your
+// Windows account (safeStorage), in <userData>/accounts.json. Signing out forgets it and empties that
+// window's storage. Only your own lists are read; songs still play the usual way.
+const accountsFile = () => path.join(app.getPath('userData'), 'accounts.json');
+function accountsRead() { try { return JSON.parse(fs.readFileSync(accountsFile(), 'utf8')) || {}; } catch { return {}; } }
+function accountsWrite(a) { try { fs.writeFileSync(accountsFile(), JSON.stringify(a)); } catch { /* not kept */ } }
+const chromeUA = () => require('electron').session.defaultSession.getUserAgent().replace(/\s?Electron\/\S+/, '').replace(/\s?nabbit\/\S+/i, '');
+// A sign-in window on the site's page: done when ready(session) gives something (polled each second),
+// or closed by you. → that something, or null.
+function signInWindow({ partition, url, title, ready }) {
+  return new Promise((resolve) => {
+    const ses = require('electron').session.fromPartition(partition);
+    const ua = chromeUA();
+    ses.setUserAgent(ua);
+    const prefs = { partition, contextIsolation: true, sandbox: true, nodeIntegration: false };
+    const w = new BrowserWindow({ width: 520, height: 760, parent: win || undefined, title, autoHideMenuBar: true, backgroundColor: '#ffffff', webPreferences: prefs });
+    // The site's own pop-ups (Google / Apple sign-in) open beside it, in the same storage.
+    w.webContents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: { parent: w, autoHideMenuBar: true, webPreferences: prefs } }));
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; clearInterval(timer); resolve(v); if (!w.isDestroyed()) w.close(); };
+    const timer = setInterval(async () => { try { const v = await ready(ses); if (v) finish(v); } catch { /* not yet */ } }, 1000);
+    w.on('closed', () => finish(null));
+    w.loadURL(url).catch(() => {});
+  });
+}
+
+// SoundCloud: the "oauth_token" cookie its sign-in page sets.
+const SC_PART = 'persist:nabbit-soundcloud';
+const scToken = () => dec((accountsRead().soundcloud || {}).token);
+async function scApi(pathName, params = {}, { auth = true } = {}) {
+  const token = auth ? scToken() : '';
+  if (auth && !token) throw new Error('signed-out');
+  for (const fresh of [false, true]) {
+    const res = await net.fetch(soundcloud.apiUrl(pathName, await soundcloudClientId(fresh), params),
+      { headers: token ? { Authorization: `OAuth ${token}` } : {}, signal: AbortSignal.timeout(20000) });
+    if (res.status === 401 && auth) {
+      // The sign-in ran out (or the client_id changed: tried once more first).
+      if (fresh) { const a = accountsRead(); if (a.soundcloud) { a.soundcloud.expired = true; accountsWrite(a); } throw new Error('signed-out'); }
+      continue;
+    }
+    if (res.status === 403 && !fresh) continue;
+    if (!res.ok) throw new Error(`SoundCloud answered ${res.status}`);
+    return res.json();
+  }
+  throw new Error('SoundCloud refused');
+}
+function scAccountInfo() {
+  const a = accountsRead().soundcloud;
+  return a && a.token && !a.expired ? { signedIn: true, name: a.name || null, avatar: a.avatar || null, url: a.url || null } : { signedIn: false, expired: !!(a && a.expired) };
+}
+
+// ---------- Your music server (Player → My server; downloader/subsonic.js) ----------
+// One server: its address, your user name and password (encrypted for your Windows account, like the
+// other sign-ins), or an OpenSubsonic API key. Requests carry a salted token, not the password.
+function srvAcc() {
+  const a = accountsRead().server;
+  if (!a || !a.base) return null;
+  return { base: a.base, user: a.user || '', password: dec(a.pass), apiKey: dec(a.key), plain: !!a.plain, name: a.name || null, type: a.type || null, version: a.version || null };
+}
+function srvAccountInfo() {
+  const a = srvAcc();
+  if (!a) return { signedIn: false };
+  let host = a.base;
+  try { host = new URL(a.base).host; } catch { /* as it is */ }
+  return { signedIn: true, name: [a.user, host].filter(Boolean).join(' on '), server: a.type ? `${a.type}${a.version ? ` ${a.version}` : ''}` : 'Subsonic server', base: a.base };
+}
+async function srvCall(method, params = {}, acc = srvAcc(), timeout = 20000) {
+  if (!acc) throw new Error('signed-out');
+  const res = await net.fetch(subsonic.restUrl(acc, method, params), { signal: AbortSignal.timeout(timeout) });
+  if (!res.ok) throw new Error(`Your server answered ${res.status}${res.status === 404 ? ' (is the address right?)' : ''}.`);
+  let json;
+  try { json = await res.json(); } catch { throw new Error("That doesn't look like a Subsonic server (no answer from /rest)."); }
+  return subsonic.body(json);
+}
+ipcMain.handle('srv-account', () => srvAccountInfo());
+// Connects (checks the address and sign-in with a ping) and keeps it. o: { base, user, password } or { base, apiKey }.
+ipcMain.handle('srv-connect', async (_e, o = {}) => {
+  const base = subsonic.normalizeBase(o.base);
+  const acc = { base, user: String(o.user || '').trim(), password: String(o.password || ''), apiKey: String(o.apiKey || '').trim(), plain: false };
+  if (!acc.apiKey && !acc.user) throw new Error('Enter your user name (or an API key).');
+  let r;
+  try { r = await srvCall('ping', {}, acc, 15000); } catch (e) {
+    // Servers that don't take token sign-in (code 41): the password hex-encoded instead.
+    if (e.code !== 41 || acc.apiKey) throw new Error(/fetch failed|ENOTFOUND|ECONNREFUSED|timeout|aborted/i.test(e.message) ? `Couldn't reach ${base}. Check the address (and the port), and that the server is running.` : e.message);
+    acc.plain = true;
+    r = await srvCall('ping', {}, acc, 15000);
+  }
+  const all = accountsRead();
+  all.server = { base, user: acc.user, pass: enc(acc.password), key: enc(acc.apiKey), plain: acc.plain, type: r.type || (r.openSubsonic ? 'OpenSubsonic' : null), version: r.serverVersion || r.version || null };
+  accountsWrite(all);
+  return srvAccountInfo();
+});
+ipcMain.handle('srv-disconnect', () => { const a = accountsRead(); delete a.server; accountsWrite(a); return { signedIn: false }; });
+// Your server's home: what's new, played most and lately, your starred songs, your playlists, some at random.
+ipcMain.handle('srv-home', async () => {
+  const acc = srvAcc();
+  if (!acc) throw new Error('signed-out');
+  const list = (type, size = 24) => srvCall('getAlbumList2', { type, size }).then((r) => subsonic.albums((r.albumList2 || {}).album)).catch(() => []);
+  const [newest, frequent, recent, starred, pls, random] = await Promise.all([
+    list('newest'), list('frequent'), list('recent'),
+    srvCall('getStarred2').then((r) => r.starred2 || {}).catch(() => ({})),
+    srvCall('getPlaylists').then((r) => ((r.playlists || {}).playlist || [])).catch(() => []),
+    list('random', 18),
+  ]);
+  const sections = [];
+  const add = (title, kind, items) => { if (items.length) sections.push({ title, kind, items }); };
+  add('Recently added', 'tiles', newest);
+  add('Starred songs', 'songs', subsonic.songs(starred.song));
+  add('Played most', 'tiles', frequent);
+  add('Played lately', 'tiles', recent);
+  add('Your playlists', 'tiles', (Array.isArray(pls) ? pls : [pls]).map(subsonic.playlist).filter(Boolean));
+  add('Starred albums', 'tiles', subsonic.albums(starred.album));
+  add('Starred artists', 'tiles', (Array.isArray(starred.artist) ? starred.artist : []).map(subsonic.artist).filter(Boolean));
+  add('Something different', 'tiles', random);
+  return { account: srvAccountInfo(), sections };
+});
+// An album's or playlist's songs.
+ipcMain.handle('srv-tracks', async (_e, url) => {
+  const ref = subsonic.parseServerUrl(url);
+  if (!ref) return [];
+  if (ref.type === 'album') { const r = await srvCall('getAlbum', { id: ref.id }); return subsonic.songs((r.album || {}).song); }
+  if (ref.type === 'playlist') { const r = await srvCall('getPlaylist', { id: ref.id }); return subsonic.songs((r.playlist || {}).entry); }
+  if (ref.type === 'song') { const r = await srvCall('getSong', { id: ref.id }); return subsonic.songs(r.song); }
+  return [];
+});
+// Search your server: songs, albums, artists.
+ipcMain.handle('srv-search', async (_e, q) => {
+  q = String(q || '').trim().slice(0, 200);
+  if (!q) return { sections: [] };
+  const r = (await srvCall('search3', { query: q, songCount: 40, albumCount: 24, artistCount: 12 })).searchResult3 || {};
+  const sections = [];
+  const artists = (Array.isArray(r.artist) ? r.artist : r.artist ? [r.artist] : []).map(subsonic.artist).filter(Boolean);
+  if (artists.length) sections.push({ title: 'Artists', kind: 'tiles', items: artists });
+  const songs = subsonic.songs(r.song);
+  if (songs.length) sections.push({ title: 'Songs', kind: 'songs', items: songs });
+  const albums = subsonic.albums(r.album);
+  if (albums.length) sections.push({ title: 'Albums', kind: 'tiles', items: albums });
+  return { sections };
+});
+// An artist's page (as YouTube Music's and SoundCloud's are read): their albums, top songs, about.
+async function srvArtist(id) {
+  const r = await srvCall('getArtist', { id });
+  const a = r.artist || {};
+  const [info, top] = await Promise.all([
+    srvCall('getArtistInfo2', { id }).then((x) => x.artistInfo2 || {}).catch(() => ({})),
+    a.name ? srvCall('getTopSongs', { artist: a.name, count: 10 }).then((x) => subsonic.songs((x.topSongs || {}).song)).catch(() => []) : [],
+  ]);
+  const albums = subsonic.albums(a.album).sort((x, y) => (y.year || 0) - (x.year || 0));
+  const sections = [];
+  if (top.length) sections.push({ title: 'Top songs', kind: 'songs', items: top });
+  if (albums.length) sections.push({ title: 'Albums', kind: 'tiles', items: albums });
+  const bio = String(info.biography || '').replace(/<a [^>]*>.*?<\/a>/gi, '').replace(/<[^>]+>/g, '').trim();
+  const pic = [info.largeImageUrl, info.mediumImageUrl, a.artistImageUrl].find((u) => /^https:\/\//.test(u || '') && !/2a96cbd8b46e442fc41c2b86b821562f/.test(u)) || subsonic.coverUrl(a.coverArt || (albums[0] && albums[0].id), 600);
+  return { provider: 'server', name: a.name || 'Artist', subs: albums.length ? `${albums.length} album${albums.length === 1 ? '' : 's'} on your server` : null, description: bio || null, thumbnail: pic, sections, url: subsonic.serverUrl('artist', id) };
+}
+// A song from your server saved to your PC: its file as it is on the server (tags, cover and all),
+// as "Artist - Title.ext" in the folder asked for.
+async function srvDownload(job, o) {
+  const ref = subsonic.parseServerUrl(o.url);
+  const acc = srvAcc();
+  if (!ref || ref.type !== 'song') throw new Error('Not a song on your server.');
+  if (!acc) throw new Error('Sign in to your music server again (Player → My server).');
+  const sng = await srvSong(ref.id);
+  const ext = String(sng.suffix || path.extname(sng.path || '').slice(1) || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'mp3';
+  const name = music.safeName([sng.artist, sng.title].filter(Boolean).join(' - '), 'Song');
+  const outDir = o.outDir && isDir(o.outDir) ? o.outDir : musicDownloadDir();
+  fs.mkdirSync(outDir, { recursive: true });
+  let out = path.join(outDir, `${name}.${ext}`);
+  for (let n = 2; isFile(out); n++) out = path.join(outDir, `${name} (${n}).${ext}`);
+  job.status(`Downloading ${sng.title || 'the song'} from your server`);
+  const ctl = new AbortController();
+  const stop = setInterval(() => { if (job.cancelled) ctl.abort(); }, 300);
+  try {
+    const res = await net.fetch(subsonic.restUrl(acc, 'download', { id: ref.id }), { signal: ctl.signal });
+    if (!res.ok || /json|xml/.test(res.headers.get('content-type') || '')) throw new Error(`Your server didn't send the file (${res.status}). Downloads may be turned off for your user.`);
+    const total = Number(res.headers.get('content-length')) || Number(sng.size) || 0;
+    const part = `${out}.part`;
+    const file = fs.createWriteStream(part);
+    let got = 0;
+    for await (const chunk of res.body) {
+      got += chunk.length;
+      if (!file.write(Buffer.from(chunk))) await new Promise((r) => file.once('drain', r));
+      if (total) job.progress((got / total) * 100);
+    }
+    await new Promise((r, f) => file.end((e) => (e ? f(e) : r())));
+    moveFile(part, out);
+  } catch (e) {
+    try { fs.rmSync(`${out}.part`, { force: true }); } catch { /* none */ }
+    throw job.cancelled ? new Error('Cancelled') : e;
+  } finally { clearInterval(stop); }
+  job.progress(100);
+  job.status('Done');
+  return [out];
+}
+// A song's details (its file's format), for streaming and downloading.
+async function srvSong(id) { const r = await srvCall('getSong', { id }); if (!r.song) throw new Error('Not found on your server.'); return r.song; }
+// Covers: nbcover://art/<id>?size=<px>, fetched from the server with your sign-in.
+app.whenReady().then(() => {
+  require('electron').protocol.handle('nbcover', async (req) => {
+    try {
+      const u = new URL(req.url);
+      const id = decodeURIComponent(u.pathname.replace(/^\//, ''));
+      const acc = srvAcc();
+      if (!acc || !id) return new Response('', { status: 404 });
+      const size = Math.max(32, Math.min(1200, Number(u.searchParams.get('size')) || 300));
+      const r = await net.fetch(subsonic.restUrl(acc, 'getCoverArt', { id, size }), { signal: AbortSignal.timeout(20000) });
+      if (!r.ok || !/^image\//.test(r.headers.get('content-type') || '')) return new Response('', { status: 404 });
+      return new Response(r.body, { status: 200, headers: { 'Content-Type': r.headers.get('content-type'), 'Cache-Control': 'max-age=86400' } });
+    } catch { return new Response('', { status: 404 }); }
+  });
+}).catch(() => {});
+// Signing in from your browser: Nabbit opens the site there and waits (15 minutes at most) for the
+// Nabbit browser extension to hand over your sign-in for that site (bridge.js /v1/session; it only
+// sends one while Nabbit lists the service as awaited). → the account, or { needExtension } when no
+// browser is connected.
+const signinWaits = new Map(); // service → { resolve, timer }
+function waitForBrowserSignin(service, url) {
+  if (!extBridge || !extBridge.clients().length) return Promise.resolve({ signedIn: false, needExtension: true });
+  const old = signinWaits.get(service);
+  if (old) { clearTimeout(old.timer); old.resolve(null); }
+  return new Promise((resolve) => {
+    let done = false;
+    const timer = setTimeout(() => { signinWaits.delete(service); resolve(null); }, 15 * 60 * 1000);
+    signinWaits.set(service, { resolve: (v) => { done = true; clearTimeout(timer); clearTimeout(page); signinWaits.delete(service); resolve(v); }, timer });
+    // Already signed in there, with the extension allowed: it hands the sign-in over by itself within a
+    // few seconds, and no page needs opening. Otherwise the site opens in your browser to sign in.
+    const page = setTimeout(() => { if (!done) shell.openExternal(url); }, 6000);
+  });
+}
+ipcMain.handle('signin-cancel', (_e, service) => { const w = signinWaits.get(service); if (w) w.resolve(null); });
+async function takeSession({ service, cookies }) {
+  const w = signinWaits.get(service);
+  if (!w) return false;
+  if (service === 'soundcloud') {
+    const c = cookies.find((x) => x.name === 'oauth_token' && /soundcloud\.com$/i.test(String(x.domain || '').replace(/^\./, '')));
+    if (!c || !/^[\w.-]{10,200}$/.test(c.value)) return false;
+    await scSignedIn(c.value);
+    if (!scAccountInfo().signedIn) return false;
+    w.resolve(scAccountInfo());
+  } else if (service === 'youtube') {
+    const ses = ytSes();
+    let n = 0;
+    for (const c of cookies) {
+      const domain = String(c.domain || '');
+      if (!/(^|\.)youtube\.com$/i.test(domain.replace(/^\./, ''))) continue;
+      try {
+        await ses.cookies.set({ url: `https://${domain.replace(/^\./, '')}${c.path || '/'}`, name: c.name, value: c.value, domain: domain.startsWith('.') ? domain : undefined,
+          path: c.path || '/', secure: c.secure !== false, httpOnly: !!c.httpOnly, expirationDate: c.expirationDate || Math.floor(Date.now() / 1000) + 365 * 86400,
+          sameSite: ({ no_restriction: 'no_restriction', lax: 'lax', strict: 'strict' })[c.sameSite] || 'unspecified' });
+        n++;
+      } catch { /* that one's refused */ }
+    }
+    if (!n || !(await ytSapisid())) return false;
+    await ytKeepCookies();
+    const a = accountsRead();
+    a.ytmusic = { on: true };
+    accountsWrite(a);
+    await ytmWho().catch(() => {});
+    w.resolve(ytmAccountInfo());
+  } else if (service === 'spotify') {
+    if (!(await spWebSignedIn(cookies))) return false;
+    w.resolve(spAccountInfo());
+  } else return false;
+  showWindow();
+  return true;
+}
+// A SoundCloud sign-in (from either way of signing in) kept, with your name.
+async function scSignedIn(token) {
+  const a = accountsRead();
+  a.soundcloud = { token: enc(token) };
+  accountsWrite(a);
+  try {
+    const me = await scApi('me');
+    const all = accountsRead();
+    all.soundcloud = { ...all.soundcloud, id: me.id, name: me.username || me.full_name || null, avatar: soundcloud.bigArt(me.avatar_url), url: me.permalink_url || null };
+    accountsWrite(all);
+  } catch (e) { if (e.message === 'signed-out') { const all = accountsRead(); delete all.soundcloud; accountsWrite(all); } }
+}
+ipcMain.handle('sc-account', () => scAccountInfo());
+ipcMain.handle('sc-signin', async (_e, how) => {
+  if (how === 'browser') return (await waitForBrowserSignin('soundcloud', 'https://soundcloud.com/')) || scAccountInfo();
+  const token = await signInWindow({
+    partition: SC_PART, url: 'https://soundcloud.com/signin', title: 'Sign in to SoundCloud',
+    ready: async (ses) => { const c = (await ses.cookies.get({ name: 'oauth_token' })).find((x) => /soundcloud\.com$/i.test(String(x.domain || '').replace(/^\./, ''))); return c && c.value ? c.value : null; },
+  });
+  if (!token) return scAccountInfo();
+  await scSignedIn(token);
+  return scAccountInfo();
+});
+ipcMain.handle('sc-signout', async () => {
+  const a = accountsRead();
+  delete a.soundcloud;
+  accountsWrite(a);
+  try { await require('electron').session.fromPartition(SC_PART).clearStorageData(); } catch { /* fine */ }
+  return scAccountInfo();
+});
+// Your home: SoundCloud's picks for you, your feed, recently played, likes, playlists (all at once;
+// a list that fails is left out).
+ipcMain.handle('sc-home', async () => {
+  const a = accountsRead().soundcloud;
+  if (!a || !a.token) throw new Error('signed-out');
+  let id = a.id;
+  if (!id) { const me = await scApi('me'); id = me.id; const all = accountsRead(); all.soundcloud = { ...all.soundcloud, id, name: me.username || null, avatar: soundcloud.bigArt(me.avatar_url), url: me.permalink_url || null }; accountsWrite(all); }
+  const get = (p, q) => scApi(p, q).catch((e) => { if (e.message === 'signed-out') throw e; console.warn('SoundCloud home:', p, e.message); return null; });
+  const [selections, stream, history, likes, library] = await Promise.all([
+    get('mixed-selections', { limit: 10 }), get('stream', { limit: 40 }), get('me/play-history/tracks', { limit: 30 }),
+    get(`users/${id}/track_likes`, { limit: 40 }), get('me/library/all', { limit: 40 }),
+  ]);
+  return { account: scAccountInfo(), ...soundcloud.parseHome({ selections, stream, history, likes, library }) };
+});
+// A set's or mix's songs, in order (for playing it): the whole ones, then the rest looked up 50 at a time.
+ipcMain.handle('sc-set-tracks', (_e, ref = {}) => scSetTracks(ref));
+async function scSetTracks(ref = {}) {
+  let set;
+  if (ref.urn && /^soundcloud:system-playlists:/.test(ref.urn)) set = await scApi(`system-playlists/${encodeURIComponent(ref.urn)}`);
+  else if (ref.id) set = await scApi(`playlists/${encodeURIComponent(ref.id)}`, { representation: 'full' }, { auth: !!scToken() });
+  else if (ref.url) set = await scApi('resolve', { url: ref.url }, { auth: !!scToken() });
+  else throw new Error('Nothing to play.');
+  const { whole, missing } = soundcloud.setTracks(set);
+  const byId = new Map(whole.map((t) => [t.id, t]));
+  for (let i = 0; i < missing.length && i < 500; i += 50) {
+    const got = await scApi('tracks', { ids: missing.slice(i, i + 50).join(',') }, { auth: !!scToken() }).catch(() => []);
+    for (const t of Array.isArray(got) ? got : []) byId.set(t.id, t);
+  }
+  return (set.tracks || []).map((t) => byId.get(t && t.id)).filter(Boolean).map((t) => soundcloud.parseRow(t, 'songs')).filter(Boolean);
+}
+
+// YouTube Music: your Google sign-in's cookies, in the sign-in window's own storage (they stay there;
+// Nabbit only notes that you're signed in, and your name).
+const YT_PART = 'persist:nabbit-ytmusic';
+const ytSes = () => require('electron').session.fromPartition(YT_PART);
+async function ytKeys() {
+  const all = await ytSes().cookies.get({ domain: 'youtube.com' });
+  const v = (n) => { const c = all.find((x) => x.name === n); return c ? c.value : null; };
+  return { sapisid: v('SAPISID'), p1: v('__Secure-1PAPISID'), p3: v('__Secure-3PAPISID') };
+}
+async function ytSapisid() { const k = await ytKeys(); return k.sapisid || k.p3 || null; }
+function ytmExpired() { const a = accountsRead(); if (a.ytmusic) { a.ytmusic.expired = true; accountsWrite(a); } }
+async function ytmAuthed(req) {
+  const keys = await ytKeys();
+  if (!keys.sapisid && !keys.p3) throw new Error('signed-out');
+  const res = await ytSes().fetch(req.url, { ...req.init, headers: { ...req.init.headers, ...ytmusic.authHeaders(keys) }, credentials: 'include', signal: AbortSignal.timeout(20000) });
+  if (res.status === 401 || res.status === 403) { ytmExpired(); throw new Error('signed-out'); }
+  if (!res.ok) throw new Error(`YouTube Music answered ${res.status}`);
+  const json = await res.json();
+  // Answered, but as nobody (the sign-in was dropped): say so, rather than show a stranger's home.
+  if (ytmusic.loggedIn(json) === false) { ytmExpired(); throw new Error('signed-out'); }
+  return json;
+}
+// Cookies handed over from the browser that end with the browser session would be gone after a
+// restart: they're kept for a year here (Google ends the sign-in when it should), and written out at once.
+async function ytKeepCookies() {
+  const ses = ytSes();
+  try { await ses.cookies.flushStore(); } catch { /* written later */ }
+}
+function ytmAccountInfo() {
+  const a = accountsRead().ytmusic;
+  return a && a.on && !a.expired ? { signedIn: true, name: a.name || null, avatar: a.avatar || null } : { signedIn: false, expired: !!(a && a.expired) };
+}
+async function ytmWho() {
+  try {
+    const who = ytmusic.parseAccount(await ytmAuthed(ytmusic.accountMenuRequest()));
+    if (who) { const a = accountsRead(); a.ytmusic = { ...(a.ytmusic || {}), on: true, expired: false, name: who.name, avatar: who.avatar }; accountsWrite(a); }
+  } catch (e) { if (e.message === 'signed-out') throw e; }
+}
+ipcMain.handle('ytm-account', () => ytmAccountInfo());
+ipcMain.handle('ytm-signin', async (_e, how) => {
+  if (how === 'browser') return (await waitForBrowserSignin('youtube', 'https://music.youtube.com/')) || ytmAccountInfo();
+  const ok = await signInWindow({
+    partition: YT_PART, title: 'Sign in to YouTube Music',
+    url: 'https://accounts.google.com/ServiceLogin?service=youtube&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F',
+    // Signed in once YouTube has set its session cookies and you're back on YouTube Music.
+    ready: async (ses) => { const all = await ses.cookies.get({ domain: 'youtube.com' }); return all.some((x) => x.name === 'SAPISID' || x.name === '__Secure-3PAPISID') ? true : null; },
+  });
+  if (!ok) return ytmAccountInfo();
+  await ytKeepCookies();
+  const a = accountsRead();
+  a.ytmusic = { on: true };
+  accountsWrite(a);
+  await ytmWho().catch(() => {});
+  return ytmAccountInfo();
+});
+ipcMain.handle('ytm-signout', async () => {
+  const a = accountsRead();
+  delete a.ytmusic;
+  accountsWrite(a);
+  try { await ytSes().clearStorageData(); } catch { /* fine */ }
+  return ytmAccountInfo();
+});
+ipcMain.handle('ytm-home', async () => {
+  if (!ytmAccountInfo().signedIn) throw new Error('signed-out');
+  if (!accountsRead().ytmusic.name) await ytmWho().catch(() => {});
+  const get = (id) => ytmAuthed(ytmusic.browseRequest(id)).catch((e) => { if (e.message === 'signed-out') throw e; console.warn('YouTube Music home:', id, e.message); return null; });
+  const [home, history, liked, playlists] = await Promise.all([get('FEmusic_home'), get('FEmusic_history'), get('FEmusic_liked_videos'), get('FEmusic_liked_playlists')]);
+  if (!home && !history && !liked && !playlists) throw new Error("Couldn't reach YouTube Music.");
+  return { account: ytmAccountInfo(), ...ytmusic.parseHome({ home, history, liked, playlists }) };
+});
+// A playlist's or album's songs, read signed in (your own and private ones too). [] when it can't.
+ipcMain.handle('ytm-set-tracks', (_e, url) => ytmSetTracks(url));
+async function ytmSetTracks(url) {
+  const id = ytmusic.browseIdOf(url);
+  if (!id) return [];
+  const read = ytmAccountInfo().signedIn ? ytmAuthed : async (req) => { const r = await net.fetch(req.url, { ...req.init, signal: AbortSignal.timeout(20000) }); return r.ok ? r.json() : null; };
+  let first;
+  try { first = await read(ytmusic.browseRequest(id)); } catch { return []; }
+  if (!first) return [];
+  // The rest of a long playlist, 100 songs a time (up to 10,000).
+  const more = [];
+  let token = ytmusic.setContinuation(first), legacy = false;
+  for (let n = 0; token && n < 100; n++) {
+    let page = null;
+    try { page = await read(ytmusic.continuationRequest(token, legacy)); } catch { page = null; }
+    // The newer form gave nothing: the older one, once.
+    if ((!page || !ytmusic.parseSearch(page, 'songs').length) && !legacy) {
+      legacy = true;
+      try { page = await read(ytmusic.continuationRequest(token, true)); } catch { page = null; }
+    }
+    if (!page) break;
+    more.push(page);
+    const next = ytmusic.setContinuation(page);
+    if (!next || next === token) break;
+    token = next;
+  }
+  const rows = ytmusic.parseSetPage(first, more);
+  // Fewer songs than the playlist says it has (YouTube changed how the rest is asked for, again): the
+  // rest as yt-dlp lists it (it pages through on its own), after the ones read here.
+  const want = ytmusic.setCount(first);
+  if (/^VL/.test(id) && rows.length >= 90 && (!want || want > rows.length + 2)) {
+    try {
+      const j = await ytDlpJson(`https://www.youtube.com/playlist?list=${id.slice(2)}`, ['--flat-playlist'], 240000, { shared: false }); // (www: yt-dlp pages through it; music. stops at 100)
+      const vid = (u) => (/[?&]v=([\w-]{11})/.exec(String(u || '')) || [])[1];
+      const have = new Set(rows.map((r) => vid(r.url)).filter(Boolean));
+      const extra = (j.entries || []).filter((e) => e && e.id && !have.has(e.id)).map((e) => ({
+        url: `https://music.youtube.com/watch?v=${e.id}`, title: e.title || 'Unknown song',
+        artist: String(e.channel || e.uploader || '').replace(/\s+-\s+Topic$/i, '') || null, duration: Number(e.duration) || null,
+        thumbnail: (Array.isArray(e.thumbnails) && e.thumbnails.length ? e.thumbnails[e.thumbnails.length - 1].url : null) || `https://i.ytimg.com/vi/${e.id}/hqdefault.jpg`,
+      }));
+      if (extra.length) return [...rows, ...extra];
+    } catch (e) { console.warn('Playlist (yt-dlp):', e.message); }
+  }
+  return rows;
+}
+
+// ---------- Playlist Converter (Converter → Playlists; downloader/playlist-convert.js) ----------
+// Reads a playlist (a link, one of your Nabbit playlists, or a pasted list), finds each song on the
+// place you pick, and makes the playlist there: in your YouTube Music or SoundCloud account (signed in
+// under Player), as a Nabbit playlist of your own files, or as a file (M3U8, CSV, text).
+const plc = require('./downloader/playlist-convert');
+const plcSong = (t) => ({ title: String(t.title || '').slice(0, 300), artist: String(t.artist || '').slice(0, 300), album: String(t.album || '').slice(0, 300),
+  duration: Number(t.duration) || null, url: typeof t.url === 'string' ? t.url : null, path: typeof t.path === 'string' ? t.path : null });
+// → { title, from, thumbnail, tracks: [{ title, artist, album, duration, url, path }] }
+ipcMain.handle('plc-read', async (_e, input = {}) => {
+  if (input.playlistId) {
+    let list = [];
+    try { list = playerCore.normalizePlaylists(JSON.parse(fs.readFileSync(plFile(), 'utf8'))); } catch { /* none */ }
+    const pl = list.find((x) => x.id === input.playlistId);
+    if (!pl) throw new Error('That playlist is gone.');
+    const tracks = pl.items.map((p) => (playerCore.isStreamItem(p) ? { ...(pl.songs[p] || {}), url: p } : (libTrack(p) || { path: p, title: path.parse(p).name })))
+      .map((t) => plcSong({ ...t, path: t.url ? null : t.path }));
+    return { title: pl.name, from: 'Nabbit', thumbnail: null, tracks };
+  }
+  const text = String(input.text || '').trim();
+  if (!text) throw new Error('Paste a playlist link or a list of songs.');
+  if (!plc.isLink(text)) {
+    const tracks = plc.parseTextList(text).map(plcSong);
+    if (!tracks.length) throw new Error("Couldn't find any songs in that list. Put one song per line, like “Artist - Title”.");
+    return { title: 'My playlist', from: 'your list', thumbnail: null, tracks };
+  }
+  const url = text;
+  const site = drm.siteName(url);
+  if (site) {
+    let meta;
+    try { meta = await drmMeta(url); } catch (e) { throw new Error(`Couldn't read that ${site} link (${e.message}).`); }
+    const tracks = (meta.tracks && meta.tracks.length ? meta.tracks : meta.kind === 'track' ? [meta] : []).map(plcSong);
+    if (!tracks.length) throw new Error(`${site}'s page didn't list the songs. If the playlist is private, make it public (or paste the songs as a list).`);
+    return { title: meta.title || 'Playlist', from: site, thumbnail: meta.thumbnail || null, tracks };
+  }
+  // YouTube Music / YouTube: as you see it (your private playlists too, when signed in).
+  if (/youtube\.com|youtu\.be/i.test(url) && /[?&]list=|\/browse\//.test(url)) {
+    const rows = await ytmSetTracks(url).catch(() => []);
+    if (rows.length) return { title: 'Playlist', from: 'YouTube Music', thumbnail: null, tracks: rows.map(plcSong), ...(await plcTitle(url)) };
+  }
+  if (isSoundCloud(url) && /\/sets\//.test(url)) {
+    const rows = await scSetTracks({ url }).catch(() => []);
+    if (rows.length) return { title: 'Playlist', from: 'SoundCloud', thumbnail: null, tracks: rows.map(plcSong), ...(await plcTitle(url)) };
+  }
+  const res = await muInfo(url);
+  const from = isSoundCloud(url) ? 'SoundCloud' : /youtube\.com|youtu\.be/i.test(url) ? 'YouTube' : new URL(url).hostname.replace(/^www\./, '');
+  if (res.kind === 'album') {
+    const a = res.album;
+    return { title: a.title || 'Playlist', from, thumbnail: a.thumbnail || null,
+      tracks: (a.entries || []).map((e) => plcSong({ ...e, artist: e.artist || a.artist, album: a.kind === 'Album' ? a.title : '' })) };
+  }
+  const i = res.info;
+  return { title: i.track || i.title, from, thumbnail: i.thumbnail || null, tracks: [plcSong({ title: i.track || i.title, artist: i.artist || i.uploader, album: i.album, duration: i.duration, url })] };
+});
+// A list's own title and cover (yt-dlp's quick look), when the reader above didn't give them.
+async function plcTitle(url) {
+  try {
+    const j = await ytDlpJson(url, ['--flat-playlist', '--playlist-end', '1'], 45000, { shared: false });
+    return { ...(j.title ? { title: j.title } : {}), ...(j.thumbnails && j.thumbnails.length ? { thumbnail: j.thumbnails[j.thumbnails.length - 1].url } : {}) };
+  } catch { return {}; }
+}
+// One song on the place you picked → { row, loose } or null. loose: matched without its length (check it).
+ipcMain.handle('plc-find', async (_e, target, t = {}) => {
+  const want = { kind: 'track', title: String(t.title || ''), artist: String(t.artist || ''), duration: Number(t.duration) || null };
+  if (!want.title) return null;
+  if (target === 'library' || target === 'nabbit') {
+    const x = plc.matchLocal(want, Object.values(libLoad().tracks));
+    if (x) return { row: plcSong(x), loose: false, have: target === 'nabbit' };
+    if (target === 'library') return null;
+  }
+  const look = async (w) => {
+    if (target === 'soundcloud') {
+      const split = better.splitTitle(w.title, w.artist || null);
+      const rows = await soundcloudSearch(`${split.artist ? `${split.artist} ` : ''}${music.searchTitle(split.title)}`.slice(0, 200), 'songs');
+      return better.pickMatch(rows, { ...w, title: split.title, artist: split.artist });
+    }
+    return w.kind === 'album' ? ytmRow(await findOnYtm(w)) : findSong(w);
+  };
+  // A Nabbit playlist downloads what you don't have: from YouTube Music, else SoundCloud.
+  const places = target === 'nabbit' ? ['ytmusic', 'soundcloud'] : [target];
+  const lookAll = async (w) => { for (const t of places) { target = t; const r = await look(w).catch(() => null); if (r) return r; } return null; };
+  try {
+    let row = await lookAll(want), loose = false;
+    if (!row && want.duration) { row = await lookAll({ ...want, duration: null }); loose = !!row; }
+    return row ? { row: { ...plcSong(row), id: row.id || null, thumbnail: row.thumbnail || null }, loose } : null;
+  } catch (e) {
+    console.warn('Playlist Converter lookup failed:', e.message);
+    return null;
+  }
+});
+ipcMain.handle('plc-accounts', () => ({ ytmusic: ytmAccountInfo(), soundcloud: scAccountInfo() }));
+// Makes the playlist. → { url } (YouTube Music / SoundCloud) or { file }. (A Nabbit playlist is made by Player mode.)
+ipcMain.handle('plc-create', async (_e, target, o = {}) => {
+  const name = String(o.name || 'Playlist').trim().slice(0, 150) || 'Playlist';
+  const rows = (Array.isArray(o.rows) ? o.rows : []).slice(0, 5000);
+  if (target === 'ytmusic') {
+    const ids = [...new Set(rows.map((r) => plc.videoIdOf(r.url)).filter(Boolean))];
+    if (!ids.length) throw new Error('No songs to add.');
+    const base = ytmusic.browseRequest('x');
+    let res;
+    try { res = await ytmAuthed(plc.ytmCreateRequest(base, name, ids, o.privacy, o.description || 'Made with Nabbit')); } catch (e) {
+      if (e.message === 'signed-out') throw new Error('Sign in to YouTube Music first (Player → YouTube Music).');
+      throw e;
+    }
+    const id = res && res.playlistId;
+    if (!id) throw new Error("YouTube Music didn't make the playlist. Try again.");
+    // More than 200 songs: the rest are added in batches.
+    for (let i = 200; i < ids.length; i += 100) await ytmAuthed(plc.ytmAddRequest(base, id, ids.slice(i, i + 100)));
+    return { url: plc.ytmPlaylistUrl(id), count: ids.length };
+  }
+  if (target === 'soundcloud') {
+    const token = scToken();
+    if (!token) throw new Error('Sign in to SoundCloud first (Player → SoundCloud).');
+    const ids = [...new Set(rows.map((r) => Number(r.id)).filter((n) => n > 0))];
+    if (!ids.length) throw new Error('No songs to add.');
+    let last = '';
+    for (const fresh of [false, true]) {
+      const url = soundcloud.apiUrl('playlists', await soundcloudClientId(fresh));
+      const res = await net.fetch(url, { method: 'POST', headers: { Authorization: `OAuth ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(plc.scCreateBody(name, ids, o.privacy === 'PUBLIC' ? 'public' : 'private')), signal: AbortSignal.timeout(30000) });
+      if (res.ok) { const j = await res.json(); return { url: j.permalink_url || j.uri || '', count: ids.length }; }
+      if (res.status === 401 && fresh) { const a = accountsRead(); if (a.soundcloud) { a.soundcloud.expired = true; accountsWrite(a); } throw new Error('Sign in to SoundCloud again (Player → SoundCloud).'); }
+      last = `SoundCloud answered ${res.status}`;
+      if (res.status !== 401 && res.status !== 403) break;
+    }
+    throw new Error(last || "SoundCloud didn't make the playlist.");
+  }
+  if (['m3u8', 'csv', 'txt'].includes(target)) {
+    const safe = name.replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ').trim() || 'Playlist';
+    const r = await dialog.showSaveDialog(win, { title: 'Save playlist', defaultPath: path.join(app.getPath('music'), `${safe}.${target}`),
+      filters: [{ name: { m3u8: 'M3U8 playlist', csv: 'CSV', txt: 'Text' }[target], extensions: [target] }] });
+    if (r.canceled || !r.filePath) return null;
+    const out = target === 'm3u8' ? plc.toM3U(name, rows) : target === 'csv' ? plc.toCSV(rows) : plc.toText(rows);
+    fs.writeFileSync(r.filePath, target === 'csv' ? `\ufeff${out}` : out, 'utf8');
+    return { file: r.filePath, count: rows.length };
+  }
+  throw new Error('Pick where to make the playlist.');
+});
+
 ipcMain.handle('mu-search', async (_e, query, type, provider) => {
   if (typeof query !== 'string' || !query.trim()) throw new Error('Type something to search for.');
   if (!['songs', 'albums', 'playlists', 'artists'].includes(type)) type = 'songs';
@@ -1764,9 +5559,11 @@ async function soundcloudJson(urlFor) {
   }
   return null;
 }
-ipcMain.handle('mu-artist', async (_e, url) => {
+ipcMain.handle('mu-artist', (_e, url) => muArtist(url));
+async function muArtist(url) {
   if (typeof url !== 'string') throw new Error('No artist link.');
   url = url.trim();
+  if (subsonic.isServerUrl(url)) { const ref = subsonic.parseServerUrl(url); if (!ref || ref.type !== 'artist') throw new Error('Not an artist.'); return srvArtist(ref.id); }
   if (soundcloud.isProfileUrl(url)) {
     const user = await soundcloudJson((id) => soundcloud.resolveUrl(url, id));
     if (!user || user.kind !== 'user') throw new Error("That SoundCloud link isn't an artist's profile.");
@@ -1784,6 +5581,406 @@ ipcMain.handle('mu-artist', async (_e, url) => {
   const page = ytmusic.parseArtist(await res.json());
   if (!page.name && !page.sections.length) throw new Error("Couldn't read that artist's page.");
   return { ...page, url };
+}
+
+// ---------- New releases from your artists (Player → Nabbit Home; new-releases.js) ----------
+// artists: [{ name, weight }] (the ones you play and love most, from the page). Each artist's YouTube
+// Music page is read (kept 12 hours), four at a time; their releases from this year come back.
+ipcMain.handle('new-releases', async (_e, artists = []) => {
+  const list = (Array.isArray(artists) ? artists : []).filter((a) => a && typeof a.name === 'string' && a.name.trim()).slice(0, 30);
+  const pages = new Array(list.length).fill(null);
+  let next = 0;
+  const one = async (i) => {
+    const a = list[i], name = a.name.trim().slice(0, 200);
+    try {
+      pages[i] = await cached(`newrel|${nameKey(name)}`, 12 * 3600000, async () => {
+        let url = null;
+        const req = ytmusic.searchRequest(name, 'artists');
+        const res = await net.fetch(req.url, { ...req.init, signal: AbortSignal.timeout(12000) });
+        const rows = res.ok ? ytmusic.parseSearch(await res.json(), 'artists') : [];
+        const hit = rows.find((r) => r.url && nameKey(r.title) === nameKey(name));
+        if (hit) url = hit.url;
+        if (!url) return null;
+        const page = await muArtist(url);
+        return { name: page.name || name, url, sections: page.sections || [] };
+      });
+      if (pages[i]) pages[i] = { ...pages[i], weight: Number(a.weight) || 0 };
+    } catch { pages[i] = null; }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, list.length) }, async () => { while (next < list.length) await one(next++); }));
+  return require('./new-releases').pick(pages.filter(Boolean));
+});
+
+// ---------- Plug-ins and themes (Settings → Plug-ins & themes; extensions.js, src/extensions-ui.js) ----------
+const ext = require('./extensions');
+const extDir = (kind) => path.join(app.getPath('userData'), kind === 'themes' ? 'themes' : 'plugins');
+function extScan(kind) {
+  const dir = extDir(kind);
+  let names = [];
+  try { names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return []; }
+  const out = [];
+  for (const n of names.slice(0, 200)) {
+    const file = path.join(dir, n, kind === 'themes' ? 'theme.json' : 'plugin.json');
+    if (!isFile(file)) continue;
+    try {
+      const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const m = kind === 'themes' ? ext.themeManifest(json, n) : ext.pluginManifest(json, n);
+      out.push({ ...m, folder: n });
+    } catch (e) { out.push({ id: n.toLowerCase(), name: n, folder: n, error: e.message }); }
+  }
+  return out;
+}
+const pluginsOn = () => { const v = readSettings().pluginsOn; return v && typeof v === 'object' ? v : {}; };
+ipcMain.handle('ext-list', () => {
+  const on = pluginsOn();
+  return {
+    plugins: extScan('plugins').map((p) => ({ ...p, enabled: !p.error && on[p.id] === true, permissionText: (p.permissions || []).map((k) => ext.PERMISSIONS[k]) })),
+    themes: extScan('themes'), activeTheme: readSettings().theme2 || '', dirs: { plugins: extDir('plugins'), themes: extDir('themes') },
+  };
+});
+ipcMain.handle('ext-plugin-enable', (_e, id, on) => {
+  const all = { ...pluginsOn() };
+  if (on) all[String(id)] = true; else delete all[String(id)];
+  writeSettings({ pluginsOn: all });
+  return true;
+});
+// An enabled plug-in's script (the renderer runs it in a worker of its own).
+ipcMain.handle('ext-plugin-code', (_e, id) => {
+  const p = extScan('plugins').find((x) => x.id === id && !x.error);
+  if (!p || pluginsOn()[p.id] !== true) throw new Error('That plug-in isn’t turned on.');
+  const file = path.join(extDir('plugins'), p.folder, p.main);
+  if (!isFile(file)) throw new Error(`${p.main} is missing from the plug-in’s folder.`);
+  return { code: fs.readFileSync(file, 'utf8').slice(0, 2000000), manifest: p };
+});
+// A plug-in's internet request (with the 'network' permission): https only, through Nabbit.
+ipcMain.handle('ext-fetch', async (_e, id, url, o = {}) => {
+  const p = extScan('plugins').find((x) => x.id === id && !x.error);
+  if (!p || pluginsOn()[p.id] !== true || !p.permissions.includes('network')) throw new Error('This plug-in may not use the internet.');
+  if (typeof url !== 'string' || !/^https:\/\//i.test(url)) throw new Error('Only https:// addresses.');
+  const method = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(String(o.method || 'GET').toUpperCase()) ? String(o.method || 'GET').toUpperCase() : 'GET';
+  const headers = {};
+  for (const [k, v] of Object.entries(o.headers || {})) if (/^[\w-]{1,60}$/.test(k) && !/^(cookie|host)$/i.test(k)) headers[k] = String(v).slice(0, 2000);
+  const res = await net.fetch(url, { method, headers, body: method === 'GET' ? undefined : (typeof o.body === 'string' ? o.body.slice(0, 1000000) : undefined), credentials: 'omit', signal: AbortSignal.timeout(20000) });
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > 5 * 1024 * 1024) throw new Error('The answer is bigger than 5 MB.');
+  return { status: res.status, ok: res.ok, contentType: res.headers.get('content-type') || '', text: buf.toString('utf8') };
+});
+// The theme in use ('' = Nabbit's own): its colours and CSS.
+function themeNow() {
+  const id = readSettings().theme2 || '';
+  if (!id) return null;
+  const t = extScan('themes').find((x) => x.id === id && !x.error);
+  if (!t) return null;
+  let css = '';
+  try { css = fs.readFileSync(path.join(extDir('themes'), t.folder, t.css), 'utf8'); } catch { css = ''; }
+  return { id: t.id, name: t.name, base: t.base, sheet: ext.themeSheet(t, css) };
+}
+// A theme's own pictures and fonts: nbtheme://<theme id>/<file>, only from that theme's folder.
+app.whenReady().then(() => {
+  require('electron').protocol.handle('nbtheme', async (req) => {
+    const no = () => new Response('', { status: 404 });
+    try {
+      const u = new URL(req.url);
+      const file = ext.assetFile(decodeURIComponent(u.pathname.replace(/^\//, '')));
+      const t = file && extScan('themes').find((x) => x.id === u.hostname && !x.error);
+      if (!t) return no();
+      const root = path.join(extDir('themes'), t.folder);
+      const full = path.resolve(root, file);
+      if (!full.startsWith(root + path.sep) || !isFile(full)) return no();
+      const st = fs.statSync(full);
+      if (st.size > 25 * 1024 * 1024) return no();
+      const ext2 = path.extname(full).slice(1).toLowerCase();
+      return new Response(await fs.promises.readFile(full), { status: 200, headers: { 'Content-Type': ext.MIME[ext2] || 'application/octet-stream', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache' } });
+    } catch { return no(); }
+  });
+}).catch(() => {});
+ipcMain.handle('ext-theme-get', () => themeNow());
+ipcMain.handle('ext-theme-set', (_e, id) => {
+  writeSettings({ theme2: typeof id === 'string' ? id : '' });
+  const t = themeNow();
+  if (t && t.base !== 'any') { nativeTheme.themeSource = t.base; writeSettings({ theme: t.base }); } // a theme made for dark (or light)
+  if (win && !win.isDestroyed()) win.webContents.send('ext-theme', t);
+  return t;
+});
+// Built-in plug-in, Oneko (src/oneko.js): a cat that chases your cursor. Its sprite sheet is adryd325's
+// oneko.gif (oneko.js, MIT licence: github.com/adryd325/oneko.js), fetched once and kept in Nabbit's folder.
+const ONEKO_URL = 'https://raw.githubusercontent.com/adryd325/oneko.js/main/oneko.gif';
+ipcMain.handle('oneko-sprite', async () => {
+  const file = path.join(app.getPath('userData'), 'built-in', 'oneko.gif');
+  const ok = (b) => b && b.length > 100 && b.length < 512 * 1024 && b.slice(0, 4).toString('latin1') === 'GIF8';
+  let buf = null;
+  try { buf = fs.readFileSync(file); } catch { buf = null; }
+  if (!ok(buf)) {
+    const r = await net.fetch(ONEKO_URL, { signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error(`GitHub answered ${r.status}.`);
+    buf = Buffer.from(await r.arrayBuffer());
+    if (!ok(buf)) throw new Error('That isn’t the cat’s picture.');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, buf);
+  }
+  return `data:image/gif;base64,${buf.toString('base64')}`;
+});
+ipcMain.handle('ext-open-folder', (_e, kind) => { const d = extDir(kind); fs.mkdirSync(d, { recursive: true }); return shell.openPath(d); });
+// ---------- The theme editor and sharing (theme-pack.js) ----------
+const themePack = require('./theme-pack');
+const themeById = (id) => { const t = extScan('themes').find((x) => x.id === id); if (!t) throw new Error('That theme isn’t in your themes folder any more.'); return t; };
+// A theme's files that may be shared: theme.json, its CSS and its pictures and fonts (two folders deep at most).
+function themeFiles(dir, cssName) {
+  const out = [];
+  (function walk(d, rel, depth) {
+    let list = [];
+    try { list = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of list) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) { if (depth < 2) walk(path.join(d, e.name), r, depth + 1); } else if (e.isFile() && themePack.allowed(r, cssName) === r) out.push(r);
+    }
+  })(dir, '', 0);
+  return out.slice(0, 200);
+}
+// What the editor needs: theme.json as written, its CSS and its pictures and fonts.
+ipcMain.handle('ext-theme-read', (_e, id) => {
+  const t = themeById(id), dir = path.join(extDir('themes'), t.folder);
+  let json = {}, css = '';
+  try { json = JSON.parse(fs.readFileSync(path.join(dir, 'theme.json'), 'utf8')); } catch { json = {}; }
+  const cssName = (t.css && !t.error) ? t.css : 'theme.css';
+  try { css = fs.readFileSync(path.join(dir, cssName), 'utf8'); } catch { css = ''; }
+  const files = themeFiles(dir, cssName).filter((f) => f !== 'theme.json' && f !== cssName);
+  return { id: t.id, folder: t.folder, json, css, files, active: (readSettings().theme2 || '') === t.id };
+});
+// The editor's live preview: the sheet a draft would make (checked like a saved theme).
+ipcMain.handle('ext-theme-preview', (_e, id, json, css) => {
+  const t = ext.themeManifest(json && typeof json === 'object' ? json : {}, String(id || ''));
+  return { sheet: ext.themeSheet(t, String(css || '').slice(0, 200000)), base: t.base };
+});
+ipcMain.handle('ext-theme-save', (_e, id, json, css) => {
+  const t = themeById(id), dir = path.join(extDir('themes'), t.folder);
+  if (!json || typeof json !== 'object') throw new Error('Nothing to save.');
+  const m = ext.themeManifest(json, t.folder);
+  fs.writeFileSync(path.join(dir, 'theme.json'), JSON.stringify(json, null, 2));
+  fs.writeFileSync(path.join(dir, m.css), String(css || '').slice(0, 200000));
+  if ((readSettings().theme2 || '') === m.id && win && !win.isDestroyed()) win.webContents.send('ext-theme', themeNow());
+  return true;
+});
+// A picture or font for a theme: copied into its folder (img/ or fonts/) → its name there.
+ipcMain.handle('ext-theme-add-file', async (_e, id, kind) => {
+  const t = themeById(id), dir = path.join(extDir('themes'), t.folder);
+  const font = kind === 'font';
+  const r = await dialog.showOpenDialog(win, { title: font ? 'Add a font to the theme' : 'Add a picture to the theme', properties: ['openFile'], filters: [font ? { name: 'Fonts', extensions: ['woff2', 'woff', 'ttf', 'otf'] } : { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const src = r.filePaths[0];
+  if (fs.statSync(src).size > 25 * 1024 * 1024) throw new Error('That file is bigger than 25 MB.');
+  const ex = path.extname(src).toLowerCase();
+  const stem = path.basename(src, path.extname(src)).replace(/[^\w .-]+/g, '-').replace(/^[^\w]+/, '').slice(0, 60) || 'file';
+  const sub = font ? 'fonts' : 'img';
+  fs.mkdirSync(path.join(dir, sub), { recursive: true });
+  let name = `${sub}/${stem}${ex}`;
+  for (let n = 2; fs.existsSync(path.join(dir, name)); n++) name = `${sub}/${stem}-${n}${ex}`;
+  if (!ext.assetFile(name)) throw new Error('Nabbit can’t use that kind of file in a theme.');
+  fs.copyFileSync(src, path.join(dir, name));
+  return name;
+});
+// Sharing: the theme as one file, and adding one a friend sent.
+ipcMain.handle('ext-theme-export', async (_e, id) => {
+  const t = themeById(id), dir = path.join(extDir('themes'), t.folder);
+  if (t.error) throw new Error(`It can’t be shared yet: ${t.error}`);
+  const r = await dialog.showSaveDialog(win, { title: 'Share this theme', defaultPath: path.join(app.getPath('desktop'), `${themePack.folderFor(t.name)}.nabbittheme`), filters: [{ name: 'Nabbit theme', extensions: ['nabbittheme'] }] });
+  if (r.canceled || !r.filePath) return null;
+  const files = themeFiles(dir, t.css).map((f) => ({ name: f, data: fs.readFileSync(path.join(dir, f)) }));
+  fs.writeFileSync(r.filePath, themePack.pack(files));
+  shell.showItemInFolder(r.filePath);
+  return r.filePath;
+});
+function importTheme(file) {
+  const st = fs.statSync(file);
+  if (st.size > 70 * 1024 * 1024) throw new Error('That file is too big to be a theme.');
+  const { manifest, files } = themePack.readTheme(fs.readFileSync(file));
+  const base = extDir('themes');
+  fs.mkdirSync(base, { recursive: true });
+  let taken = [];
+  try { taken = fs.readdirSync(base); } catch { taken = []; }
+  const folder = themePack.folderFor(manifest.name, taken);
+  const dir = path.join(base, folder);
+  for (const f of files) {
+    const to = path.resolve(dir, f.name);
+    if (!to.startsWith(dir + path.sep)) continue;
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, f.data);
+  }
+  return { id: folder, name: manifest.name, author: manifest.author };
+}
+ipcMain.handle('ext-theme-import', async (_e, file) => {
+  if (typeof file !== 'string' || !file) {
+    const r = await dialog.showOpenDialog(win, { title: 'Add a theme', properties: ['openFile'], filters: [{ name: 'Nabbit theme', extensions: ['nabbittheme', 'zip'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    file = r.filePaths[0];
+  }
+  if (!/\.(nabbittheme|zip)$/i.test(file) || !isFile(file)) throw new Error('That isn’t a theme file.');
+  return importTheme(file);
+});
+// Writes an example: the Sleep timer plug-in, or a theme of the colours you see now (vars from the page).
+ipcMain.handle('ext-make-example', (_e, kind, vars = {}) => {
+  const base = extDir(kind);
+  let name = kind === 'themes' ? 'my-theme' : 'sleep-timer';
+  for (let n = 2; fs.existsSync(path.join(base, name)); n++) name = `${kind === 'themes' ? 'my-theme' : 'sleep-timer'}-${n}`;
+  const dir = path.join(base, name);
+  fs.mkdirSync(dir, { recursive: true });
+  const files = kind === 'themes' ? ext.exampleTheme(Object.fromEntries(Object.entries(vars || {}).filter(([k]) => ext.THEME_VARS.includes(k)).map(([k, v]) => [k, String(v).slice(0, 60)]))) : ext.EXAMPLE_PLUGIN;
+  let text = files['plugin.json'] || '';
+  if (kind !== 'themes' && name !== 'sleep-timer') text = text.replace('"id": "sleep-timer"', `"id": "${name}"`);
+  for (const [f, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), f === 'plugin.json' ? text : body);
+  if (kind !== 'themes') shell.openPath(dir); // a theme opens in the theme editor instead
+  return { folder: name };
+});
+
+// ---------- The artist panel (Player → click the artist under the song; artist-panel.js) ----------
+// Who they are (their YouTube Music / SoundCloud / server page, Last.fm when you've added your key).
+const artistCache = new Map(); // name|url → { at, value }
+const cached = async (k, ms, fn) => { const c = artistCache.get(k); if (c && Date.now() - c.at < ms) return c.value; const v = await fn(); artistCache.set(k, { at: Date.now(), value: v }); if (artistCache.size > 200) artistCache.delete(artistCache.keys().next().value); return v; };
+const nameKey = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+ipcMain.handle('artist-info', async (_e, o = {}) => {
+  const name = String(o.name || '').trim().slice(0, 200);
+  let url = typeof o.url === 'string' ? o.url : '';
+  if (!name && !url) throw new Error('No artist.');
+  return cached(`info|${name}|${url}`, 30 * 60000, async () => {
+    // Their page: the link the song came with, else YouTube Music's artist of that name.
+    if (!url && name) {
+      try {
+        const req = ytmusic.searchRequest(name, 'artists');
+        const res = await net.fetch(req.url, { ...req.init, signal: AbortSignal.timeout(12000) });
+        const rows = res.ok ? ytmusic.parseSearch(await res.json(), 'artists') : [];
+        const hit = rows.find((r) => r.url && nameKey(r.title) === nameKey(name)) || rows.find((r) => r.url);
+        if (hit) url = hit.url;
+      } catch { /* no page */ }
+    }
+    let page = null;
+    if (url) { try { page = await muArtist(url); } catch { page = null; } }
+    const songs = page ? (page.sections || []).find((x) => x.kind === 'songs') : null;
+    const albums = page ? (page.sections || []).find((x) => x.kind !== 'songs' && (x.items || []).some((i) => i.type === 'albums')) : null;
+    const related = page ? (page.sections || []).find((x) => (x.items || []).length && x.items.every((i) => i.type === 'artists')) : null;
+    // Last.fm: listeners, tags, a short bio and similar artists (your own API key, if you've added one).
+    let lf = null;
+    const key = readSettings().lastfmKey;
+    if (key) {
+      try {
+        const q = new URLSearchParams({ method: 'artist.getinfo', artist: (page && page.name) || name, autocorrect: '1', api_key: key, format: 'json' });
+        const res = await net.fetch(`https://ws.audioscrobbler.com/2.0/?${q}`, { headers: { 'User-Agent': 'Nabbit' }, signal: AbortSignal.timeout(10000) });
+        lf = res.ok ? require('./lastfm').parseLastfmArtist(await res.json()) : null;
+      } catch { lf = null; }
+    }
+    return {
+      name: (page && page.name) || (lf && lf.name) || name, url: url || null, provider: page ? page.provider : null,
+      picture: (page && page.thumbnail) || null, subs: (page && page.subs) || null,
+      bio: (lf && lf.bio) || (page && page.description) || null, bioFrom: lf && lf.bio ? 'Last.fm' : page && page.description ? (page.provider === 'soundcloud' ? 'SoundCloud' : page.provider === 'server' ? 'your server' : 'YouTube Music') : null,
+      listeners: lf ? lf.listeners : null, plays: lf ? lf.plays : null, tags: lf ? lf.tags : [], lastfmUrl: lf ? lf.url : null,
+      similar: (lf && lf.similar.length ? lf.similar.map((n) => ({ name: n })) : (related ? related.items.slice(0, 8).map((i) => ({ name: i.title, url: i.url, thumbnail: i.thumbnail })) : [])),
+      topSongs: songs ? songs.items.slice(0, 5) : [], albums: albums ? albums.items.filter((i) => i.type === 'albums').slice(0, 6) : [],
+    };
+  });
+});
+// MusicBrainz (the Soulseek batch's lookups).
+const MB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0'} ( https://github.com/N0lSES/Nabbit )`;
+// (mbLast: shared with the Soulseek batch's MusicBrainz lookups, so together they keep to one a second.)
+async function mbGet(url) {
+  // MusicBrainz asks for one request a second at most, and a User-Agent that says who's asking.
+  const wait = mbLast + 1100 - Date.now();
+  mbLast = Math.max(Date.now(), mbLast + 1100);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  const r = await net.fetch(url, { headers: { 'User-Agent': MB_UA, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error(`MusicBrainz answered ${r.status}.`);
+  return r.json();
+}
+
+// ---------- Discovery (Player → Discovery) ----------
+// Your taste: the artists in your library (more songs, loved and well-rated ones count more).
+ipcMain.handle('disc-seeds', () => {
+  const L = libLoad(), w = new Map(), hidden = libHiddenTest(L);
+  for (const [p, t] of Object.entries(L.tracks || {})) {
+    if (hidden(p)) continue;
+    const name = libCore.splitArtists(t.albumArtist || t.artist)[0];
+    if (!name || /^(unknown|various artists?)$/i.test(name)) continue;
+    const u = L.user[p] || {};
+    const k = name.toLowerCase();
+    const cur = w.get(k) || { name, weight: 0, songs: 0 };
+    cur.songs++;
+    cur.weight += 1 + (u.loved ? 4 : 0) + (u.rating >= 4 ? 2 : 0);
+    w.set(k, cur);
+  }
+  return [...w.values()].sort((a, b) => b.weight - a.weight).slice(0, 60);
+});
+// An artist's neighbours: their YouTube Music page ("Fans might also like") and top songs, found by
+// name (or link), kept a week in <userData>/discovery.json.
+const discFile = () => path.join(app.getPath('userData'), 'discovery.json');
+let discCache = null;
+const discLoad = () => { if (!discCache) { try { discCache = JSON.parse(fs.readFileSync(discFile(), 'utf8')) || {}; } catch { discCache = {}; } } return discCache; };
+let discSaveT = null;
+const discSave = () => { clearTimeout(discSaveT); discSaveT = setTimeout(() => { try { fs.writeFileSync(discFile(), JSON.stringify(discCache)); } catch { /* not kept */ } }, 2000); };
+const discJobs = new Map();
+const discNorm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+// From YouTube Music: the artist's page (picture, top songs, "Fans might also like"). null when not found.
+async function discYtm(name, link) {
+  let url = link && ytmusic.artistId(link) ? link : null;
+  if (!url) {
+    const req = ytmusic.searchRequest(name, 'artists');
+    const res = await net.fetch(req.url, { ...req.init, signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`YouTube Music answered ${res.status}`);
+    const rows = ytmusic.parseSearch(await res.json(), 'artists');
+    const hit = rows.find((r) => discNorm(r.title) === discNorm(name)) || rows[0];
+    if (!hit) return null;
+    url = hit.url;
+  }
+  const req = ytmusic.browseRequest(ytmusic.artistId(url));
+  const res = await net.fetch(req.url, { ...req.init, signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(`YouTube Music answered ${res.status}`);
+  const page = ytmusic.parseArtist(await res.json());
+  const related = [];
+  for (const sec of page.sections) if (sec.kind === 'tiles') for (const t of sec.items) if (t.type === 'artists' && !related.some((x) => x.url === t.url)) related.push({ name: t.title, url: t.url, thumbnail: t.thumbnail || null });
+  return { name: page.name || name, url, thumbnail: page.thumbnail || null, subs: page.subs || null, related: related.slice(0, 12),
+    songs: ((page.sections.find((x) => x.kind === 'songs') || {}).items || []).slice(0, 10) };
+}
+// An artist's neighbours and numbers: YouTube Music's page, plus (when Last.fm is set up) Last.fm's similar
+// artists, its listener numbers and your own plays. Kept a week in <userData>/discovery.json.
+ipcMain.handle('disc-artist', async (_e, want = {}) => {
+  const name = String(want.name || '').trim();
+  const k = (want.url || name).toLowerCase();
+  if (!k) throw new Error('No artist.');
+  const lf = getLastfm();
+  const withLf = lf.canRead();
+  const C = discLoad();
+  if (C[k] && Date.now() - C[k].at < 7 * 864e5 && (!withLf || (C[k].v && C[k].v.lf))) return C[k].v;
+  if (discJobs.has(k)) return discJobs.get(k);
+  const job = (async () => {
+    const [y, sim, stats] = await Promise.all([
+      discYtm(name, want.url).catch((e) => { console.warn('Discovery:', name, e.message); return null; }),
+      withLf && name ? lf.similar(name, 12).catch(() => []) : [],
+      withLf && name ? lf.artistStats(name).catch(() => null) : null,
+    ]);
+    if (!y && !(sim && sim.length) && !stats) { C[k] = { at: Date.now(), v: null }; discSave(); return null; }
+    const v = y || { name: (stats && stats.name) || name, url: null, thumbnail: null, subs: null, related: [], songs: [] };
+    // Last.fm's similar artists join YouTube Music's (the ones both name come first).
+    if (sim && sim.length) {
+      const have = new Map(v.related.map((r) => [discNorm(r.name), r]));
+      for (const s of sim) { const r = have.get(discNorm(s.name)); if (r) r.match = s.match; }
+      const both = v.related.filter((r) => r.match != null), ytOnly = v.related.filter((r) => r.match == null);
+      const lfOnly = sim.filter((s) => !have.has(discNorm(s.name))).map((s) => ({ name: s.name, url: null, thumbnail: null, match: s.match }));
+      v.related = [...both, ...lfOnly.slice(0, 6), ...ytOnly].slice(0, 14);
+    }
+    if (stats) v.stats = stats;
+    v.lf = withLf;
+    C[k] = { at: Date.now(), v };
+    if (v.name) C[v.name.toLowerCase()] = C[k];
+    discSave();
+    return v;
+  })().finally(() => discJobs.delete(k));
+  discJobs.set(k, job);
+  return job;
+});
+// Your Last.fm listening for Discovery: you, and your top artists over a period.
+ipcMain.handle('disc-lastfm', async (_e, period = '6month') => {
+  const lf = getLastfm();
+  if (!lf.canRead() || !lf.user()) return { on: false };
+  const p = ['overall', '12month', '6month', '3month', '1month', '7day'].includes(period) ? period : '6month';
+  const [me, top] = await Promise.all([lf.userInfo().catch(() => null), lf.topArtists(p, 40)]);
+  return { on: true, period: p, ...(me || { user: lf.user() }), top };
 });
 
 // ---------- Streaming (the music player; streamer.js) ----------
@@ -1798,11 +5995,29 @@ function getStreamer() {
   if (stream) return stream;
   stream = streamer.createStreamer({
     cacheDir: path.join(app.getPath('userData'), 'stream-cache'),
+    tempDir: path.join(app.getPath('temp'), 'nabbit-play'), // download-first playback; emptied as songs change
     ffmpeg: FFMPEG,
     fetch: (url, opts) => net.fetch(url, opts),
     limitBytes: streamCacheLimit,
     onCached: (key) => { if (win && !win.isDestroyed()) win.webContents.send('stream-cached', key); },
+    onWhole: (key, _file, meta, pageUrl) => { streamMetaSave(key, meta, pageUrl).catch(() => {}); },
     resolve: async (url, quality) => {
+      // A song on your music server: its file as it is (lossless stays lossless), with your sign-in.
+      if (subsonic.isServerUrl(url)) {
+        const ref = subsonic.parseServerUrl(url);
+        const acc = srvAcc();
+        if (!ref || ref.type !== 'song' || !acc) throw new Error('Sign in to your music server again (Player → My server).');
+        const sng = await srvSong(ref.id);
+        const prm = subsonic.streamParams(sng, quality);
+        const ext = prm.format === 'raw' ? String(sng.suffix || 'mp3').toLowerCase().replace(/^oga$/, 'ogg') : prm.format;
+        const row = subsonic.song(sng);
+        return {
+          url: subsonic.restUrl(acc, 'stream', { id: ref.id, ...prm, estimateContentLength: 'true' }), headers: {}, protocol: 'https', ext, acodec: ext, abr: prm.maxBitRate || Number(sng.bitRate) || null,
+          meta: { title: row.title, artist: row.artist, album: row.album, albumArtist: sng.albumArtist || null, year: row.year, genre: row.genre, trackNumber: row.trackNumber, id: ref.id,
+            duration: row.duration, thumbnail: null, abr: prm.maxBitRate || Number(sng.bitRate) || null, provider: 'server', codec: ext,
+            lossless: prm.format === 'raw' && row.lossless, bitDepth: row.bitDepth, sampleRate: row.sampleRate },
+        };
+      }
       // YouTube: skip the HLS / DASH manifests (the audio streams don't need them) for a quicker lookup.
       const fast = /youtube\.com|youtu\.be/i.test(url) ? ['--extractor-args', 'youtube:skip=hls,dash,translated_subs'] : [];
       const json = await ytDlpJson(url, ['--no-playlist', ...fast, '-f', streamer.SELECTORS[quality] || streamer.SELECTORS.normal], 60000, { shared: false });
@@ -1814,6 +6029,11 @@ function getStreamer() {
           title: json.track || json.title || null,
           artist: (json.artist || json.creator || json.uploader || '').replace(/ - Topic$/, '') || null,
           album: json.album || null,
+          albumArtist: json.album_artist || null,
+          year: Number(json.release_year) || (/^\d{4}/.test(String(json.release_date || json.upload_date || '')) ? Number(String(json.release_date || json.upload_date).slice(0, 4)) : null),
+          genre: json.genre || (Array.isArray(json.genres) && json.genres[0]) || null,
+          trackNumber: Number(json.track_number) || null,
+          id: json.id || null,
           duration: Number(json.duration) || null,
           thumbnail: json.thumbnail || null,
           abr: Math.round(f.abr || f.tbr || 0) || null,
@@ -1825,48 +6045,217 @@ function getStreamer() {
   });
   return stream;
 }
+// A streamed song's details and picture, kept once it's whole on this PC (<userData>/stream-meta/<key>.json
+// and .jpg, the picture squared): a cached song shows them next time, offline too. Kept while the song
+// is cached (or for a week after it played from a temporary download); Clear cache empties them too.
+const streamMetaDir = () => path.join(app.getPath('userData'), 'stream-meta');
+const streamMetaJobs = new Map();
+function streamMetaRead(key) {
+  if (!/^[0-9a-f]{24}$/.test(String(key || ''))) return { meta: null, art: null };
+  let meta = null, art = null;
+  try { meta = JSON.parse(fs.readFileSync(path.join(streamMetaDir(), `${key}.json`), 'utf8')); } catch { /* none */ }
+  try { art = `data:image/jpeg;base64,${fs.readFileSync(path.join(streamMetaDir(), `${key}.jpg`)).toString('base64')}`; } catch { /* none */ }
+  return { meta, art };
+}
+// The best picture to fetch: YouTube's full-size frame (squared after), SoundCloud's 500 px artwork.
+function streamArtUrls(meta) {
+  const out = [];
+  const yt = meta.id && /^[\w-]{11}$/.test(meta.id) && (meta.provider === 'youtube' || /ytimg|youtube/.test(meta.thumbnail || ''));
+  if (yt) out.push(`https://i.ytimg.com/vi/${meta.id}/maxresdefault.jpg`, `https://i.ytimg.com/vi/${meta.id}/mqdefault.jpg`);
+  if (meta.thumbnail) out.push(String(meta.thumbnail).replace(/-(large|t\d+x\d+|crop)\.(jpg|png)$/i, '-t500x500.$2'), meta.thumbnail);
+  return [...new Set(out)].filter((u) => /^https:\/\//.test(u));
+}
+function streamMetaSave(key, meta, pageUrl) {
+  if (!meta || !/^[0-9a-f]{24}$/.test(String(key || ''))) return Promise.resolve();
+  if (streamMetaJobs.has(key)) return streamMetaJobs.get(key);
+  const job = (async () => {
+    const dir = streamMetaDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const jf = path.join(dir, `${key}.json`), af = path.join(dir, `${key}.jpg`);
+    fs.writeFileSync(jf, JSON.stringify({ ...meta, pageUrl: pageUrl || null, saved: Date.now() }));
+    if (!isFile(af)) {
+      for (const u of streamArtUrls(meta)) {
+        try {
+          const r = await net.fetch(u, { signal: AbortSignal.timeout(15000) });
+          if (!r.ok) continue;
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length < 2000) continue; // YouTube's grey "no picture" placeholder
+          const raw = path.join(dir, `${key}.src`);
+          fs.writeFileSync(raw, buf);
+          await new Promise((ok, fail) => execFile(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-y', '-i', raw,
+            '-vf', "crop='min(iw,ih)':'min(iw,ih)',scale='min(600,iw)':-2", '-frames:v', '1', '-q:v', '3', af], { windowsHide: true }, (e) => (e ? fail(e) : ok())));
+          fs.rmSync(raw, { force: true });
+          break;
+        } catch { /* the next one */ }
+      }
+    }
+    const { art } = streamMetaRead(key);
+    if (win && !win.isDestroyed()) win.webContents.send('stream-meta', { key, meta, art });
+  })().finally(() => streamMetaJobs.delete(key));
+  streamMetaJobs.set(key, job);
+  return job;
+}
+// Old ones (their song no longer on this PC, a week on) go at start-up.
+function streamMetaPrune() {
+  try {
+    const dir = streamMetaDir(), weekAgo = Date.now() - 7 * 864e5;
+    let cached = [];
+    try { cached = fs.readdirSync(path.join(app.getPath('userData'), 'stream-cache')); } catch { /* none */ }
+    for (const n of fs.readdirSync(dir)) {
+      const m = /^([0-9a-f]{24})\.(json|jpg|src)$/.exec(n);
+      if (!m) continue;
+      const f = path.join(dir, n);
+      if (cached.some((c) => c.startsWith(`${m[1]}.`) && !c.endsWith('.part'))) continue;
+      if (fs.statSync(f).mtimeMs < weekAgo) fs.rmSync(f, { force: true });
+    }
+  } catch { /* none yet */ }
+}
+app.whenReady().then(() => setTimeout(streamMetaPrune, 20000)).catch(() => {});
 const STREAM_Q = (q) => (streamer.QUALITIES.includes(q) ? q : (streamer.QUALITIES.includes(readSettings().streamQuality) ? readSettings().streamQuality : 'normal'));
 // SoundCloud tracks that turned out DRM-protected → their YouTube Music copy (remembered).
 const drmSwap = new Map();
+// A YouTube music video (or someone's upload) played as a song: the album's own track plays instead,
+// found on YouTube Music by artist and title (videos often have an intro, an outro or a different edit).
+// → the swap ({ ...row, why: 'video', from }) or null; remembered per video (a miss too).
+const videoSwap = new Map();
+const ytVideoId = (u) => (/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/)|youtu\.be\/)([\w-]{11})/.exec(String(u || '')) || [])[1] || null;
+async function albumVersion(url, meta = {}) {
+  const id = ytVideoId(url);
+  if (!id || readSettings().preferAlbumTracks === false) return null;
+  if (videoSwap.has(id)) return videoSwap.get(id);
+  const job = (async () => {
+    try {
+      const req = ytmusic.playerRequest(id);
+      const res = await net.fetch(req.url, { ...req.init, signal: AbortSignal.timeout(10000) });
+      const p = res.ok ? ytmusic.parsePlayer(await res.json()) : null;
+      if (!p || !p.video) return null;
+      const row = ytmRow(await findOnYtm({ kind: 'track', title: meta.title || p.title, artist: meta.artist || p.artist, duration: null }).catch(() => null));
+      if (!row || ytVideoId(row.url) === id) return null;
+      return { ...row, why: 'video', from: p.title };
+    } catch (e) { console.warn('Album version:', e.message); return null; }
+  })();
+  videoSwap.set(id, job);
+  const out = await job;
+  videoSwap.set(id, out);
+  return out;
+}
 ipcMain.handle('stream-open', async (_e, url, quality, opts = {}) => {
   const o = opts || {};
   url = String(url || '');
-  const open = (u) => getStreamer().open(u, STREAM_Q(quality), { fresh: !!o.fresh });
-  if (drmSwap.has(url)) return { ...(await open(drmSwap.get(url).url)), replaced: drmSwap.get(url) };
+  // Download first (the default): the whole song into the temp folder, then it plays from there.
+  const download = readSettings().playDownload !== false;
+  const onProgress = (percent) => send('stream-progress', { url, percent });
+  // A cached song: its details and picture from when it was saved (no lookup needed).
+  const open = async (u) => {
+    const r = await getStreamer().open(u, STREAM_Q(quality), { fresh: !!o.fresh, download, onProgress });
+    const kept = streamMetaRead(r.key);
+    return { ...r, meta: r.meta || kept.meta, art: kept.art };
+  };
+  // A song you picked the right one for ("Not this?" on the cover).
+  if (!drmSwap.has(url) && picksRead().has(url)) drmSwap.set(url, picksRead().get(url));
+  if (drmSwap.has(url)) { const sw = drmSwap.get(url); if (sw.url === url) return open(url); return { ...(await open(sw.url)), replaced: sw }; }
+  // A Spotify song: the same song from YouTube Music (Spotify's own audio isn't played).
+  if (isSpotifyUrl(url)) {
+    const sw = await spSwap(url, o.meta || {});
+    if (!sw) throw new Error("This Spotify song isn't on YouTube Music, and no upload of it was found on YouTube or SoundCloud. Add your own copy to your Music folder to play it.");
+    return { ...(await open(sw.url)), replaced: sw };
+  }
+  // A music video: the album's track instead, when YouTube Music has it.
+  const alb = await albumVersion(url, o.meta || {});
+  if (alb) { try { return { ...(await open(alb.url)), replaced: alb }; } catch (e) { console.warn('Album version failed, playing the video:', e.message); } }
   try {
-    return await open(url);
+    try {
+      return await open(url);
+    } catch (e1) {
+      // SoundCloud answers too many lookups in a row with 403 for a while: wait and ask again (twice)
+      // before taking the track as blocked.
+      if (!isSoundCloud(url) || isDrm(e1) || !isScBlocked(e1)) throw e1;
+      let last = e1;
+      for (const wait of [3000, 8000]) {
+        await new Promise((ok) => setTimeout(ok, wait));
+        try { return await open(url); } catch (e2) { last = e2; if (isDrm(e2) || !isScBlocked(e2)) break; }
+      }
+      throw last;
+    }
   } catch (e) {
     console.warn('Stream:', url, e.message);
     // DRM-protected on SoundCloud: play the same song from YouTube Music instead, if it's there.
-    if (isDrm(e) && isSoundCloud(url) && o.meta && o.meta.title) {
-      const row = ytmRow(await findOnYtm({ kind: 'track', title: o.meta.title, artist: o.meta.artist, duration: Number(o.meta.duration) || null }).catch(() => null));
+    const drmd = isDrm(e), blocked = !drmd && isScBlocked(e);
+    if ((drmd || blocked) && isSoundCloud(url)) {
+      // Title and artist from the queue, else from the link (soundcloud.com/<artist>/<track-name>).
+      const slug = /soundcloud\.com\/([^/?#]+)\/([^/?#]+)/i.exec(url);
+      const words = (x) => decodeURIComponent(x || '').replace(/[-_]+/g, ' ').trim();
+      const m = o.meta || {};
+      const title = m.title || (slug && words(slug[2])), artist = m.artist || (slug && words(slug[1]));
+      const row = title ? await findSong({ kind: 'track', title, artist, duration: Number(m.duration) || null }, { soundcloud: false }) : null;
       if (row) {
-        drmSwap.set(url, row);
-        return { ...(await open(row.url)), replaced: row };
+        const swap = { ...row, why: drmd ? 'drm' : 'blocked' };
+        if (drmd) drmSwap.set(url, swap); // a refusal may pass: SoundCloud is asked again next time
+        return { ...(await open(row.url)), replaced: swap };
       }
-      throw new Error("SoundCloud's copy is DRM-protected and it isn't on YouTube Music.");
+      throw new Error(drmd ? "SoundCloud's copy is DRM-protected, and it isn't on YouTube Music or YouTube."
+        : "SoundCloud refused this track (HTTP 403) three times over 11 seconds: it may be blocked in your country, private or removed, or SoundCloud is limiting lookups for a while. It isn't on YouTube Music or YouTube either. Try again in a minute.");
     }
     throw e;
   }
 });
-ipcMain.handle('stream-warm', async (_e, url, quality) => { try { return await getStreamer().warm(String(url || ''), STREAM_Q(quality)); } catch { return false; } });
+ipcMain.handle('stream-warm', async (_e, url, quality) => { try { url = String(url || ''); if (isSpotifyUrl(url)) { const sw = await spSwap(url); if (!sw) return false; url = sw.url; } return await getStreamer().warm(url, STREAM_Q(quality)); } catch { return false; } });
 ipcMain.handle('stream-prefetch', async (_e, url, quality) => {
-  try { return await getStreamer().prefetch(String(url || ''), STREAM_Q(quality)); } catch { return null; }
+  try {
+    const alb = isSpotifyUrl(url) ? await spSwap(String(url)) : await albumVersion(String(url || '')); // fetched ahead as it will play
+    if (isSpotifyUrl(url) && !alb) return null;
+    const r = await getStreamer().prefetch(alb ? alb.url : String(url || ''), STREAM_Q(quality), { download: readSettings().playDownload !== false });
+    if (!r || !r.key) return r;
+    const kept = streamMetaRead(r.key);
+    return { ...r, meta: kept.meta || r.meta || null, art: kept.art };
+  } catch { return null; }
+});
+// The next songs in the queue to keep fetched ahead (up to 10): the others' temporary files go.
+ipcMain.handle('stream-keep-ahead', (_e, urls) => {
+  if (!Array.isArray(urls)) return;
+  // A music video fetched ahead as its album track: that one is kept.
+  const keep = urls.map(String).flatMap((u) => { const v = isSpotifyUrl(u) ? drmSwap.get(u) : videoSwap.get(ytVideoId(u)); return v && v.url ? [u, v.url] : [u]; });
+  getStreamer().keepAhead(keep, STREAM_Q(null));
 });
 ipcMain.handle('stream-lyrics', async (_e, meta = {}) => {
   const m = { artist: meta.artist || null, title: meta.title || null, album: meta.album || null, duration: Number(meta.duration) || null };
   if (!m.title) return null;
   try { return await music.findLyrics((url, o) => net.fetch(url, { ...o, signal: AbortSignal.timeout(10000) }), m, LRCLIB_UA); } catch { return null; }
 });
+ipcMain.handle('stream-release', () => { if (stream) stream.release(); });
+// DJ mode with songs from the Music Downloader: which song is playing, and the one a mix still fades out.
+ipcMain.handle('stream-adopt', (_e, key) => { if (stream) stream.adopt(key == null ? null : String(key)); });
+ipcMain.handle('stream-hold', (_e, key, on) => { if (!stream) return; if (on) stream.hold(String(key)); else stream.unhold(String(key)); });
+app.on('will-quit', () => { if (stream) stream.close(); }); // the temporary songs go with the app
 ipcMain.handle('stream-cache-info', () => getStreamer().info());
-ipcMain.handle('stream-cache-clear', () => { getStreamer().clear(); return getStreamer().info(); });
+ipcMain.handle('stream-cache-clear', () => {
+  getStreamer().clear();
+  try { for (const n of fs.readdirSync(streamMetaDir())) fs.rmSync(path.join(streamMetaDir(), n), { force: true }); } catch { /* none */ }
+  return getStreamer().info();
+});
 
 // A song link → the usual card; an album / playlist link → the album view (track list).
 ipcMain.handle('mu-info', async (_e, url) => {
   if (typeof url !== 'string' || !/^https?:\/\/\S+$/i.test(url.trim())) throw new Error('Enter a link starting with http:// or https://');
   url = url.trim();
+  // DRM services (Spotify, Apple Music, TIDAL, Deezer…): yt-dlp won't, and Nabbit doesn't get around DRM.
+  // Fallback: read what the link is and open the same music from YouTube Music.
+  if (drm.siteName(url)) return drmFallback(url);
+  try {
+    return await muInfo(url);
+  } catch (e) {
+    if (isDrm(e) && !isSoundCloud(url)) return drmFallback(url);
+    throw e;
+  }
+});
+async function muInfo(url) {
   const single = /[?&]v=|youtu\.be\//i.test(url) && !/\/playlist\?/i.test(url);
-  let json = await ytDlpJson(url, single ? ['--no-playlist'] : ['--flat-playlist']);
+  // A YouTube Music playlist is read from www.youtube.com: yt-dlp gets every song there, while the
+  // music.youtube.com page stops at the first 100. (Its songs still play and save from YouTube Music.)
+  // (Not albums, OLAK5uy_…: they're short, and YouTube Music names them better.)
+  const list = !single && /^https?:\/\/music\.youtube\.com\/(playlist|browse\/VL)/i.test(url) && !/OLAK5uy_/.test(url) && /(?:[?&]list=|\/browse\/VL)([\w-]+)/.exec(url);
+  const readUrl = list ? `https://www.youtube.com/playlist?list=${list[1]}` : url;
+  let json = await ytDlpJson(readUrl, single ? ['--no-playlist'] : ['--flat-playlist']);
   // SoundCloud sets list only track links when flat: look the tracks up properly for titles and art.
   if (json._type === 'playlist' && music.needsFullListing(json)) {
     json = await ytDlpJson(url, music.FULL_LISTING_ARGS, 240000);
@@ -1874,32 +6263,913 @@ ipcMain.handle('mu-info', async (_e, url) => {
   if (json._type === 'playlist') {
     const album = music.albumInfo(json);
     if (!album.count) throw new Error('That album or playlist has no playable tracks.');
+    // (Its address stays the www one: downloading it takes every song from there too.)
     return { kind: 'album', album };
   }
   const id = downloaderInfo.youtubeId(json);
   const votes = id ? await rydVotes(id) : null;
   return { kind: 'track', info: downloaderInfo.buildInfo(json, votes) };
-});
+}
+
+// What a DRM service's link is: its public page / API (no account), see downloader/drm.js.
+async function drmMeta(url) {
+  const kind = drm.kindFromUrl(url);
+  const site = drm.siteName(url);
+  if (site === 'Spotify') {
+    const m = /spotify\.com\/(?:intl-\w+\/)?(?:embed\/)?(track|album|playlist)\/([A-Za-z0-9]+)/.exec(url);
+    if (!m) throw new Error('Use a Spotify song, album or playlist link.');
+    const meta = drm.parseSpotify(await slskInputDeps.fetchText(`https://open.spotify.com/embed/${m[1]}/${m[2]}`), m[1]);
+    // Spotify's public page lists 100 songs at most: the whole list, read the way the Spotify tab reads
+    // it (your sign-in when you have one; a public list from the web player when you don't).
+    if (m[1] !== 'track' && (meta.tracks || []).length >= 95) {
+      {
+        try {
+          const all = await spTracks(spotify.urlOf(m[1], m[2]));
+          if (all.length > meta.tracks.length) meta.tracks = all.map((t) => ({ title: t.title, artist: t.artist, duration: t.duration || null }));
+        } catch (e) { console.warn('Spotify list:', e.message); }
+      }
+      if (meta.tracks.length <= 100) meta.limited = true; // (probably more: say so)
+    }
+    return meta;
+  }
+  if (site === 'Deezer') {
+    let u = url;
+    if (/deezer\.page\.link/i.test(u)) { const r = await net.fetch(u, { redirect: 'follow', signal: AbortSignal.timeout(15000) }); u = r.url; }
+    const m = /deezer\.com\/(?:[a-z]{2}\/)?(track|album|playlist)\/(\d+)/.exec(u);
+    if (!m) throw new Error('Use a Deezer song, album or playlist link.');
+    const r = await net.fetch(`https://api.deezer.com/${m[1]}/${m[2]}`, { signal: AbortSignal.timeout(15000) });
+    return drm.parseDeezer(await r.json(), m[1]);
+  }
+  void kind;
+  return drm.parsePage(await slskInputDeps.fetchText(url), url);
+}
+// Each song of a list on YouTube Music, a few at a time. → [row | null]
+async function findEachOnYtm(tracks) {
+  const out = new Array(tracks.length).fill(null);
+  let i = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (i < tracks.length) {
+      const k = i++;
+      const t = tracks[k];
+      try { out[k] = await findSong({ kind: 'track', title: t.title, artist: t.artist, duration: t.duration || null }); } catch { /* not found */ }
+    }
+  }));
+  return out;
+}
+async function drmFallback(url) {
+  const site = drm.siteName(url) || new URL(url).hostname.replace(/^www\./, '');
+  let meta;
+  try { meta = await drmMeta(url); } catch (e) {
+    throw new Error(`${site} uses DRM, so Nabbit can't download from it, and it couldn't read what this link is (${e.message}). Search for the song or album instead.`);
+  }
+  const via = { from: site, kind: meta.kind, title: meta.title, artist: meta.artist };
+  if (meta.kind === 'track') {
+    const row = await findSong({ kind: 'track', title: meta.title, artist: meta.artist, duration: meta.duration || null });
+    if (!row) throw new Error(`${site} uses DRM, and “${[meta.artist, meta.title].filter(Boolean).join(' - ')}” isn't on YouTube Music, YouTube or SoundCloud.`);
+    return { ...(await muInfo(row.url)), via: { ...via, fan: row.fan || null }, hint: row };
+  }
+  if (meta.kind === 'album') {
+    const row = ytmRow(await findOnYtm({ kind: 'album', title: meta.title, artist: meta.artist, count: (meta.tracks || []).length || null }).catch(() => null));
+    if (row) return { ...(await muInfo(row.url)), via, hint: row };
+  }
+  // A playlist (or an album YouTube Music doesn't have as one): every song found one by one.
+  const tracks = (meta.tracks || []).slice(0, 2000);
+  if (!tracks.length) throw new Error(`${site} uses DRM, and its page didn't list the songs. Search for them instead.`);
+  const rows = await findEachOnYtm(tracks);
+  const entries = tracks.map((t, i) => ({ index: i + 1, url: rows[i] ? rows[i].url : null, title: rows[i] ? rows[i].title : t.title,
+    artist: rows[i] ? rows[i].artist : t.artist, duration: (rows[i] && rows[i].duration) || t.duration || null }));
+  const found = entries.filter((e) => e.url).length;
+  if (!found) throw new Error(`${site} uses DRM, and none of these songs are on YouTube Music.`);
+  return { kind: 'album', via: { ...via, found, total: entries.length, limited: !!meta.limited }, album: {
+    title: meta.title || 'Playlist', artist: meta.artist || null, year: null, thumbnail: meta.thumbnail || (rows.find(Boolean) || {}).thumbnail || null,
+    count: entries.length, duration: entries.reduce((n, e) => n + (e.duration || 0), 0) || null, entries, webpageUrl: url,
+    kind: meta.kind === 'album' ? 'Album' : 'Playlist', byTrack: true } };
+}
 
 // The same song / album on YouTube Music (search row) or null. want: { kind: 'track'|'album', title, artist, duration, count }
+// Names in another writing are searched as someone in that language would: YouTube Music in English
+// gives Japanese songs romanised names ("Fukashigi no Carte"), in Japanese their own (不可思議のカルテ).
+function ytmLangsFor(...texts) {
+  const t = texts.join(' ');
+  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(t)) return [{ hl: 'ja', gl: 'JP' }];
+  if (/\p{Script=Hangul}/u.test(t)) return [{ hl: 'ko', gl: 'KR' }];
+  if (/\p{Script=Han}/u.test(t)) return [{ hl: 'ja', gl: 'JP' }, { hl: 'zh-TW', gl: 'TW' }];
+  if (/\p{Script=Cyrillic}/u.test(t)) return [{ hl: 'ru', gl: 'RU' }];
+  if (/[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Thai}\p{Script=Devanagari}\p{Script=Greek}]/u.test(t)) return [{ hl: 'en', gl: 'US' }];
+  return [];
+}
 async function findOnYtm(want) {
-  const { title, artist } = better.splitTitle(String(want.title || ''), want.artist || null);
+  const split = better.splitTitle(String(want.title || ''), want.artist || null);
+  const title = split.title ? music.searchTitle(split.title) : '', artist = split.artist;
   if (!title) return null;
   const type = want.kind === 'album' ? 'albums' : 'songs';
+  const look = async (q, lang) => {
+    const search = ytmusic.searchRequest(q.slice(0, 200), type, lang);
+    const res = await net.fetch(search.url, { ...search.init, signal: AbortSignal.timeout(15000) });
+    if (!res.ok) return null;
+    return better.pickMatch(ytmusic.parseSearch(await res.json(), type), { ...want, title, artist });
+  };
   // "{artist} - {title}" finds the right release more reliably than the words run together.
-  const search = ytmusic.searchRequest(`${artist ? `${artist} - ` : ''}${title}`.slice(0, 200), type);
-  const res = await net.fetch(search.url, { ...search.init, signal: AbortSignal.timeout(15000) });
-  if (!res.ok) return null;
-  return better.pickMatch(ytmusic.parseSearch(await res.json(), type), { ...want, title, artist });
+  const both = `${artist ? `${artist} - ` : ''}${title}`;
+  let hit = await look(both, null);
+  if (hit) return hit;
+  // In another writing: again in its language, then by the title alone (the artist may be credited
+  // differently there: "物語シリーズ" is Kana Hanazawa on YouTube Music).
+  for (const lang of ytmLangsFor(title, artist || '')) {
+    hit = await look(both, lang) || (artist ? await look(title, lang) : null);
+    if (hit) return hit;
+  }
+  return null;
+}
+// Not on YouTube Music: someone's upload of the song on YouTube, else on SoundCloud (a fan's re-upload,
+// a lyric video; better.pickUpload). → a row like ytmRow's with fan: { title, channel, from } (the
+// upload's own), or null. o.soundcloud false: not SoundCloud (the song came from there).
+const fanFound = new Map(); // remembered for this run (a miss too)
+async function findFanUpload(want, o = {}) {
+  const split = better.splitTitle(String(want.title || ''), want.artist || null);
+  const title = split.title ? music.searchTitle(split.title) : '', artist = split.artist || '';
+  if (!title) return null;
+  const sc = o.soundcloud !== false;
+  const key = `${artist}|${title}|${Math.round(Number(want.duration) || 0)}|${sc}`.toLowerCase();
+  if (fanFound.has(key)) return fanFound.get(key);
+  const w = { title, artist, duration: Number(want.duration) || null, album: want.album || null };
+  const row = (url, pick, from, thumb) => ({ url, title: split.title || want.title, artist: artist || pick.channel || null, kind: 'Video', thumbnail: thumb,
+    artistLinks: [], albumUrl: null, year: null, duration: pick.duration || w.duration, fan: { title: pick.title, channel: pick.channel, from } });
+  const job = (async () => {
+    const youtube = async (q) => {
+      const json = await ytDlpJson(`ytsearch10:${q.slice(0, 200)}`, ['--flat-playlist'], 60000, { shared: false }).catch(() => null);
+      const p = json && better.pickUpload((json.entries || []).filter((e) => /^[\w-]{11}$/.test(e.id || '')).map((e) => ({ id: e.id, title: e.title, duration: Number(e.duration) || null, channel: e.channel || e.uploader || null })), w);
+      return p && row(`https://www.youtube.com/watch?v=${p.id}`, p, 'YouTube', `https://i.ytimg.com/vi/${p.id}/hqdefault.jpg`);
+    };
+    // SoundCloud: anyone's upload, but not a 30-second preview (SoundCloud Go+).
+    const soundcloud = async (q) => {
+      const ok = (await soundcloudSearch(q.slice(0, 200), 'songs').catch(() => [])).filter((r) => !r.snip);
+      const p = better.pickUpload(ok.map((r) => ({ id: r.url, title: r.title, duration: r.duration, channel: r.artist })), w);
+      return p && row(p.id, p, 'SoundCloud', (ok.find((r) => r.url === p.id) || {}).thumbnail || null);
+    };
+    // "Artist - Song", then the song's name alone (the artist may be spelt differently there).
+    return (await youtube(`${artist ? `${artist} - ` : ''}${title}`)) || (artist ? await youtube(title) : null)
+      || (sc ? (await soundcloud(`${artist ? `${artist} ` : ''}${title}`)) || (artist ? await soundcloud(title) : null) : null);
+  })();
+  fanFound.set(key, job);
+  return job;
+}
+// "Not this?" on the cover (a song played as another one: from YouTube Music, a fan upload, the album
+// version): what else it could be, and the one you pick, remembered for that song from then on.
+const picksFile = () => path.join(app.getPath('userData'), 'song-picks.json');
+let picks = null, picksSave = null;
+function picksRead() { if (!picks) { try { picks = new Map(Object.entries(JSON.parse(fs.readFileSync(picksFile(), 'utf8')) || {})); } catch { picks = new Map(); } } return picks; }
+ipcMain.handle('swap-options', async (_e, o = {}) => {
+  const split = better.splitTitle(String(o.title || ''), o.artist ? String(o.artist).split(/\s*[,;]\s*/)[0] : null);
+  const title = split.title ? music.searchTitle(split.title) : '', artist = split.artist || '';
+  if (!title) return [];
+  const q = `${artist ? `${artist} - ` : ''}${title}`.slice(0, 200);
+  const [songs, vids, scs] = await Promise.all([
+    (async () => { const r = ytmusic.searchRequest(q, 'songs'); const res = await net.fetch(r.url, { ...r.init, signal: AbortSignal.timeout(15000) }); return res.ok ? ytmusic.parseSearch(await res.json(), 'songs') : []; })().catch(() => []),
+    ytDlpJson(`ytsearch12:${q}`, ['--flat-playlist'], 60000, { shared: false }).then((j) => (j && j.entries) || []).catch(() => []),
+    soundcloudSearch(`${artist ? `${artist} ` : ''}${title}`.slice(0, 200), 'songs').catch(() => []),
+  ]);
+  const out = [], seen = new Set();
+  for (const r of songs.slice(0, 6)) { const id = ytVideoId(r.url); if (!id || seen.has(id)) continue; seen.add(id); out.push({ ...ytmRow(r), from: 'YouTube Music' }); }
+  for (const e of vids) {
+    if (!/^[\w-]{11}$/.test(e.id || '') || seen.has(e.id)) continue;
+    seen.add(e.id);
+    out.push({ url: `https://www.youtube.com/watch?v=${e.id}`, title: e.title, artist: e.channel || e.uploader || null, duration: Number(e.duration) || null,
+      thumbnail: `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg`, from: 'YouTube' });
+  }
+  // SoundCloud: anyone's upload (not a 30-second preview, not the song's own SoundCloud link).
+  for (const r of scs.filter((x) => !x.snip && x.url !== o.url).slice(0, 6)) {
+    if (seen.has(r.url)) continue;
+    seen.add(r.url);
+    out.push({ url: r.url, title: r.title, artist: r.artist || null, duration: r.duration || null, thumbnail: r.thumbnail || null, from: 'SoundCloud' });
+  }
+  const now = drmSwap.get(String(o.url || '')) || picksRead().get(String(o.url || ''));
+  const same = (x, y) => (ytVideoId(x) ? ytVideoId(x) === ytVideoId(y) : x === y);
+  const yt = out.filter((r) => r.from !== 'SoundCloud').slice(0, 16), scOut = out.filter((r) => r.from === 'SoundCloud');
+  return [...yt, ...scOut].map((r) => ({ ...r, current: !!(now && same(now.url, r.url)) }));
+});
+ipcMain.handle('swap-choose', (_e, o = {}) => {
+  const url = String(o.url || ''), r = o.row || {};
+  const id = ytVideoId(r.url);
+  const scUrl = !id && isSoundCloud(r.url) ? String(r.url) : null;
+  if (!url || (!id && !scUrl)) return false;
+  const old = drmSwap.get(url) || {};
+  const fanRow = r.from === 'YouTube' || r.from === 'SoundCloud';
+  const swap = { url: scUrl || `https://www.youtube.com/watch?v=${id}`, title: fanRow ? String(o.title || r.title || '') : String(r.title || ''), artist: fanRow ? (o.artist || r.artist || null) : (r.artist || null),
+    thumbnail: r.thumbnail || null, duration: Number(r.duration) || null, artistLinks: fanRow ? [] : (r.artistLinks || []), albumUrl: r.albumUrl || null, year: r.year || null,
+    why: old.why && old.why !== 'video' ? old.why : 'picked', fan: fanRow ? { title: String(r.title || '').slice(0, 200), channel: r.artist || null, from: r.from } : null, picked: true };
+  drmSwap.set(url, swap);
+  const id0 = ytVideoId(url);
+  if (id0) videoSwap.set(id0, swap.url === url ? null : { ...swap, why: 'video' });
+  const m = picksRead();
+  m.set(url, swap);
+  while (m.size > 5000) m.delete(m.keys().next().value);
+  clearTimeout(picksSave);
+  picksSave = setTimeout(() => { try { fs.writeFileSync(picksFile(), JSON.stringify(Object.fromEntries(m))); } catch { /* not kept */ } }, 1500);
+  if (isSpotifyUrl(url)) spMatchKeep(url, swap);
+  return true;
+});
+// A song on YouTube Music, else a fan upload of it on YouTube or SoundCloud (an album: YouTube Music only). → row | null
+async function findSong(want, o = {}) {
+  const row = ytmRow(await findOnYtm(want).catch(() => null));
+  if (row || want.kind === 'album') return row;
+  return findFanUpload(want, o).catch(() => null);
 }
 const ytmRow = (row) => row && { url: row.url, title: row.title, artist: row.artist, kind: row.kind, thumbnail: row.thumbnail, artistLinks: row.artistLinks || [],
   albumUrl: row.albumUrl || null, year: row.year || null, duration: row.duration || null };
 const isDrm = (e) => /\bDRM\b/i.test(String((e && e.message) || e || ''));
+// SoundCloud refusing a track (403 / 404 from its API: blocked in this country, private, removed or
+// held back for Go+): it's looked for on YouTube Music, like a DRM-protected one.
+const isScBlocked = (e) => /HTTP Error 40[34]|Forbidden|geo.?restrict|not available (in|from) your (country|location)/i.test(String((e && e.message) || e || ''));
 const isSoundCloud = (u) => /^https?:\/\/(?:[\w-]+\.)?soundcloud\.com\//i.test(String(u || ''));
+
+// ---------- Spotify (Player → Spotify; spotify.js) ----------
+// You sign Nabbit in to Spotify (in your browser, handed over by the extension, or in a Nabbit window),
+// and Nabbit reads the Spotify web player in a hidden window of its own: your home page's mixes and
+// shelves, your library, Liked Songs, and a playlist's songs when you open it. Only the names and song
+// lists are kept (spotify-walk.js picks them out of what the page loads); the page is muted and its
+// audio never played. Optionally also Spotify's Web API with a Client ID of your own. Songs play from
+// your own copy, else the same song from YouTube Music.
+const spWalk = require('./spotify-walk');
+const SP_PART = 'persist:nabbit-spotify';
+const spSes = () => require('electron').session.fromPartition(SP_PART);
+const spWebFile = () => path.join(app.getPath('userData'), 'spotify-web.json');
+const spMatchFile = () => path.join(app.getPath('userData'), 'spotify-matches.json');
+let spWebStore = null;
+function spWeb() {
+  if (!spWebStore) { try { spWebStore = JSON.parse(fs.readFileSync(spWebFile(), 'utf8')) || {}; } catch { spWebStore = {}; } }
+  return spWebStore;
+}
+const spWebOn = () => !!(accountsRead().spotifyWeb || {}).on;
+function spTakeReport(p) {
+  const me = (p && p.me) || spWeb().me || null;
+  spWebStore = { ...spotify.mergeWeb(spWeb(), p), me };
+  try { fs.writeFileSync(spWebFile(), JSON.stringify(spWebStore)); } catch { /* kept in memory */ }
+  send('spotify-changed', { at: spWebStore.at });
+}
+
+// The hidden web player: what it loads is read through Chromium's own network log (DevTools protocol),
+// so nothing is added to Spotify's page. One window, kept a few minutes after the last read.
+let spWin = null, spIdle = null, spCur = null, spLine = Promise.resolve();
+function spDescribe(url, body) {
+  try {
+    const u = new URL(url);
+    if (!/(^|\.)spotify\.com$/.test(u.hostname) || !/\/pathfinder\/v\d+\/query/.test(u.pathname)) return null;
+    let op = u.searchParams.get('operationName') || '', vars = {};
+    try { vars = JSON.parse(u.searchParams.get('variables') || '{}'); } catch { vars = {}; }
+    if (typeof body === 'string' && body) { try { const j = JSON.parse(body); op = j.operationName || op; vars = j.variables || vars; } catch { /* not JSON */ } }
+    return { op, vars: vars && typeof vars === 'object' ? vars : {} };
+  } catch { return null; }
+}
+function spTake(r, json) {
+  const c = spCur;
+  if (!c) return;
+  c.last = Date.now();
+  if (r.vars && 'offset' in r.vars) c.templates.set(r.op, r);
+  const got = spWalk.walk(json, r.op, r.vars);
+  if (c.ops.length < 200) c.ops.push(`${r.op} → ${got.lists.length} lists, ${Object.values(got.tracks).reduce((n, v) => n + v.items.length, 0)} songs`);
+  for (const l of got.lists) {
+    const old = c.lists.get(l.uri);
+    c.lists.set(l.uri, old ? { ...old, ...Object.fromEntries(Object.entries(l).filter(([, v]) => v)), library: old.library || l.library } : l);
+  }
+  const at = Number(r.vars && r.vars.offset) || 0;
+  for (const [uri, v] of Object.entries(got.tracks)) {
+    const t = c.tracks[uri] || (c.tracks[uri] = { items: [], total: null });
+    if (v.total != null) t.total = v.total;
+    v.items.forEach((x, i) => { t.items[at + i] = x; });
+  }
+  if (got.me && !c.me) c.me = got.me;
+  return got;
+}
+function spReader() {
+  if (spWin && !spWin.isDestroyed()) return spWin;
+  spSes().setUserAgent(chromeUA());
+  const w = new BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: { partition: SP_PART, contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
+  w.webContents.setAudioMuted(true);
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const dbg = w.webContents.debugger;
+  dbg.attach('1.3');
+  dbg.sendCommand('Network.enable', { maxResourceBufferSize: 20e6, maxTotalBufferSize: 100e6 }).catch(() => {});
+  const reqs = new Map();
+  dbg.on('message', async (_e, method, p) => {
+    if (method === 'Network.requestWillBeSent') {
+      // The web player's own access token (it signs its requests with it): kept for reading a list
+      // through Spotify's Web API when the page itself doesn't load the list (spWebTokenTracks).
+      const hd = p.request.headers || {};
+      const auth = hd.authorization || hd.Authorization;
+      if (typeof auth === 'string' && /^Bearer\s+\S{20,}/.test(auth) && /(^|\.)spotify\.com\//.test(p.request.url.replace(/^https?:\/\//, '').replace(/^([^/]+).*$/, '$1/'))) spWebAuth = { auth, client: hd['client-token'] || hd['Client-Token'] || (spWebAuth && spWebAuth.client) || '', at: Date.now() };
+      const d = spDescribe(p.request.url, p.request.postData);
+      if (d) reqs.set(p.requestId, { ...d, url: p.request.url, method: p.request.method, headers: p.request.headers || {}, body: p.request.postData || null });
+    } else if (method === 'Network.loadingFinished') {
+      const r = reqs.get(p.requestId);
+      if (!r) return;
+      reqs.delete(p.requestId);
+      try {
+        const b = await dbg.sendCommand('Network.getResponseBody', { requestId: p.requestId });
+        spTake(r, JSON.parse(b.base64Encoded ? Buffer.from(b.body, 'base64').toString('utf8') : b.body));
+      } catch { /* not readable */ }
+    } else if (method === 'Network.loadingFailed') reqs.delete(p.requestId);
+  });
+  w.on('closed', () => { if (spWin === w) spWin = null; });
+  spWin = w;
+  return w;
+}
+const spSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Until nothing new has come for quiet ms (after something has), or max ms.
+async function spQuiet(quiet, max) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < max) {
+    await spSleep(250);
+    if (spCur.last && Date.now() - spCur.last > quiet) return true;
+  }
+  return false;
+}
+// The rest of a list: the page's own request again with the next offsets (100 at a time, else as many
+// as the page asked for), from inside the page.
+const SP_HEADERS = /^(authorization|client-token|app-platform|spotify-app-version|content-type|accept|accept-language)$/i;
+let spWebAuth = null; // { auth: 'Bearer …', at }
+// A playlist's or album's songs through Spotify's Web API, with the web player's own token (when the
+// page loaded but its list didn't come through). → rows, or [] when it can't.
+async function spWebTokenTracks(ref) {
+  if (!spWebAuth || Date.now() - spWebAuth.at > 45 * 60000) return [];
+  const tries = []; // (what was asked and answered: spotify-api-debug.json, for checking)
+  const get = async (u) => {
+    const headers = { Authorization: spWebAuth.auth, Accept: 'application/json', 'app-platform': 'WebPlayer' };
+    if (spWebAuth.client) headers['client-token'] = spWebAuth.client;
+    const r = await net.fetch(u, { headers, signal: AbortSignal.timeout(20000) });
+    tries.push(`${r.status} ${u.replace(/\?.*$/, '')}`);
+    if (!r.ok) { let t = ''; try { t = (await r.text()).slice(0, 300); } catch { /* none */ } tries.push(`  ${t}`); throw new Error(`Spotify answered ${r.status}`); }
+    return r.json();
+  };
+  const out = [];
+  try {
+    if (ref.type === 'album') {
+      const a = await get(`https://api.spotify.com/v1/albums/${ref.id}`);
+      out.push(...spotify.albumTracks(a.tracks, { name: a.name, images: a.images }));
+      let next = a.tracks && a.tracks.next;
+      for (let n = 0; next && n < 20; n++) { const j = await get(next); out.push(...spotify.albumTracks(j, { name: a.name, images: a.images })); next = j.next; }
+    } else {
+      // /items (the newer name), else the older /tracks.
+      for (const part of ['items', 'tracks']) {
+        out.length = 0;
+        let next = `https://api.spotify.com/v1/playlists/${ref.id}/${part}?limit=100&additional_types=track`;
+        try {
+          for (let n = 0; next && n < 100; n++) { const j = await get(next); out.push(...spotify.playlistItems(j)); next = j.next; }
+        } catch (e) { if (out.length) break; continue; }
+        if (out.length) break;
+      }
+    }
+  } catch (e) { console.warn('Spotify (web player token):', e.message); }
+  try { fs.writeFileSync(path.join(app.getPath('userData'), 'spotify-api-debug.json'), JSON.stringify({ at: new Date().toISOString(), ref, got: out.length, client: !!spWebAuth.client, tries }, null, 1)); } catch { /* fine */ }
+  return out;
+}
+// GET from Spotify's Web API with the web player's token ('me/tracks?limit=50' or a full address).
+async function spWebApi(u) {
+  if (!spWebAuth || Date.now() - spWebAuth.at > 45 * 60000) throw new Error('no-token');
+  const headers = { Authorization: spWebAuth.auth, Accept: 'application/json', 'app-platform': 'WebPlayer' };
+  if (spWebAuth.client) headers['client-token'] = spWebAuth.client;
+  const r = await net.fetch(/^https:/.test(u) ? u : `https://api.spotify.com/v1/${u}`, { headers, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error(`Spotify answered ${r.status}`);
+  return r.json();
+}
+async function spWebPaged(first, parse, max = 5000) {
+  let url = first, out = [], total = null;
+  for (let n = 0; url && n < 120 && out.length < max; n++) {
+    const j = await spWebApi(url);
+    if (total == null && j && j.total != null) total = j.total;
+    out = out.concat(parse(j));
+    url = j && j.next;
+  }
+  return { items: out, total };
+}
+// Your playlists, saved albums and Liked Songs with the web player's token (signed in on the web, no
+// Client ID): the same shape as spApiHome, for when reading the page itself brings nothing.
+async function spTokenHome() {
+  const [pl, al, lk] = await Promise.all([
+    spWebPaged('me/playlists?limit=50', (j) => spotify.apiPlaylists(j, (spWeb().me || {}).id), 300).catch(() => ({ items: [] })),
+    spWebPaged('me/albums?limit=50', spotify.apiAlbums, 300).catch(() => ({ items: [] })),
+    spWebApi('me/tracks?limit=50').then((j) => ({ items: spotify.savedTracks(j), total: j.total })).catch(() => ({ items: [] })),
+  ]);
+  if (!pl.items.length && !al.items.length && !lk.items.length) return null;
+  return { at: Date.now(), connected: true, playlists: pl.items, albums: al.items, liked: spRemember(lk.items), likedTotal: lk.total || null };
+}
+async function spPageAll(target) {
+  const fits = ([op, t]) => (target === 'liked' ? /tracks/i.test(op) && /librar/i.test(op)
+    : target === 'library' ? /librar/i.test(op) && !/tracks|episodes/i.test(op) : t.vars.uri === target);
+  // Liked Songs: Spotify now loads it like a playlist of its own (fetchPlaylist, a spotify:playlist: uri)
+  // on the collection page, where it used to be a library query.
+  const likedAsList = ([op, t]) => target === 'liked' && /^fetchPlaylist$/i.test(op) && /^spotify:playlist:/.test(String(t.vars.uri || ''));
+  let pick = null;
+  for (let i = 0; i < 40 && !pick; i++) {
+    const all = [...spCur.templates.entries()].reverse();
+    pick = all.find(fits) || (i >= 8 ? all.find(likedAsList) : null);
+    if (!pick) await spSleep(250);
+  }
+  if (!pick) return false;
+  const [, t] = pick;
+  if (likedAsList(pick)) spCur.likedUri = t.vars.uri;
+  const own = Math.max(10, Math.min(100, Number(t.vars.limit) || 25));
+  const headers = Object.fromEntries(Object.entries(t.headers).filter(([k]) => SP_HEADERS.test(k)));
+  let limit = 100, offset = 0, total = Infinity;
+  for (let n = 0; n < 300 && offset < total; n++) {
+    const vars = { ...t.vars, offset, limit };
+    let url = t.url, body = t.body;
+    if (body) { try { const b = JSON.parse(body); b.variables = vars; body = JSON.stringify(b); } catch { return false; } }
+    else { const u = new URL(url); u.searchParams.set('variables', JSON.stringify(vars)); url = u.toString(); }
+    const text = await spWin.webContents.executeJavaScript(`fetch(${JSON.stringify(url)}, ${JSON.stringify({ method: t.method, headers, body: body || undefined, credentials: 'include' })}).then((r) => (r.ok ? r.text() : null)).catch(() => null)`, true).catch(() => null);
+    if (!text) { if (limit > own) { limit = own; continue; } break; }
+    let json;
+    try { json = JSON.parse(text); } catch { break; }
+    const got = spTake({ op: t.op, vars, url, headers: t.headers, method: t.method, body }, json);
+    const page = spWalk.listPage(json);
+    if (page.total != null) total = page.total;
+    // How far to go on: the songs this page brought for this list (the answer can hold other, shorter
+    // lists whose counts would move it on too little, so pages overlapped).
+    const mine = got && t.vars.uri && got.tracks[t.vars.uri] ? got.tracks[t.vars.uri].items.length : 0;
+    const step = mine || page.count;
+    if (!step) break;
+    offset += step;
+    await spSleep(250);
+  }
+  return offset >= total || total === Infinity;
+}
+const spWantUrl = (want) => (want === 'library' ? 'https://open.spotify.com/' : want === 'liked' ? 'https://open.spotify.com/collection/tracks'
+  : `https://open.spotify.com/${want.split(':')[1]}/${want.split(':')[2]}`);
+// Reads one page of the web player: 'library' (home page and your library), 'liked', or a list's
+// address (spotify:playlist:<id>). One at a time. → whether it was read whole.
+const spReading = new Map(); // want → its read (asked for twice: the same one)
+function spRead(want) {
+  if (spReading.has(want)) return spReading.get(want);
+  const job = spLine.then(() => spReadNow(want)).finally(() => spReading.delete(want));
+  spReading.set(want, job);
+  spLine = job.catch(() => {});
+  return job;
+}
+async function spReadNow(want) {
+  // Not signed in: a public playlist or album can still be read (the web player shows those to anyone);
+  // your home, library and Liked Songs need you signed in.
+  const anon = !spWebOn();
+  if (anon && !/^spotify:(playlist|album):/.test(want)) throw new Error('signed-out');
+  clearTimeout(spIdle);
+  // A fresh hidden window for every read: the one before keeps the pages it loaded in its network
+  // log, which fills up after a read or two, and then nothing more can be read from it.
+  if (spWin && !spWin.isDestroyed()) { try { spWin.webContents.debugger.detach(); } catch { /* gone */ } spWin.destroy(); }
+  spWin = null;
+  const w = spReader();
+  spCur = { lists: new Map(), tracks: {}, templates: new Map(), last: 0, me: null, ops: [] };
+  try {
+    await w.loadURL(spWantUrl(want)).catch(() => {});
+    await spQuiet(2500, 20000);
+    // Sent to Spotify's sign-in page: the sign-in has run out.
+    if (anon && /accounts\.spotify\.com|\/login/.test(w.webContents.getURL())) throw new Error('That list isn’t public.');
+    if (!anon && (/accounts\.spotify\.com|\/login/.test(w.webContents.getURL()) || !(await spSes().cookies.get({ name: 'sp_dc' })).some((c) => c.value))) {
+      const a = accountsRead(); if (a.spotifyWeb) { a.spotifyWeb.expired = true; a.spotifyWeb.on = false; accountsWrite(a); }
+      throw new Error('signed-out');
+    }
+    const ok = await spPageAll(want);
+    if (want === 'library') {
+      // The home page's lower shelves load as you scroll: scrolled to the bottom a few times.
+      for (let i = 0; i < 5; i++) {
+        await w.webContents.executeJavaScript(`(() => { for (const e of document.querySelectorAll('main, [data-overlayscrollbars-viewport], .main-view-container__scroll-node, [data-testid="home-page"], div')) if (e.scrollHeight > e.clientHeight + 50) e.scrollTop = e.scrollHeight; scrollTo(0, document.body.scrollHeight); return 1; })()`, true).catch(() => {});
+        await spSleep(900);
+      }
+      await spQuiet(2000, 8000);
+    }
+    // What was read, for checking (Spotify changes its page now and then): spotify-debug.json.
+    try {
+      fs.writeFileSync(path.join(app.getPath('userData'), 'spotify-debug.json'), JSON.stringify({ at: new Date().toISOString(), want, ok, url: w.webContents.getURL(), token: !!(spWebAuth && Date.now() - spWebAuth.at < 60000),
+        ops: spCur.ops, lists: [...spCur.lists.values()].map((l) => `${l.type} ${l.title} | shelf: ${l.shelf || '-'}${l.library ? ' | library' : ''}`),
+        tracks: Object.fromEntries(Object.entries(spCur.tracks).map(([k, v]) => [k, `${v.items.filter(Boolean).length}/${v.total}`])) }, null, 1));
+    } catch { /* fine */ }
+    const tracks = {};
+    for (const [uri, v] of Object.entries(spCur.tracks)) {
+      const items = v.items.filter(Boolean);
+      // (A total smaller than what came is some other count: not this list's.)
+      const total = v.total != null && v.total >= items.length ? v.total : null;
+      if (items.length) tracks[uri] = { items, total, complete: total != null ? items.length >= total : ((uri === want || uri === spCur.likedUri) && ok) };
+    }
+    // Liked Songs read as its playlist: kept as Liked Songs (not as a playlist called that).
+    if (want === 'liked' && spCur.likedUri && tracks[spCur.likedUri]) {
+      tracks.liked = { ...tracks[spCur.likedUri], complete: ok || tracks[spCur.likedUri].complete };
+      delete tracks[spCur.likedUri];
+      for (const [k, l] of spCur.lists) if (l.uri === spCur.likedUri) spCur.lists.delete(k);
+    }
+    spTakeReport({ library: want === 'library' && ok && [...spCur.lists.values()].some((l) => l.library), lists: [...spCur.lists.values()], tracks, me: spCur.me });
+    return ok;
+  } finally {
+    spCur = null;
+    spIdle = setTimeout(() => { if (spWin && !spWin.isDestroyed()) spWin.destroy(); }, 3 * 60000);
+  }
+}
+async function spWebSignedIn(cookies) {
+  const ses = spSes();
+  let n = 0;
+  for (const c of cookies || []) {
+    const domain = String(c.domain || '');
+    if (!/(^|\.)spotify\.com$/i.test(domain.replace(/^\./, ''))) continue;
+    try {
+      await ses.cookies.set({ url: `https://${domain.replace(/^\./, '')}${c.path || '/'}`, name: c.name, value: c.value, domain: domain.startsWith('.') ? domain : undefined,
+        path: c.path || '/', secure: c.secure !== false, httpOnly: !!c.httpOnly, expirationDate: c.expirationDate || Math.floor(Date.now() / 1000) + 365 * 86400,
+        sameSite: ({ no_restriction: 'no_restriction', lax: 'lax', strict: 'strict' })[c.sameSite] || 'unspecified' });
+      n++;
+    } catch { /* that one's refused */ }
+  }
+  if (cookies && !n) return false;
+  if (!(await ses.cookies.get({ name: 'sp_dc' })).some((c) => c.value)) return false;
+  try { await ses.cookies.flushStore(); } catch { /* kept */ }
+  const a = accountsRead();
+  a.spotifyWeb = { on: true };
+  accountsWrite(a);
+  spRead('library').catch(() => {});
+  return true;
+}
+ipcMain.handle('spotify-signin', async (_e, how) => {
+  if (how === 'browser') return (await waitForBrowserSignin('spotify', 'https://open.spotify.com/')) || spAccountInfo();
+  const ok = await signInWindow({
+    partition: SP_PART, title: 'Sign in to Spotify', url: 'https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F',
+    ready: async (ses) => ((await ses.cookies.get({ name: 'sp_dc' })).some((c) => c.value) ? true : null),
+  });
+  if (ok) await spWebSignedIn(null);
+  return spAccountInfo();
+});
+ipcMain.handle('spotify-signout', async () => {
+  const a = accountsRead(); delete a.spotifyWeb; accountsWrite(a);
+  if (spWin && !spWin.isDestroyed()) spWin.destroy();
+  try { await spSes().clearStorageData(); } catch { /* fine */ }
+  spWebStore = {}; try { fs.rmSync(spWebFile(), { force: true }); } catch { /* none */ }
+  return spAccountInfo();
+});
+
+// The Web API, signed in with your own Client ID (PKCE: no secret).
+let spAccess = { token: null, exp: 0 };
+const spAcc = () => accountsRead().spotify || null;
+async function spToken() {
+  const a = spAcc();
+  if (!a || !a.refresh || !a.clientId) throw new Error('signed-out');
+  if (spAccess.token && Date.now() < spAccess.exp - 60000) return spAccess.token;
+  const r = await net.fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: spotify.refreshBody(a.clientId, dec(a.refresh)), signal: AbortSignal.timeout(15000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) {
+    if (r.status === 400 || r.status === 401) { const all = accountsRead(); delete all.spotify; accountsWrite(all); throw new Error('signed-out'); }
+    throw new Error(`Spotify answered ${r.status}.`);
+  }
+  spAccess = { token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
+  if (j.refresh_token) { const all = accountsRead(); if (all.spotify) { all.spotify.refresh = enc(j.refresh_token); accountsWrite(all); } }
+  return spAccess.token;
+}
+async function spApi(p, { retry = true } = {}) {
+  const url = /^https:\/\//.test(p) ? p : `${spotify.API}/${p}`;
+  if (!url.startsWith(spotify.API)) throw new Error('Not a Spotify address.');
+  const r = await net.fetch(url, { headers: { Authorization: `Bearer ${await spToken()}` }, signal: AbortSignal.timeout(20000) });
+  if (r.status === 401 && retry) { spAccess = { token: null, exp: 0 }; return spApi(p, { retry: false }); }
+  if (r.status === 429 && retry) { await new Promise((ok) => setTimeout(ok, Math.min(10, Number(r.headers.get('retry-after')) || 2) * 1000)); return spApi(p, { retry: false }); }
+  const j = await r.json().catch(() => null);
+  if (!r.ok) {
+    const msg = (j && j.error && (j.error.message || j.error)) || `Spotify answered ${r.status}.`;
+    throw Object.assign(new Error(/premium/i.test(msg) ? 'Spotify only lets Premium accounts use a developer app (your Client ID). ' + msg : String(msg)), { status: r.status });
+  }
+  return j;
+}
+// Every page of a list (up to max items).
+async function spPaged(first, parse, max = 5000) {
+  let url = first, out = [], total = null;
+  for (let n = 0; url && n < 120 && out.length < max; n++) {
+    const j = await spApi(url);
+    if (total == null && j && j.total != null) total = j.total;
+    out = out.concat(parse(j));
+    url = j && j.next;
+  }
+  return { items: out, total };
+}
+const spMeta = new Map(); // track link → { title, artist, duration } (to find it on YouTube Music)
+const spRemember = (rows) => { for (const t of rows || []) if (t && t.url && !spMeta.has(t.url)) { if (spMeta.size > 30000) spMeta.delete(spMeta.keys().next().value); spMeta.set(t.url, { title: t.title, artist: t.artist, duration: t.duration }); } return rows; };
+
+let spConnect = null; // { server, timer, cancel }
+function spStop() {
+  if (!spConnect) return;
+  clearTimeout(spConnect.timer);
+  try { spConnect.server.close(); } catch { /* closed */ }
+  spConnect = null;
+}
+// Signing in: Spotify's page in your browser, back to http://127.0.0.1:47816/callback (the Redirect URI
+// you added to your app), then the code is swapped for a sign-in kept encrypted for your Windows account.
+ipcMain.handle('spotify-connect', async (_e, clientId) => {
+  clientId = String(clientId || '').trim();
+  if (!spotify.validClientId(clientId)) throw new Error('That isn’t a Client ID: it’s 32 letters and numbers, from your app’s page on developer.spotify.com.');
+  if (spConnect) spConnect.cancel(); // an earlier try still waiting
+  const k = spotify.pkce();
+  const code = await new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const u = new URL(req.url, spotify.REDIRECT);
+      if (u.pathname !== '/callback') { res.writeHead(404); res.end(); return; }
+      const ok = u.searchParams.get('state') === k.state && u.searchParams.get('code');
+      const err = u.searchParams.get('error');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><meta charset="utf-8"><title>Nabbit</title><body style="font:16px system-ui;background:#111;color:#eee;display:grid;place-items:center;height:90vh"><p>${ok ? 'Nabbit is connected to Spotify. You can close this tab.' : 'Spotify didn’t connect' + (err ? ` (${String(err).replace(/[<>&"]/g, '')})` : '') + '. Go back to Nabbit and try again.'}</p></body>`);
+      showWindow();
+      if (ok) resolve(u.searchParams.get('code')); else reject(new Error(err === 'access_denied' ? 'You didn’t allow it on Spotify’s page.' : `Spotify didn’t connect${err ? ` (${err})` : ''}.`));
+      setTimeout(spStop, 500);
+    });
+    server.on('error', (e) => reject(new Error(e.code === 'EADDRINUSE' ? `Port ${spotify.REDIRECT_PORT} is in use by another program, so Spotify can’t come back to Nabbit.` : e.message)));
+    server.listen(spotify.REDIRECT_PORT, '127.0.0.1', () => shell.openExternal(spotify.authUrl(clientId, k)));
+    spConnect = { server, timer: setTimeout(() => { spStop(); reject(new Error('Not connected: nothing came back from Spotify in 5 minutes.')); }, 5 * 60000),
+      cancel: () => { spStop(); reject(new Error('cancelled')); } };
+  });
+  const r = await net.fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: spotify.tokenBody(clientId, code, k.verifier), signal: AbortSignal.timeout(15000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.refresh_token) throw new Error(`Spotify didn’t connect: ${j.error_description || j.error || r.status}. Check that the Redirect URI in your app is exactly ${spotify.REDIRECT}`);
+  const all = accountsRead();
+  all.spotify = { clientId, refresh: enc(j.refresh_token) };
+  accountsWrite(all);
+  spAccess = { token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
+  spApiCache = null;
+  try {
+    const me = await spApi('me');
+    const a2 = accountsRead();
+    a2.spotify = { ...a2.spotify, id: me.id, name: me.display_name || me.id, avatar: spotify.bestImage(me.images) };
+    accountsWrite(a2);
+  } catch (e) {
+    const a2 = accountsRead(); delete a2.spotify; accountsWrite(a2);
+    throw new Error(e.status === 403 ? `Spotify refused: ${e.message} In your app’s settings on developer.spotify.com, add your Spotify account’s email under User Management.` : e.message);
+  }
+  return spAccountInfo();
+});
+ipcMain.handle('spotify-cancel', () => { if (spConnect) spConnect.cancel(); return true; });
+ipcMain.handle('spotify-disconnect', () => { const all = accountsRead(); delete all.spotify; accountsWrite(all); spAccess = { token: null, exp: 0 }; spApiCache = null; return spAccountInfo(); });
+function spAccountInfo() {
+  const a = spAcc() || {};
+  const w = spWeb();
+  const sw = accountsRead().spotifyWeb || {};
+  const me = w.me || {};
+  return { signedIn: !!a.refresh || !!sw.on, expired: !a.refresh && !!sw.expired, api: !!a.refresh, clientId: a.clientId || '', name: me.name || a.name || null, avatar: me.avatar || a.avatar || null,
+    redirect: spotify.REDIRECT, web: { on: !!sw.on, at: w.at || 0, libraryAt: w.libraryAt || 0, lists: Object.keys(w.lists || {}).length, paired: !!(extBridge && extBridge.clients().length) } };
+}
+ipcMain.handle('spotify-account', () => spAccountInfo());
+// Read again now (the tab's Sync button): your home page and library.
+ipcMain.handle('spotify-sync', async () => { let ok = false; try { ok = await spRead('library'); } catch { ok = false; } return { ok, account: spAccountInfo() }; });
+
+let spApiCache = null; // { at, playlists, albums, liked, likedTotal }
+async function spApiHome() {
+  if (spApiCache && Date.now() - spApiCache.at < 5 * 60000) return spApiCache;
+  const me = spAcc() || {};
+  const [pl, al, lk] = await Promise.all([
+    spPaged('me/playlists?limit=50', (j) => spotify.apiPlaylists(j, me.id), 300).catch((e) => { if (e.message === 'signed-out') throw e; console.warn('Spotify playlists:', e.message); return { items: [] }; }),
+    spPaged('me/albums?limit=50', spotify.apiAlbums, 300).catch((e) => { if (e.message === 'signed-out') throw e; console.warn('Spotify albums:', e.message); return { items: [] }; }),
+    spApi('me/tracks?limit=50').then((j) => ({ items: spotify.savedTracks(j), total: j.total })).catch((e) => { if (e.message === 'signed-out') throw e; console.warn('Spotify liked:', e.message); return { items: [] }; }),
+  ]);
+  spApiCache = { at: Date.now(), connected: true, playlists: pl.items, albums: al.items, liked: spRemember(lk.items), likedTotal: lk.total || null };
+  for (const a of al.items) if (a.songs) spRemember(a.songs);
+  return spApiCache;
+}
+ipcMain.handle('spotify-home', async () => {
+  const acc = spAccountInfo();
+  if (!acc.signedIn) throw new Error('signed-out');
+  let api = acc.api ? await spApiHome() : null;
+  // The first time, read now; after that, what was read last, and again in the background when it's
+  // a few hours old (your mixes change every day).
+  let w = spWeb();
+  if (acc.web.on && !w.libraryAt) { try { await spRead('library'); } catch (e) { if (e.message === 'signed-out' && !acc.api) throw e; } w = spWeb(); }
+  else if (acc.web.on && Date.now() - w.libraryAt > 6 * 3600 * 1000) spRead('library').catch(() => {});
+  for (const v of Object.values((w.tracks) || {})) spRemember(v.items);
+  // Signed in on the web, but its page brought no library (Spotify changes its page now and then): the
+  // same through the Web API with the web player's token. (A read first, if there's no token yet.)
+  if (!api && acc.web.on && !(w.lists && Object.keys(w.lists).length)) {
+    if (!spWebAuth || Date.now() - spWebAuth.at > 40 * 60000) await spRead('library').catch(() => {});
+    api = await spTokenHome().catch(() => null);
+  }
+  return { account: spAccountInfo(), sections: spotify.homeSections(api, w) };
+});
+// A playlist's, album's or Liked Songs' songs: the Web API (your own playlists; Spotify doesn't give
+// apps other people's), the web player's reading of it, else its public page (embed).
+async function spEmbed(ref) {
+  const html = await slskInputDeps.fetchText(`https://open.spotify.com/embed/${ref.type}/${ref.id}`);
+  const m = drm.parseSpotify(html, ref.type);
+  return (m.tracks || []).map((t) => {
+    const artists = String(t.artists || t.artist || '').split(/,\s*/).filter(Boolean);
+    return { url: t.id ? spotify.urlOf('track', t.id) : `https://open.spotify.com/search/${encodeURIComponent(`${artists[0] || ''} ${t.title}`.trim())}`,
+      title: t.title, artist: artists.join(', '), artistLinks: artists.map((name) => ({ name })), album: ref.type === 'album' ? m.title : null,
+      thumbnail: ref.type === 'album' ? m.thumbnail : null, duration: t.duration };
+  });
+}
+// Searching Spotify (the Spotify tab's search box): songs, albums and playlists, through the Web API
+// (Spotify only lets apps search with a sign-in of their own: connect it with your Client ID). Songs
+// play from your own copy, else the same song from YouTube Music, as everywhere else.
+ipcMain.handle('spotify-search', async (_e, q) => {
+  const query = String(q || '').trim().slice(0, 200);
+  if (!query) return { sections: [] };
+  const acc = spAccountInfo();
+  if (!acc.api) throw new Error('Searching Spotify needs its Web API: add your own Client ID in the Spotify tab’s settings (“Optional: your own Client ID”). Until then, search YouTube Music.');
+  const j = await spApi(`search?${new URLSearchParams({ q: query, type: 'track,album,playlist', limit: '20' })}`);
+  const r = spotify.searchSections(j, (spAcc() || {}).id);
+  for (const sec of r.sections) if (sec.kind === 'songs') spRemember(sec.items);
+  return r;
+});
+const spFresh = (v, ms) => !!(v && v.complete && Date.now() - (v.at || 0) < ms);
+ipcMain.handle('spotify-tracks', (_e, url) => spTracks(url));
+// (Also for Spotify links in the Music Downloader: every song, not just the first 100 its public page lists.)
+async function spTracks(url) {
+  const ref = spotify.parseRef(url);
+  if (!ref) throw new Error('Not a Spotify list.');
+  const acc = spAccountInfo();
+  const web = () => spWeb().tracks || {};
+  const key = ref.type === 'liked' ? 'liked' : `spotify:${ref.type}:${ref.id}`;
+  if (ref.type === 'liked') {
+    if (acc.api) { try { return spRemember((await spPaged('me/tracks?limit=50', spotify.savedTracks, 10000)).items); } catch (e) { if (e.message === 'signed-out') throw e; console.warn('Spotify liked:', e.message); } }
+    if (acc.web.on && !spFresh(web().liked, 1800000)) await spRead('liked').catch(() => {});
+    const got = (web().liked && web().liked.items) || [];
+    // The page brought nothing (or not all of them): through the Web API with the web player's token.
+    if (acc.web.on && (!got.length || (web().liked.total && got.length < web().liked.total))) {
+      try { const r = await spWebPaged('me/tracks?limit=50', spotify.savedTracks, 10000); if (r.items.length > got.length) return spRemember(r.items); } catch (e) { console.warn('Spotify liked (web player token):', e.message); }
+    }
+    return spRemember(got);
+  }
+  if (ref.type === 'album') {
+    const kept = spApiCache && spApiCache.albums.find((a) => a.url === spotify.urlOf('album', ref.id));
+    if (kept && kept.songs) return kept.songs;
+    if (acc.api) {
+      try {
+        const a = await spApi(`albums/${ref.id}`);
+        const more = a.tracks && a.tracks.next ? (await spPaged(a.tracks.next, (j) => spotify.albumTracks(j, { name: a.name, images: a.images }), 1000)).items : [];
+        return spRemember([...spotify.albumTracks(a.tracks, { name: a.name, images: a.images }), ...more]);
+      } catch (e) { if (e.message === 'signed-out') throw e; }
+    }
+    if (acc.web.on && !spFresh(web()[key], 86400000)) await spRead(key).catch(() => {});
+    if (web()[key] && web()[key].items.length) return spRemember(web()[key].items);
+    let em = [];
+    try { em = await spEmbed(ref); } catch { em = []; }
+    if (em.length >= 95) {
+      if (!acc.web.on) await spRead(key).catch(() => {});
+      if (web()[key] && web()[key].items.length > em.length) return spRemember(web()[key].items);
+      const viaToken = await spWebTokenTracks(ref);
+      if (viaToken.length > em.length) return spRemember(viaToken);
+    }
+    return spRemember(em.length ? em : (web()[key] && web()[key].items) || []);
+  }
+  // A playlist.
+  if (acc.api) {
+    try {
+      const r = await spPaged(`playlists/${ref.id}/items?limit=100`, spotify.playlistItems, 10000);
+      if (r.items.length) return spRemember(r.items);
+    } catch (e) { if (e.message === 'signed-out') throw e; /* not yours: Spotify doesn't give its songs to apps */ }
+  }
+  // Read from the web player (whole, the way you'd see it); a mix again when it's half a day old.
+  if (acc.web.on) {
+    if (!spFresh(web()[key], spotify.isSpotifyMade(ref.id) ? 12 * 3600000 : 3600000)) await spRead(key).catch(() => {});
+    if (web()[key] && web()[key].items.length) return spRemember(web()[key].items);
+  }
+  let embed = [];
+  try { embed = await spEmbed(ref); } catch { embed = []; }
+  // The public page lists 100 at most: a longer playlist is read from the web player (no sign-in needed
+  // for a public one), and if its page didn't bring the list, through the Web API with its token.
+  if (embed.length >= 95) {
+    if (!acc.web.on) await spRead(key).catch((e) => console.warn('Spotify (not signed in):', e.message));
+    if (web()[key] && web()[key].items.length > embed.length) return spRemember(web()[key].items);
+    const viaToken = await spWebTokenTracks(ref);
+    if (viaToken.length > embed.length) return spRemember(viaToken);
+  }
+  return spRemember(embed.length ? embed : ((web()[key] && web()[key].items) || []));
+}
+
+// Playing a Spotify song: the same song from YouTube Music (your own copy plays first, in Player mode).
+const isSpotifyUrl = (u) => /^https:\/\/open\.spotify\.com\//.test(String(u || ''));
+let spMatches = null, spMatchSave = null;
+function spMatchesRead() { if (!spMatches) { try { spMatches = new Map(Object.entries(JSON.parse(fs.readFileSync(spMatchFile(), 'utf8')) || {})); } catch { spMatches = new Map(); } } return spMatches; }
+function spMatchKeep(url, row) {
+  const m = spMatchesRead();
+  m.set(url, row);
+  while (m.size > 20000) m.delete(m.keys().next().value);
+  clearTimeout(spMatchSave);
+  spMatchSave = setTimeout(() => { try { fs.writeFileSync(spMatchFile(), JSON.stringify(Object.fromEntries(m))); } catch { /* not kept */ } }, 3000);
+}
+const spMissed = new Map(); // link → when (not looked for again for an hour)
+async function spSwap(url, meta = {}) {
+  if (drmSwap.has(url)) return drmSwap.get(url);
+  const kept = spMatchesRead().get(url);
+  if (kept) { const s = { ...kept, why: 'spotify' }; drmSwap.set(url, s); return s; }
+  if (spMissed.has(url) && Date.now() - spMissed.get(url) < 3600000) return null;
+  const m = meta && meta.title ? meta : spMeta.get(url) || {};
+  if (!m.title) return null;
+  const artist = String(m.artist || '').split(/\s*,\s*/)[0] || null;
+  const row = await findSong({ kind: 'track', title: m.title, artist, duration: Number(m.duration) || null });
+  if (!row) { spMissed.set(url, Date.now()); return null; }
+  spMatchKeep(url, row);
+  const s = { ...row, why: 'spotify' };
+  drmSwap.set(url, s);
+  return s;
+}
+
+// ---------- Related (Player → beside the song: YouTube Music's Related tab, for any song) ----------
+// A YouTube song as it is; anything else (your files, SoundCloud, your server) found on YouTube Music by
+// artist and title first. → { sections, matched: { title, artist } | null, notFound }
+const relatedCache = new Map();
+ipcMain.handle('ytm-related', async (_e, song = {}) => {
+  let vid = ytVideoId(song.url), matched = null;
+  const key = vid || `${String(song.artist || '').toLowerCase()}|${String(song.title || '').toLowerCase()}`;
+  if (relatedCache.has(key)) return relatedCache.get(key);
+  const job = (async () => {
+    if (!vid) {
+      if (!song.title) return { sections: [], notFound: true };
+      const row = await findOnYtm({ kind: 'track', title: String(song.title), artist: song.artist ? String(song.artist) : null, duration: Number(song.duration) || null }).catch(() => null);
+      vid = row ? ytVideoId(row.url) : null;
+      if (!vid) return { sections: [], notFound: true };
+      matched = { title: row.title, artist: row.artist };
+    }
+    const nx = ytmusic.nextRequest(vid);
+    const r1 = await net.fetch(nx.url, { ...nx.init, signal: AbortSignal.timeout(15000) });
+    if (!r1.ok) throw new Error(`YouTube Music answered ${r1.status}.`);
+    const id = ytmusic.relatedBrowseId(await r1.json());
+    if (!id) return { sections: [], matched };
+    const br = ytmusic.browseRequest(id);
+    const r2 = await net.fetch(br.url, { ...br.init, signal: AbortSignal.timeout(15000) });
+    if (!r2.ok) throw new Error(`YouTube Music answered ${r2.status}.`);
+    return { sections: ytmusic.parseRelated(await r2.json()), matched, videoId: vid };
+  })();
+  relatedCache.set(key, job);
+  try { const out = await job; relatedCache.set(key, out); if (relatedCache.size > 100) relatedCache.delete(relatedCache.keys().next().value); return out; } catch (e) { relatedCache.delete(key); throw e; }
+});
+
+// ---------- Comments (Player → beside the song; read only) ----------
+// The song's comments: SoundCloud's first, else YouTube's (a YouTube song as it is, anything else
+// found on YouTube Music first).
+// An audio track's comments are usually off, so its music video (YouTube Music's Song / Video switch)
+// is tried first. SoundCloud's are looked for before YouTube's (timed: each at a moment in the track). { token } → the
+// next page (or a comment's replies, or another sort; "sc:…" a SoundCloud page).
+// → { source, videoId?, comments, next, total?, sorts? } or { disabled, message } or { notFound }.
+const ytcomments = require('./downloader/ytcomments');
+const commentsFirst = new Map();
+async function ytJson(req) {
+  const r = await net.fetch(req.url, { ...req.init, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error(`YouTube answered ${r.status}.`);
+  return r.json();
+}
+// SoundCloud's comments for the song (its own, for a SoundCloud song; else found by artist and title).
+// → { source: 'soundcloud', trackUrl, trackDuration, comments, next } or null.
+async function scComments(arg) {
+  let track = null;
+  if (isSoundCloud(arg.url)) {
+    const t = await soundcloudJson((id) => soundcloud.resolveUrl(String(arg.url).split('?')[0], id)).catch(() => null);
+    if (t && t.kind === 'track') track = { id: t.id, url: t.permalink_url, duration: Math.round((t.full_duration || t.duration || 0) / 1000) || null };
+  }
+  if (!track && arg.title) {
+    const split = better.splitTitle(String(arg.title), arg.artist || null);
+    const rows = await soundcloudSearch(`${split.artist ? `${split.artist} ` : ''}${split.title}`, 'songs').catch(() => []);
+    const row = better.pickMatch(rows, { kind: 'track', title: String(arg.title), artist: arg.artist ? String(arg.artist) : null });
+    if (row && row.id) track = { id: row.id, url: row.url, duration: row.duration || null };
+  }
+  if (!track) return null;
+  const page = soundcloud.parseComments(await soundcloudJson((id) => soundcloud.commentsUrl(track.id, id)));
+  return page.comments.length ? { source: 'soundcloud', trackUrl: track.url, trackDuration: track.duration, ...page } : null;
+}
+ipcMain.handle('yt-comments', async (_e, arg = {}) => {
+  if (arg.token && String(arg.token).startsWith('sc:')) {
+    const href = String(arg.token).slice(3);
+    const json = await soundcloudJson((id) => { const u = soundcloud.nextCommentsUrl(href, id); if (!u) throw new Error('Not a SoundCloud comments page.'); return u; });
+    return { source: 'soundcloud', ...soundcloud.parseComments(json) };
+  }
+  if (arg.token) return ytcomments.parsePage(await ytJson(ytcomments.nextRequest({ continuation: String(arg.token) })));
+  const key = `${String(arg.url || '')}|${String(arg.artist || '').toLowerCase()}|${String(arg.title || '').toLowerCase()}`;
+  const hit = commentsFirst.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.out;
+  // SoundCloud first; fewer than 8 there (or not on SoundCloud): YouTube's — unless YouTube has
+  // none, then SoundCloud's few after all.
+  let out = await scComments(arg).catch((e) => { console.warn('SoundCloud comments:', e.message); return null; });
+  if (!out || out.comments.length < 8) {
+    let yt = null;
+    try { yt = await ytCommentsFirst(arg); } catch (e) { if (!out) throw e; }
+    if (!out || (yt && yt.comments && yt.comments.length)) out = yt;
+  }
+  commentsFirst.set(key, { at: Date.now(), out });
+  if (commentsFirst.size > 60) commentsFirst.delete(commentsFirst.keys().next().value);
+  return out;
+});
+async function ytCommentsFirst(arg) {
+  let vid = ytVideoId(arg.url);
+  if (!vid) {
+    if (!arg.title) return { notFound: true };
+    const row = await findOnYtm({ kind: 'track', title: String(arg.title), artist: arg.artist ? String(arg.artist) : null, duration: Number(arg.duration) || null }).catch(() => null);
+    vid = row ? ytVideoId(row.url) : null;
+    if (!vid) return { notFound: true };
+  }
+  let tries = [vid];
+  try {
+    const mv = ytcomments.musicVideoFor(await ytJson(ytmusic.nextRequest(vid)), vid);
+    if (mv.videoId && mv.videoId !== vid) tries = mv.isAudioTrack ? [mv.videoId, vid] : [vid, mv.videoId];
+  } catch { /* just this one */ }
+  let out = null;
+  for (const id of tries) {
+    const first = ytcomments.firstToken(await ytJson(ytcomments.nextRequest({ videoId: id })));
+    if (!first.token) { out = out || { disabled: true, message: first.message, videoId: id }; continue; }
+    out = { source: 'youtube', videoId: id, ...ytcomments.parsePage(await ytJson(ytcomments.nextRequest({ continuation: first.token, videoId: id }))) };
+    if (out.comments.length) break;
+  }
+  return out;
+}
 
 // A SoundCloud track that's DRM-protected (SoundCloud Go+ only) → the same song on YouTube Music.
 ipcMain.handle('mu-find-ytm', async (_e, want = {}) => {
-  try { return ytmRow(await findOnYtm({ kind: want.kind === 'album' ? 'album' : 'track', title: want.title, artist: want.artist, duration: Number(want.duration) || null, count: Number(want.count) || null })); } catch (e) {
+  try { return await (want.ytmOnly ? (w) => findOnYtm(w).then(ytmRow) : findSong)({ kind: want.kind === 'album' ? 'album' : 'track', title: want.title, artist: want.artist, duration: Number(want.duration) || null, count: Number(want.count) || null }, { soundcloud: want.soundcloud !== false }); } catch (e) {
     console.warn('YouTube Music lookup failed:', e.message);
     return null;
   }
@@ -2023,11 +7293,695 @@ ipcMain.handle('trim-scrub-audio', async (_e, file) => {
   const data = await trimRun('scrub', FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-i', f, '-map', '0:a:0', '-ac', '1', '-ar', String(rate), '-f', 's16le', '-'], { binary: true });
   return { rate, data };
 });
-// This frame as a PNG next to the file.
+// ---------- Audio Tools: key & BPM ----------
+// The audio as mono 32-bit float at 22,050 Hz (enough for key and tempo), at most 10 minutes from the
+// middle of long files, analysed by analyzer.js in a worker thread so the app stays responsive.
+// With drops: also where the song's drops are (drop-detect.js: the kick and bass back after a breakdown),
+// on the tempo's beat grid.
+let analyzerSrc = null, dropSrc = null;
+function runAnalyzer(samples, rate, { drops = false } = {}) {
+  if (!analyzerSrc) analyzerSrc = fs.readFileSync(path.join(__dirname, 'analyzer.js'), 'utf8');
+  if (drops && !dropSrc) dropSrc = fs.readFileSync(path.join(__dirname, 'drop-detect.js'), 'utf8');
+  const { Worker } = require('worker_threads');
+  const mod = (src) => `(function () { const module = { exports: {} }; ${src}\n; return module.exports; })()`;
+  return new Promise((resolve, reject) => {
+    const w = new Worker(`const A = ${mod(analyzerSrc)};
+const Dd = ${drops ? mod(dropSrc) : 'null'};
+const { parentPort, workerData } = require('worker_threads');
+const x = new Float32Array(workerData.buf), r = A.analyze(x, workerData.rate);
+if (Dd) { try { const t = r.tempo || {}; r.drops = Dd.findDrops(x, workerData.rate, t.bpm || 0, t.offset || 0); } catch { r.drops = []; } }
+parentPort.postMessage(r);`, { eval: true, workerData: { buf: samples.buffer, rate }, transferList: [samples.buffer] });
+    w.once('message', (r) => { resolve(r); w.terminate(); });
+    w.once('error', reject);
+  });
+}
+ipcMain.handle('ed-analyze', async (_e, file) => {
+  const f = trimFile(file);
+  const { duration, tracks } = await probeMedia(f);
+  if (!tracks.some((t) => t.type === 'audio')) throw new Error('This file has no audio.');
+  const span = 600;
+  const start = duration > span ? Math.max(0, (duration - span) / 2) : 0;
+  const raw = await trimRun('ed', FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', ...(start ? ['-ss', String(start)] : []), '-i', f,
+    '-t', String(span), '-map', '0:a:0', '-ac', '1', '-ar', '22050', '-f', 'f32le', '-'], { binary: true });
+  const samples = new Float32Array(raw.length >> 2);
+  Buffer.from(samples.buffer).set(raw.subarray(0, samples.length * 4));
+  if (samples.length < 22050 * 4) throw new Error('This is too short to tell (under 4 seconds).');
+  const r = await runAnalyzer(samples, 22050);
+  // The beat grid's first beat, in the file's own time.
+  if (r.tempo) r.tempo.offset += start;
+  return { ...r, duration: duration || samples.length / 22050, name: path.basename(f) };
+});
+// ---------- Player: DJ mode (tempo, first beat, key, where the sound starts and stops) ----------
+// The whole song (up to 15 minutes) as mono 22,050 Hz float, through the same analyzer as the Audio
+// Tools, in a worker; one song at a time; kept in userData/dj by file, size and date.
+const DJ_VER = 3; // 3: the drops
+let djChain = Promise.resolve();
+const djJobs = new Map();
+function soundSpan(x, rate) {
+  const hop = Math.round(rate * 0.05), n = Math.floor(x.length / hop);
+  const rms = new Float32Array(n);
+  let peak = 0;
+  for (let f = 0; f < n; f++) {
+    let e = 0;
+    for (let i = f * hop, end = i + hop; i < end; i++) e += x[i] * x[i];
+    rms[f] = Math.sqrt(e / hop);
+    if (rms[f] > peak) peak = rms[f];
+  }
+  const thr = Math.max(0.002, peak * 0.03); // 30 dB under the loudest part
+  let a = 0, b = n - 1;
+  while (a < n && rms[a] < thr) a++;
+  while (b > a && rms[b] < thr) b--;
+  return { start: (a * hop) / rate, end: ((b + 1) * hop) / rate };
+}
+// Loudness every half second, in dB: all of it, and the bass (under about 150 Hz, where the kick and
+// bass line are). DJ mode finds where a song's main part starts and ends from these.
+function loudness(x, rate) {
+  const hop = Math.round(rate / 2), n = Math.floor(x.length / hop), k = 1 - Math.exp((-2 * Math.PI * 150) / rate);
+  const env = new Array(n), low = new Array(n);
+  let lp = 0;
+  const db = (e) => Math.round(Math.max(-90, 10 * Math.log10(e / hop + 1e-12)) * 10) / 10;
+  for (let f = 0; f < n; f++) {
+    let e = 0, eb = 0;
+    for (let i = f * hop, end = i + hop; i < end; i++) { const v = x[i]; lp += k * (v - lp); e += v * v; eb += lp * lp; }
+    env[f] = db(e);
+    low[f] = db(eb);
+  }
+  return { env, low };
+}
+const djCacheFile = (cacheKey) => path.join(app.getPath('userData'), 'dj', `${crypto.createHash('sha1').update(`dj${DJ_VER}|${cacheKey}`).digest('hex').slice(0, 20)}.json`);
+function djAnalyze(file, cacheKey) {
+  const out = djCacheFile(cacheKey);
+  try { return Promise.resolve(JSON.parse(fs.readFileSync(out, 'utf8'))); } catch { /* not yet */ }
+  if (djJobs.has(out)) return djJobs.get(out);
+  const job = (djChain = djChain.catch(() => {}).then(async () => {
+    const rate = 22050;
+    const raw = await trimRun(`dj${out}`, FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-i', file, '-t', '900', '-map', '0:a:0', '-ac', '1', '-ar', String(rate), '-f', 'f32le', '-'], { binary: true });
+    const x = new Float32Array(raw.length >> 2);
+    Buffer.from(x.buffer).set(raw.subarray(0, x.length * 4));
+    if (x.length < rate * 8) throw new Error('Too short to mix.');
+    const span = soundSpan(x, rate), duration = x.length / rate, loud = loudness(x, rate);
+    const r = await runAnalyzer(x, rate, { drops: true });
+    const t = r.tempo || {}, k = r.key || {};
+    const res = { v: DJ_VER, bpm: t.bpm || 0, offset: t.offset || 0, conf: t.confidence || 0, key: k.name || '', camelot: k.camelot || '', keyConf: k.confidence || 0, start: span.start, end: span.end, duration, env: loud.env, low: loud.low, drops: Array.isArray(r.drops) ? r.drops : [] };
+    try { fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, JSON.stringify(res)); } catch { /* not kept */ }
+    return res;
+  })).finally(() => djJobs.delete(out));
+  djJobs.set(out, job);
+  return job;
+}
+// A streamed song, once it's whole on this PC (cached, or downloaded first): kept by its stream key.
+// ---------- Your listening history, for Hopped {year} (hopped.js) ----------
+// A line per song you listened to for 30 seconds or more: <userData>/history/<year>.jsonl. Only on this PC.
+const hopped = require('./hopped');
+const histDir = () => path.join(app.getPath('userData'), 'history');
+const histFile = (y) => path.join(histDir(), `${y}.jsonl`);
+function histRead(y) {
+  let text = '';
+  try { text = fs.readFileSync(histFile(y), 'utf8'); } catch { return []; }
+  const out = [];
+  for (const line of text.split('\n')) { if (!line) continue; try { out.push(JSON.parse(line)); } catch { /* a torn line */ } }
+  return out;
+}
+function histYears() {
+  try { return fs.readdirSync(histDir()).map((n) => /^(\d{4})\.jsonl$/.exec(n)).filter(Boolean).map((m) => Number(m[1])).sort((a, b) => b - a); } catch { return []; }
+}
+ipcMain.handle('hist-add', (_e, entries) => {
+  const list = (Array.isArray(entries) ? entries : [entries]).map(hopped.clean).filter(Boolean).slice(0, 5000);
+  if (!list.length) return 0;
+  fs.mkdirSync(histDir(), { recursive: true });
+  const byYear = new Map();
+  for (const e of list) { const y = new Date(e.t).getFullYear(); if (!byYear.has(y)) byYear.set(y, []); byYear.get(y).push(JSON.stringify(e)); }
+  for (const [y, lines] of byYear) fs.appendFileSync(histFile(y), `${lines.join('\n')}\n`);
+  return list.length;
+});
+// Song info (Player → right-click a song → Song info): Last.fm's page for it (your own API key; with your
+// username, your plays and whether you loved it) and how often you've played it in Nabbit (your
+// history, every year): { lf, hist: { plays, secs, first, last } }.
+ipcMain.handle('song-info', async (_e, o = {}) => {
+  const artist = String(o.artist || '').trim().slice(0, 300), title = String(o.title || '').trim().slice(0, 300);
+  if (!title) throw new Error('No song.');
+  const want = lfsync.songKey(artist, title);
+  let plays = 0, secs = 0, first = 0, last = 0;
+  // (lfOnly: just Last.fm's page, for its tags: Nabbit's dance.)
+  if (!o.lfOnly) for (const y of histYears()) for (const e of histRead(y)) {
+    if (lfsync.songKey(e.artist, e.title) !== want) continue;
+    plays++; secs += e.s || 0;
+    if (!first || e.t < first) first = e.t;
+    if (e.t > last) last = e.t;
+  }
+  let lf = null;
+  const s = readSettings();
+  if (s.lastfmKey) {
+    lf = await cached(`songinfo|${want}`, 30 * 60000, async () => {
+      const q = new URLSearchParams({ method: 'track.getinfo', artist, track: title, autocorrect: '1', api_key: s.lastfmKey, format: 'json' });
+      if (s.lastfmUser) q.set('username', s.lastfmUser);
+      const res = await net.fetch(`https://ws.audioscrobbler.com/2.0/?${q}`, { headers: { 'User-Agent': 'Nabbit' }, signal: AbortSignal.timeout(10000) });
+      return res.ok ? require('./lastfm').parseLastfmTrack(await res.json()) : null;
+    }).catch(() => null);
+  }
+  return { lf, hist: { plays, secs, first, last }, lastfmKey: !!s.lastfmKey };
+});
+// Charts (charts.js): your top songs, artists and albums for a year (month null) or a month of it, with
+// how each moved since the period before; source 'lastfm': from your Last.fm history (Last.fm stats).
+ipcMain.handle('hist-charts', (_e, year, month = null, source = 'nabbit') => {
+  const charts = require('./charts');
+  const y = Number(year) || new Date().getFullYear(), m = month == null || month === '' ? null : Math.max(0, Math.min(11, Number(month) || 0));
+  let read;
+  if (source === 'lastfm') {
+    const st = lfsLoad(lfsUser());
+    const len = new Map();
+    for (const t of Object.values(libLoad().tracks)) if (t.duration) len.set(`${String(t.artist).toLowerCase()}|${String(t.title).toLowerCase()}`, t.duration);
+    read = (yy) => (st && st.rows.length ? lfs.hoppedEntries(st, yy, (a, t) => len.get(`${a.toLowerCase()}|${t.toLowerCase()}`) || 0) : []);
+  } else read = (yy) => histRead(yy);
+  const prev = charts.previous(y, m);
+  const now = charts.inMonth(read(y), m), before = charts.inMonth(prev.year === y ? read(y) : read(prev.year), prev.month);
+  return { ...charts.chart(now, before, { year: y, month: m }), source };
+});
+ipcMain.handle('hist-years', (_e, source) => (source === 'lastfm' ? lfsYears() : histYears()));
+// The recap for a year (artists heard in earlier years count as not new). source 'lastfm': from your
+// Last.fm scrobbles (Player → Last.fm stats keeps them), song lengths from your library where known.
+ipcMain.handle('hist-recap', (_e, year, source) => {
+  if (source === 'lastfm') return lfsRecap(Number(year) || new Date().getFullYear());
+  const y = Number(year) || new Date().getFullYear();
+  const before = new Set();
+  for (const py of histYears()) if (py < y) for (const e of histRead(py)) { const n = hopped.firstArtist(e.artist).toLowerCase(); if (n) before.add(n); }
+  return hopped.recap(histRead(y), { year: y, before });
+});
+
+// ---------- Last.fm stats (Player → Last.fm stats; lastfm-stats.js) ----------
+// Your whole scrobble history (or anyone's public one), fetched with user.getRecentTracks and your own
+// API key, kept in <userData>/lastfm/<user>.json; later syncs only fetch what's new.
+const lfs = require('./lastfm-stats');
+const lfsDir = () => path.join(app.getPath('userData'), 'lastfm');
+const lfsSafe = (u) => String(u || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+const lfsStores = new Map();
+let lfsJob = null; // { user, fetched, total, phase, cancel }
+function lfsUser(u) { const x = lfsSafe(u); if (x) return x; const s = readSettings(); return dec(s.lastfmSk) ? lfsSafe(s.lastfmUser) : lfsSafe(s.lfsUser); }
+function lfsLoad(user) {
+  user = lfsSafe(user);
+  if (!user) return null;
+  if (lfsStores.has(user)) return lfsStores.get(user);
+  let st;
+  try { st = JSON.parse(fs.readFileSync(path.join(lfsDir(), `${user}.json`), 'utf8')); } catch { st = null; }
+  if (!st || st.v !== 1) st = lfs.emptyStore(user);
+  lfsStores.set(user, st);
+  return st;
+}
+function lfsSave(st) { try { fs.mkdirSync(lfsDir(), { recursive: true }); fs.writeFileSync(path.join(lfsDir(), `${st.user}.json`), JSON.stringify(lfs.toSave(st))); } catch (e) { console.warn('Last.fm stats not saved:', e.message); } }
+function lfsInfo(user) {
+  const st = lfsLoad(user);
+  return { user: st ? st.user : '', hasKey: !!readSettings().lastfmKey, signedInAs: dec(readSettings().lastfmSk) ? readSettings().lastfmUser || '' : '',
+    scrobbles: st ? st.rows.length : 0, oldest: st && st.oldest ? st.oldest * 1000 : null, newest: st && st.newest ? st.newest * 1000 : null, complete: !!(st && st.done), total: st ? st.total : 0,
+    syncing: lfsJob && lfsJob.user === (st && st.user) ? { fetched: lfsJob.fetched, total: lfsJob.total, phase: lfsJob.phase } : null };
+}
+ipcMain.handle('lfs-info', (_e, user) => lfsInfo(lfsUser(user)));
+async function lfsPage(user, params) {
+  const key = readSettings().lastfmKey;
+  const q = new URLSearchParams({ method: 'user.getrecenttracks', user, limit: '200', api_key: key, format: 'json', ...params });
+  for (let attempt = 0; ; attempt++) {
+    const res = await net.fetch(`https://ws.audioscrobbler.com/2.0/?${q}`, { headers: { 'User-Agent': 'Nabbit' }, signal: AbortSignal.timeout(30000) }).catch((e) => ({ ok: false, status: 0, err: e }));
+    let j = null;
+    try { j = res.json ? await res.json() : null; } catch { j = null; }
+    if (j && j.error) {
+      if (j.error === 6) throw new Error(`There's no Last.fm user called ${user}.`);
+      if (j.error === 17) throw new Error(`${user}'s listening history is private on Last.fm.`);
+      if (j.error === 10 || j.error === 26) throw new Error('Last.fm didn’t accept your API key (Settings → Last.fm).');
+    }
+    if (j && j.recenttracks) return lfs.parseRecent(j);
+    if (attempt >= 4) throw new Error(`Last.fm isn't answering (${res.status || 'no connection'}). Try again in a while.`);
+    await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+  }
+}
+// Fetches what's new, then (the first time) the rest of the history, oldest last. Progress: 'lfs-progress'.
+ipcMain.handle('lfs-sync', async (_e, user) => {
+  user = lfsUser(user);
+  if (!user) throw new Error('Sign in to Last.fm (Settings → Last.fm), or type a Last.fm user name.');
+  if (!readSettings().lastfmKey) throw new Error('Add your Last.fm API key first (Settings → Last.fm).');
+  if (lfsJob) { if (lfsJob.user === user) return lfsInfo(user); throw new Error(`Already fetching ${lfsJob.user}'s scrobbles.`); }
+  if (!dec(readSettings().lastfmSk) || lfsSafe(readSettings().lastfmUser) !== user) writeSettings({ lfsUser: user });
+  const st = lfsLoad(user);
+  const job = lfsJob = { user, fetched: 0, total: 0, phase: 'new', cancel: false };
+  const tell = () => send('lfs-progress', lfsInfo(user));
+  const pause = () => new Promise((r) => setTimeout(r, 220)); // about four requests a second
+  try {
+    // 1. Newer than what's kept (all of it, the first time: newest first).
+    const from = st.newest ? st.newest + 1 : null;
+    let page = 1, pages = 1, unsaved = 0;
+    const to0 = Math.floor(Date.now() / 1000);
+    do {
+      if (job.cancel) break;
+      const r = await lfsPage(user, { page: String(page), to: String(to0), ...(from ? { from: String(from) } : {}) });
+      pages = r.pages; job.total = Math.max(job.total, r.total); if (!from) st.total = r.total;
+      job.fetched += lfs.addRows(st, r.rows);
+      if (++unsaved >= 10) { lfsSave(st); unsaved = 0; }
+      tell();
+      page++;
+      await pause();
+    } while (page <= pages);
+    if (!from && !job.cancel) st.done = true;
+    // 2. An earlier fetch that stopped part-way: the older rest.
+    if (!st.done && !job.cancel && st.oldest) {
+      job.phase = 'older';
+      page = 1; pages = 1;
+      const to = st.oldest - 1;
+      do {
+        if (job.cancel) break;
+        const r = await lfsPage(user, { page: String(page), to: String(to) });
+        pages = r.pages;
+        job.fetched += lfs.addRows(st, r.rows);
+        if (++unsaved >= 10) { lfsSave(st); unsaved = 0; }
+        tell();
+        page++;
+        await pause();
+      } while (page <= pages);
+      if (!job.cancel) st.done = true;
+    }
+    lfsSave(st);
+  } finally { lfsJob = null; tell(); }
+  return lfsInfo(user);
+});
+ipcMain.handle('lfs-cancel', () => { if (lfsJob) lfsJob.cancel = true; return true; });
+ipcMain.handle('lfs-stats', (_e, user, range = {}) => {
+  const st = lfsLoad(lfsUser(user));
+  if (!st || !st.rows.length) return { empty: true, scrobbles: 0 };
+  const from = Number.isFinite(range.from) ? range.from : null, to = Number.isFinite(range.to) ? range.to : null;
+  return lfs.stats(st, { from, to });
+});
+ipcMain.handle('lfs-forget', (_e, user) => { user = lfsUser(user); lfsStores.delete(user); try { fs.rmSync(path.join(lfsDir(), `${user}.json`), { force: true }); } catch { /* gone */ } return lfsInfo(user); });
+
+// ---------- Last.fm and your library in step (lastfm-sync.js) ----------
+// Plays: how often you've played each song (and when last), from the history Last.fm stats keeps; your
+// plays in Nabbit go into it as they're scrobbled, and what's new on Last.fm is fetched every half hour.
+// Loves: both ways, every 20 minutes (and when you sign in or switch it on).
+const lfsync = require('./lastfm-sync');
+let lfPlaysCache = { user: '', n: -1, ix: null };
+function lfPlays() {
+  const user = lfsUser();
+  const st = user ? lfsLoad(user) : null;
+  if (!st || !st.rows.length) return null;
+  if (lfPlaysCache.user !== user || lfPlaysCache.n !== st.rows.length) lfPlaysCache = { user, n: st.rows.length, ix: lfsync.playIndex(st) };
+  return lfPlaysCache.ix;
+}
+let lfsSaveTimer = null;
+function lfsAddPlay(t, ts) {
+  try {
+    const user = lfsUser();
+    if (!user || !t || !t.artist || !t.title || !ts) return;
+    const st = lfsLoad(user);
+    if (!st.rows.length) return; // no history kept yet (Player → Last.fm stats fetches it)
+    const artist = String(t.artist || t.albumArtist).split(/\s*;\s*/)[0].trim();
+    if (!lfs.addRows(st, [{ t: Math.floor(ts), artist, album: t.album || '', track: t.title, image: '' }])) return;
+    clearTimeout(lfsSaveTimer);
+    lfsSaveTimer = setTimeout(() => { lfsSave(st); send('lib-changed'); }, 3000);
+  } catch { /* stats later */ }
+}
+// The song playing (a streamed one too): your plays of it.
+ipcMain.handle('lastfm-plays-of', (_e, artist, title) => {
+  const ix = lfPlays();
+  const p = ix ? ix.get(lfsync.songKey(artist, title)) : null;
+  return p ? { plays: p.n, last: p.last } : null;
+});
+// What's new in your Last.fm history (only once it's been fetched in full, so this stays light).
+async function lfsCatchUp() {
+  const user = lfsUser();
+  if (!user || !readSettings().lastfmKey || lfsJob) return;
+  const st = lfsLoad(user);
+  if (!st.rows.length || !st.done) return;
+  const from = st.newest + 1, to = Math.floor(Date.now() / 1000);
+  let added = 0;
+  for (let page = 1, pages = 1; page <= pages && page <= 20; page++) {
+    const r = await lfsPage(user, { page: String(page), from: String(from), to: String(to) });
+    pages = r.pages;
+    added += lfs.addRows(st, r.rows);
+  }
+  if (added) { lfsSave(st); send('lib-changed'); }
+}
+let lfLoveInfo = null; // { at, loved, unloved, sent, err }
+let lfLoveBusy = null;
+async function lfLovedAll(user) {
+  const key = readSettings().lastfmKey;
+  const out = [];
+  for (let page = 1, pages = 1; page <= pages && page <= 30; page++) {
+    const q = new URLSearchParams({ method: 'user.getlovedtracks', user, limit: '1000', page: String(page), api_key: key, format: 'json' });
+    const res = await net.fetch(`https://ws.audioscrobbler.com/2.0/?${q}`, { headers: { 'User-Agent': 'Nabbit' }, signal: AbortSignal.timeout(30000) });
+    const r = lfsync.parseLoved(await res.json());
+    pages = r.pages;
+    out.push(...r.rows);
+  }
+  return out;
+}
+function lfLoveSync({ manual = false } = {}) {
+  if (lfLoveBusy) return lfLoveBusy;
+  lfLoveBusy = (async () => {
+    const s = readSettings();
+    const user = dec(s.lastfmSk) ? s.lastfmUser : '';
+    if (!manual && s.lastfmLoveSync === false) return lfLoveInfo;
+    if (!s.lastfmKey || !user) { if (manual) throw new Error('Sign in to Last.fm first (Settings → Last.fm).'); return lfLoveInfo; }
+    try {
+      const loved = await lfLovedAll(user);
+      const L = libLoad();
+      const lib = Object.values(L.tracks).map((t) => ({ path: t.path, artist: t.artist || t.albumArtist, title: t.title, loved: !!(L.user[t.path] || {}).loved }));
+      const plan = lfsync.planLoves({ lib, lastfm: loved.map((r) => lfsync.songKey(r.artist, r.title)).filter(Boolean), before: Array.isArray(L.lfLoves) ? L.lfLoves : null });
+      for (const p of plan.love) L.user[p] = { ...(L.user[p] || {}), loved: true };
+      for (const p of plan.unlove) L.user[p] = { ...(L.user[p] || {}), loved: false };
+      // Loved here only: loved on Last.fm too (when ♥ are sent there), a few at a time.
+      let sent = 0;
+      const known = new Set(plan.known);
+      if (s.lastfmLove !== false) {
+        for (const x of plan.send.slice(0, 300)) {
+          if (await getLastfm().love({ artist: x.artist, title: x.title }, true)) sent++;
+          else known.delete(x.key);
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      } else for (const x of plan.send) known.delete(x.key);
+      L.lfLoves = [...known];
+      libSave();
+      if (plan.love.length || plan.unlove.length) send('lib-changed');
+      lfLoveInfo = { at: Date.now(), loved: plan.love.length, unloved: plan.unlove.length, sent, onLastfm: loved.length };
+    } catch (e) {
+      lfLoveInfo = { ...(lfLoveInfo || {}), at: Date.now(), err: String(e.message || e) };
+      if (manual) throw e;
+    } finally { lastfmNotify(); }
+    return lfLoveInfo;
+  })().finally(() => { lfLoveBusy = null; });
+  return lfLoveBusy;
+}
+ipcMain.handle('lastfm-love-sync', () => lfLoveSync({ manual: true }).then(() => lastfmStatus()));
+app.whenReady().then(() => {
+  setTimeout(() => lfLoveSync().catch(() => {}), 40000);
+  setInterval(() => lfLoveSync().catch(() => {}), 20 * 60000);
+  setTimeout(() => lfsCatchUp().catch(() => {}), 60000);
+  setInterval(() => lfsCatchUp().catch(() => {}), 30 * 60000);
+});
+function lfsYears() { const st = lfsLoad(lfsUser()); return st ? lfs.years(st) : []; }
+function lfsRecap(y) {
+  const st = lfsLoad(lfsUser());
+  if (!st || !st.rows.length) return hopped.recap([], { year: y });
+  // Song lengths from your library (artist + title), else 3½ minutes.
+  const len = new Map();
+  for (const t of Object.values(libLoad().tracks)) if (t.duration) len.set(`${String(t.artist).toLowerCase()}|${String(t.title).toLowerCase()}`, t.duration);
+  const before = new Set();
+  const to = new Date(y, 0, 1).getTime() / 1000;
+  for (let i = 0; i < st.rows.length && st.rows[i][0] < to; i++) before.add(hopped.firstArtist(st.artists[st.rows[i][1]]).toLowerCase());
+  const r = hopped.recap(lfs.hoppedEntries(st, y, (a, t) => len.get(`${a.toLowerCase()}|${t.toLowerCase()}`) || 0), { year: y, before });
+  return { ...r, source: 'lastfm', user: st.user, estimated: true };
+}
+
+// ---------- ReplayGain (Settings → Player: Even out loudness; off by default) ----------
+// Each song's loudness (EBU R128, as ReplayGain 2.0 measures it: integrated loudness and true peak),
+// from its ReplayGain tags when it has them, else measured once with ffmpeg and kept
+// (<userData>/loudness.json). The gain brings it to -18 LUFS; album mode uses the album's tags, else the
+// loudness of its songs together (measured in the background as they come up).
+const RG_REF = -18;
+const rgFile = () => path.join(app.getPath('userData'), 'loudness.json');
+let rgData = null, rgSaveT = null;
+function rgDb() { if (!rgData) { try { rgData = JSON.parse(fs.readFileSync(rgFile(), 'utf8')) || {}; } catch { rgData = {}; } } return rgData; }
+function rgSave() { clearTimeout(rgSaveT); rgSaveT = setTimeout(() => { try { fs.writeFileSync(rgFile(), JSON.stringify(rgData || {})); } catch { /* not kept */ } }, 2000); }
+const dbNum = (v) => { const m = /(-?\d+(?:\.\d+)?)/.exec(String(v == null ? '' : v)); return m ? Number(m[1]) : null; };
+// The song's own tags (REPLAYGAIN_TRACK_GAIN, …_ALBUM_GAIN and peaks; Opus R128_TRACK_GAIN in Q7.8 dB
+// relative to -23 LUFS).
+function rgTags(file) {
+  return new Promise((resolve) => execFile(FFPROBE, ['-v', 'error', '-show_entries', 'format_tags:stream_tags', '-of', 'json', file], { windowsHide: true, timeout: 15000 }, (err, out) => {
+    if (err) { resolve({}); return; }
+    let j = {};
+    try { j = JSON.parse(out); } catch { /* none */ }
+    const tags = {};
+    for (const t of [j.format && j.format.tags, ...((j.streams || []).map((x) => x.tags))]) for (const [k, v] of Object.entries(t || {})) tags[k.toLowerCase()] = v;
+    const out2 = {};
+    if (tags.replaygain_track_gain != null) out2.tg = dbNum(tags.replaygain_track_gain);
+    if (tags.replaygain_album_gain != null) out2.ag = dbNum(tags.replaygain_album_gain);
+    if (tags.replaygain_track_peak != null) out2.tp = dbNum(tags.replaygain_track_peak);
+    if (tags.replaygain_album_peak != null) out2.ap = dbNum(tags.replaygain_album_peak);
+    if (out2.tg == null && tags.r128_track_gain != null) out2.tg = dbNum(tags.r128_track_gain) / 256 + 5; // -23 → -18 LUFS reference
+    if (out2.ag == null && tags.r128_album_gain != null) out2.ag = dbNum(tags.r128_album_gain) / 256 + 5;
+    resolve(Object.fromEntries(Object.entries(out2).filter(([, v]) => Number.isFinite(v))));
+  }));
+}
+// Measured: integrated loudness (LUFS) and true peak (dBTP), with ffmpeg's ebur128 filter.
+function rgScan(file) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'info', '-i', file, '-vn', '-map', '0:a:0', '-af', 'ebur128=peak=true:framelog=quiet', '-f', 'null', '-'], { windowsHide: true });
+    let err = '';
+    child.stderr.on('data', (d) => { err += d; if (err.length > 200000) err = err.slice(-20000); });
+    const kill = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 180000);
+    child.on('error', reject);
+    child.on('close', () => {
+      clearTimeout(kill);
+      const sum = err.slice(err.lastIndexOf('Summary:'));
+      const I = /I:\s+(-?[\d.]+|-inf)\s+LUFS/.exec(sum), P = /Peak:\s+(-?[\d.]+|-inf)\s+dBFS/.exec(sum);
+      if (!I || I[1] === '-inf') { reject(new Error('silent or unreadable')); return; }
+      resolve({ i: Number(I[1]), p: P && P[1] !== '-inf' ? Number(P[1]) : null });
+    });
+  });
+}
+// One measurement at a time (it decodes the whole song); the playing song's goes first.
+const rgJobs = new Map();
+let rgChain = Promise.resolve();
+function rgInfo(file, id, { urgent = false } = {}) {
+  const db = rgDb();
+  if (db[id]) return Promise.resolve(db[id]);
+  if (rgJobs.has(id)) return rgJobs.get(id);
+  const work = async () => {
+    const tags = await rgTags(file);
+    let m = {};
+    if (tags.tg == null) { try { m = await rgScan(file); } catch { m = {}; } }
+    const rec = { ...tags, ...m, t: Date.now() };
+    db[id] = rec;
+    const keys = Object.keys(db);
+    if (keys.length > 20000) for (const k of keys.slice(0, keys.length - 20000)) delete db[k];
+    rgSave();
+    return rec;
+  };
+  const job = (urgent ? work() : (rgChain = rgChain.then(work, work))).finally(() => rgJobs.delete(id));
+  rgJobs.set(id, job);
+  return job;
+}
+const rgIdOf = (file) => { const st = fs.statSync(file); return `${file}|${st.size}|${Math.round(st.mtimeMs)}`; };
+// A song's gain → { gain (dB, to apply), from: 'tags' | 'measured' | 'album' | null } for the mode asked.
+// ref: { path } (a file of yours) or { key } (a streamed song, once it's whole on this PC);
+// album: the album's other files (album mode, when the song has no album tag).
+ipcMain.handle('rg-gain', async (_e, ref = {}, mode = 'track') => {
+  const s = settingsView();
+  let file = null, id = null;
+  if (ref && typeof ref.key === 'string') { file = getStreamer().fileOf(ref.key); if (file) id = `stream|${ref.key}|${fs.statSync(file).size}`; }
+  else if (ref && typeof ref.path === 'string' && isFile(ref.path) && /\.(mp3|flac|m4a|aac|ogg|oga|opus|wav|aiff?|wma|ape|wv|mp4|webm|mkv|mov|m4v)$/i.test(ref.path)) { file = ref.path; id = rgIdOf(file); }
+  if (!file) return { gain: null, from: null, pending: !!(ref && ref.key) };
+  const r = await rgInfo(file, id, { urgent: true });
+  const toLin = (dB) => 10 ** (dB / 20);
+  let gain = r.tg != null ? r.tg : r.i != null ? RG_REF - r.i : null;
+  let peak = r.tp != null ? r.tp : r.p != null ? toLin(r.p) : null; // linear
+  let from = r.tg != null ? 'tags' : r.i != null ? 'measured' : null;
+  if (mode === 'album') {
+    if (r.ag != null) { gain = r.ag; peak = r.ap != null ? r.ap : peak; from = 'album'; }
+    else if (Array.isArray(ref.album) && ref.album.length > 1) {
+      // The album's loudness: its songs' measurements together (by energy). Missing ones are measured in
+      // the background; until then, the song's own gain.
+      const files = ref.album.filter((p) => typeof p === 'string' && isFile(p)).slice(0, 40);
+      const recs = files.map((p) => { try { return rgDb()[rgIdOf(p)]; } catch { return null; } });
+      const missing = files.filter((_, k) => !recs[k]);
+      for (const p of missing) rgInfo(p, rgIdOf(p)).catch(() => {});
+      const ls = recs.map((x) => (x ? (x.i != null ? x.i : x.tg != null ? RG_REF - x.tg : null) : null));
+      if (!missing.length && ls.every((x) => x != null)) {
+        const L = 10 * Math.log10(ls.reduce((n, x) => n + 10 ** (x / 10), 0) / ls.length);
+        gain = RG_REF - L;
+        const peaks = recs.map((x) => (x.tp != null ? x.tp : x.p != null ? toLin(x.p) : 0));
+        peak = Math.max(...peaks) || peak;
+        from = 'album';
+      }
+    }
+  }
+  if (gain == null) return { gain: null, from: null };
+  gain += s.rgPreamp || 0;
+  // Never past full scale: at most what the peak allows.
+  if (s.rgClip && peak > 0) gain = Math.min(gain, -20 * Math.log10(peak));
+  return { gain: Math.max(-24, Math.min(12, Math.round(gain * 100) / 100)), from };
+});
+
+// The vinyl's scratch sound (src/vinyl.js): a stretch of the playing song as 16-bit stereo at 44.1 kHz,
+// from start (s) for dur (s, at most 60): { rate, data }. src: { path } (one of your files) or { key }
+// (a streamed song once it's whole on this PC). null when there's nothing to read yet.
+ipcMain.handle('vinyl-audio', async (_e, src = {}, start = 0, dur = 40) => {
+  let file = null;
+  if (src && typeof src.path === 'string' && libKnown(src.path) && isFile(src.path)) file = src.path;
+  else if (src && typeof src.key === 'string') { try { file = getStreamer().fileOf(src.key); } catch { file = null; } }
+  if (!file) return null;
+  const from = Math.max(0, Number(start) || 0), len = Math.max(1, Math.min(60, Number(dur) || 40));
+  const data = await trimRun('vinyl', FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-ss', from.toFixed(3), '-t', len.toFixed(3), '-i', file,
+    '-map', '0:a:0', '-ac', '2', '-ar', '44100', '-f', 's16le', '-'], { binary: true });
+  return { rate: 44100, start: from, data };
+});
+ipcMain.handle('dj-analyze-stream', async (_e, key) => {
+  const file = typeof key === 'string' ? getStreamer().fileOf(key) : null;
+  if (!file) throw new Error('not-ready');
+  const st = fs.statSync(file);
+  return djAnalyze(file, `stream|${key}|${st.size}`);
+});
+ipcMain.handle('dj-analyze', async (_e, p) => {
+  if (!libKnown(p) || !isFile(p)) throw new Error('Not a library file.');
+  const st = fs.statSync(p);
+  return djAnalyze(p, `${p}|${st.size}|${st.mtimeMs}`);
+});
+// BPM and key into the file's tags (MP3: TBPM / TKEY; FLAC, Ogg, Opus: BPM / INITIALKEY). key: "Abm" style.
+ipcMain.handle('ed-tags', async (_e, file, t = {}) => {
+  const f = trimFile(file);
+  const ext = path.extname(f).slice(1).toLowerCase();
+  if (!['mp3', 'flac', 'ogg', 'opus'].includes(ext)) throw new Error('Tags can be written to MP3, FLAC, Ogg and Opus files.');
+  const bpm = Math.round(Number(t.bpm) || 0);
+  const key = /^[A-G](?:#|b)?m?$/.test(String(t.key || '')) ? t.key : '';
+  if (!bpm && !key) throw new Error('Nothing to write.');
+  const meta = ext === 'mp3' ? { TBPM: bpm || '', TKEY: key } : { BPM: bpm || '', INITIALKEY: key };
+  const tmp = path.join(path.dirname(f), `${path.parse(f).name}.nabbit-tag.${ext}`);
+  const args = ['-hide_banner', '-nostdin', '-v', 'error', '-y', '-i', f, '-map', '0', '-c', 'copy', '-map_metadata', '0'];
+  for (const [k, v] of Object.entries(meta)) if (v !== '') args.push('-metadata', `${k}=${v}`);
+  if (ext === 'mp3') args.push('-id3v2_version', '3');
+  args.push(tmp);
+  try {
+    await trimRun('edtag', FFMPEG, args);
+    fs.rmSync(f, { force: true });
+    moveFile(tmp, f);
+  } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+  return true;
+});
+
+// ---------- Audio Tools: mastering ----------
+// The live preview decodes in the window (Chromium), so it gets the file's bytes; formats Chromium
+// can't decode come as FLAC made by ffmpeg.
+const MS_NATIVE = ['mp3', 'wav', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'mp4', 'webm'];
+ipcMain.handle('ms-load', async (_e, file) => {
+  const f = trimFile(file);
+  const { duration, tracks } = await probeMedia(f);
+  if (!tracks.some((t) => t.type === 'audio')) throw new Error('This file has no audio.');
+  if (duration > 3600) throw new Error('Files over an hour are too long to master here.');
+  const ext = path.extname(f).slice(1).toLowerCase();
+  const size = fs.statSync(f).size;
+  const data = MS_NATIVE.includes(ext) && size < 400e6 ? fs.readFileSync(f)
+    : await trimRun('ms', FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-i', f, '-map', '0:a:0', '-c:a', 'flac', '-f', 'flac', '-']);
+  return { name: path.basename(f), duration, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
+});
+// Output formats: "auto" keeps MP3 as MP3 (320k) and WAV as WAV, everything else becomes FLAC.
+function masterFormat(input, format) {
+  const ext = path.extname(input).slice(1).toLowerCase();
+  const f = ['wav', 'flac', 'mp3'].includes(format) ? format : (ext === 'mp3' ? 'mp3' : ext === 'wav' ? 'wav' : 'flac');
+  return {
+    wav: { ext: 'wav', args: ['-c:a', 'pcm_s24le'], cover: false },
+    flac: { ext: 'flac', args: ['-c:a', 'flac', '-sample_fmt', 's32', '-bits_per_raw_sample', '24'], cover: true },
+    mp3: { ext: 'mp3', args: ['-c:a', 'libmp3lame', '-b:a', '320k', '-id3v2_version', '3'], cover: true },
+  }[f];
+}
+function sampleRateOf(file) {
+  return new Promise((resolve) => {
+    execFile(FFPROBE, ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=sample_rate', '-of', 'csv=p=0', file], { windowsHide: true }, (err, out) => {
+      const r = parseInt(String(out || '').trim(), 10);
+      resolve(!err && r >= 8000 && r <= 384000 ? r : 44100);
+    });
+  });
+}
+let masteringSrc = null;
+async function masterFile(job, o) {
+  if (!isFile(o.input)) throw new Error('Input file not found.');
+  const { duration, tracks } = await probeMedia(o.input);
+  if (!tracks.some((t) => t.type === 'audio')) throw new Error('This file has no audio.');
+  const settings = mastering.normalize(o.settings);
+  const fmt = masterFormat(o.input, o.format);
+  const rate = Math.max(44100, Math.min(192000, await sampleRateOf(o.input)));
+  const { name } = path.parse(o.input);
+  const out = uniquePath(resultDir(o.input, fmt.ext, 'master'), `${name} (master)`, fmt.ext);
+  const part = `${out}.part`;
+  const hasCover = fmt.cover && tracks.some((t) => t.type === 'video');
+  const decArgs = ['-hide_banner', '-nostdin', '-v', 'error', '-i', o.input, '-map', '0:a:0', '-ac', '2', '-ar', String(rate), '-f', 'f32le', '-'];
+  const encArgs = ['-hide_banner', '-nostdin', '-v', 'error', '-y', '-f', 'f32le', '-ar', String(rate), '-ac', '2', '-i', '-', '-i', o.input,
+    '-map', '0:a', ...(hasCover ? ['-map', '1:v:0', '-c:v', 'copy', '-disposition:v', 'attached_pic'] : []),
+    '-map_metadata', '1', ...fmt.args, '-f', { wav: 'wav', flac: 'flac', mp3: 'mp3' }[fmt.ext], part];
+  const on = Object.entries(settings.on).filter(([, v]) => v).map(([k]) => ({ stereo: 'Stereo', spectral: 'Spectral', eq: 'EQ', clip: 'Clipper' }[k]));
+  job.log(`Chain: ${on.join(' → ') || 'everything off'} · ${rate} Hz · ${fmt.ext.toUpperCase()}`);
+  job.status('Mastering');
+  if (!masteringSrc) masteringSrc = fs.readFileSync(path.join(__dirname, 'mastering.js'), 'utf8');
+  const { Worker } = require('worker_threads');
+  try {
+    await new Promise((resolve, reject) => {
+      const w = new Worker(`${masteringSrc}
+${masterWorker.toString()}
+masterWorker(module.exports);`, { eval: true, workerData: { ffmpeg: FFMPEG, decArgs, encArgs, rate, settings, frames: Math.round((duration || 0) * rate) } });
+      // Cancel: the worker stops its two ffmpegs first, then goes.
+      const handle = { kill: () => { w.postMessage('stop'); setTimeout(() => w.terminate(), 400); } };
+      job.children.add(handle);
+      w.on('message', (m) => {
+        if (m.progress != null) job.progress(m.progress * 100);
+        if (m.error) reject(new Error(m.error));
+        if (m.done) resolve();
+      });
+      w.once('error', reject);
+      w.once('exit', () => { job.children.delete(handle); if (job.cancelled) reject(new Error('Cancelled')); else reject(new Error('Mastering stopped.')); });
+    });
+    moveFile(part, out);
+  } catch (e) {
+    try { fs.rmSync(part, { force: true }); } catch { setTimeout(() => fs.rm(part, { force: true }, () => {}), 1500); }
+    throw e;
+  }
+  job.progress(100);
+  return [out];
+}
+// Runs inside the worker (with mastering.js loaded): ffmpeg decodes to 32-bit float stereo, the chain
+// processes it, a second ffmpeg encodes. The chain's latency is skipped at the start and flushed with
+// silence at the end, so the master lines up with the original sample for sample.
+function masterWorker(M) {
+  const { parentPort, workerData: w } = require('worker_threads');
+  const { spawn } = require('child_process');
+  const chain = new M.Chain(w.rate, w.settings);
+  const dec = spawn(w.ffmpeg, w.decArgs, { windowsHide: true });
+  const enc = spawn(w.ffmpeg, w.encArgs, { windowsHide: true });
+  let errText = '';
+  for (const c of [dec, enc]) c.stderr.on('data', (d) => { errText = (errText + d).slice(-4000); });
+  const fail = (msg) => { try { dec.kill(); enc.kill(); } catch { /* gone */ } parentPort.postMessage({ error: msg }); };
+  dec.on('error', (e) => fail(e.message));
+  enc.on('error', (e) => fail(e.message));
+  enc.stdin.on('error', () => {});
+  parentPort.on('message', (m) => { if (m === 'stop') { try { dec.kill(); enc.kill(); } catch { /* gone */ } } });
+  parentPort.unref();
+  let skip = chain.latency;
+  let rest = Buffer.alloc(0);
+  let done = 0;
+  let lastReport = 0;
+  const L = new Float32Array(16384), R = new Float32Array(16384);
+  function run(buf) {
+    const frames = buf.length >> 3;
+    const outBuf = Buffer.alloc(frames * 8);
+    let o = 0;
+    for (let i = 0; i < frames; i += 16384) {
+      const n = Math.min(16384, frames - i);
+      for (let j = 0; j < n; j++) { L[j] = buf.readFloatLE((i + j) * 8); R[j] = buf.readFloatLE((i + j) * 8 + 4); }
+      chain.process(L, R, n);
+      for (let j = 0; j < n; j++) {
+        if (skip > 0) { skip--; continue; }
+        outBuf.writeFloatLE(L[j], o); outBuf.writeFloatLE(R[j], o + 4); o += 8;
+      }
+    }
+    done += frames;
+    if (w.frames && done - lastReport > w.rate) { lastReport = done; parentPort.postMessage({ progress: Math.min(0.99, done / w.frames) }); }
+    return outBuf.subarray(0, o);
+  }
+  dec.stdout.on('data', (d) => {
+    const buf = rest.length ? Buffer.concat([rest, d]) : d;
+    const whole = buf.length - (buf.length % 8);
+    rest = Buffer.from(buf.subarray(whole));
+    if (!enc.stdin.write(run(buf.subarray(0, whole)))) { dec.stdout.pause(); enc.stdin.once('drain', () => dec.stdout.resume()); }
+  });
+  dec.on('close', (code) => {
+    if (code !== 0) return fail(errText.trim().split(/\r?\n/).pop() || `Decoding failed (${code}).`);
+    enc.stdin.end(run(Buffer.alloc(chain.latency * 8)));
+  });
+  enc.on('close', (code) => {
+    if (code !== 0) return fail(errText.trim().split(/\r?\n/).pop() || `Encoding failed (${code}).`);
+    parentPort.postMessage({ done: true });
+  });
+}
+
+// This frame as a PNG: in Videos\Nabbit\Frames (or next to the file).
 ipcMain.handle('trim-snapshot', async (_e, file, t) => {
   const f = trimFile(file);
   const at = Math.max(0, Number(t) || 0);
-  const { dir, name } = path.parse(f);
+  const { name } = path.parse(f);
+  const dir = resultDir(f, 'png', 'frame');
   const stamp = new Date(at * 1000).toISOString().substring(11, 23).replace(/:/g, '-').replace('.', '_');
   const out = uniquePath(dir, `${name}_${stamp}`, 'png');
   await trimRun('snap', FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-y', '-ss', at.toFixed(3), '-i', f, '-frames:v', '1', out]);
@@ -2057,7 +8011,7 @@ ipcMain.handle('trim-preview', async (e, file) => {
       if (trimKids.get('preview') === child) trimKids.delete('preview');
       if (child.killed) return reject(new Error('cancelled'));
       if (code !== 0) return reject(new Error("Couldn't make a preview of this file."));
-      fs.renameSync(`${out}.part.mp4`, out);
+      moveFile(`${out}.part.mp4`, out);
       resolve();
     });
   });
@@ -2098,3 +8052,681 @@ ipcMain.handle('conv-engine', () => ({
   ghostscript: !!ghostscript(),
   office: isWin,
 }));
+
+// ---------- Media keys and the taskbar's play buttons ----------
+// Windows sends the keyboard's media keys to whichever app last started playing, so a browser tab or
+// another player could take them over while Nabbit was paused. While the player has a song loaded
+// (playing or paused), Nabbit holds them itself (Settings → Window turns this off); with nothing
+// loaded they're left to other apps. Windows' media overlay (and headphone buttons) still work
+// through the page's media session.
+const MEDIA_KEYS = { MediaPlayPause: 'playpause', MediaNextTrack: 'next', MediaPreviousTrack: 'prev', MediaStop: 'stop' };
+const media = { has: false, playing: false, held: false, failed: [] };
+function applyMediaKeys() {
+  const want = media.has && readSettings().mediaKeys !== false && !!win && !win.isDestroyed();
+  if (want === media.held) return;
+  media.held = want;
+  media.failed = [];
+  for (const [acc, name] of Object.entries(MEDIA_KEYS)) {
+    try {
+      if (want) {
+        const ok = globalShortcut.register(acc, () => { mediaKeyAt = Date.now(); if (win && !win.isDestroyed()) win.webContents.send('media-key', name); });
+        if (!ok) media.failed.push(acc); // another app holds it
+      } else if (globalShortcut.isRegistered(acc)) globalShortcut.unregister(acc);
+    } catch { media.failed.push(acc); }
+  }
+}
+// The taskbar thumbnail's ⏮ ⏯ ⏭ buttons: small white icons drawn here (16 × 16, smoothed).
+const thumbIcons = {};
+function thumbIcon(kind) {
+  if (thumbIcons[kind]) return thumbIcons[kind];
+  const N = 16, S = 4, buf = Buffer.alloc(N * N * 4);
+  const tri = (x, y, x0, x1, right) => { // a triangle from x0 to x1, its point right (or left), on 3..13
+    if (x < x0 || x > x1) return false;
+    const f = right ? (x - x0) / (x1 - x0) : (x1 - x) / (x1 - x0);
+    return Math.abs(y - 8) <= 5 * (1 - f);
+  };
+  const shapes = {
+    play: (x, y) => tri(x, y, 4, 13, true),
+    pause: (x, y) => y >= 3 && y <= 13 && ((x >= 4 && x <= 7) || (x >= 9 && x <= 12)),
+    next: (x, y) => tri(x, y, 3, 11, true) || (x >= 11 && x <= 13 && y >= 3 && y <= 13),
+    prev: (x, y) => tri(x, y, 5, 13, false) || (x >= 3 && x <= 5 && y >= 3 && y <= 13),
+  };
+  const inside = shapes[kind];
+  for (let py = 0; py < N; py++) for (let px = 0; px < N; px++) {
+    let n = 0;
+    for (let sy = 0; sy < S; sy++) for (let sx = 0; sx < S; sx++) if (inside(px + (sx + 0.5) / S, py + (sy + 0.5) / S)) n++;
+    const a = Math.round((255 * n) / (S * S)), i = (py * N + px) * 4;
+    buf[i] = a; buf[i + 1] = a; buf[i + 2] = a; buf[i + 3] = a; // BGRA, premultiplied white
+  }
+  return (thumbIcons[kind] = nativeImage.createFromBitmap(buf, { width: N, height: N }));
+}
+function applyThumbar() {
+  if (process.platform !== 'win32' || !win || win.isDestroyed()) return;
+  const send = (name) => () => { if (win && !win.isDestroyed()) win.webContents.send('media-key', name); };
+  try {
+    win.setThumbarButtons(!media.has ? [] : [
+      { tooltip: 'Previous', icon: thumbIcon('prev'), click: send('prev') },
+      { tooltip: media.playing ? 'Pause' : 'Play', icon: thumbIcon(media.playing ? 'pause' : 'play'), click: send('playpause') },
+      { tooltip: 'Next', icon: thumbIcon('next'), click: send('next') },
+    ]);
+  } catch { /* the window isn't on the taskbar right now */ }
+}
+ipcMain.handle('media-state', (_e, st = {}) => {
+  const has = !!(st && st.has), playing = !!(st && st.playing);
+  const changed = has !== media.has || playing !== media.playing;
+  media.has = has; media.playing = playing;
+  applyMediaKeys();
+  if (changed) applyThumbar();
+  return { held: media.held, failed: media.failed };
+});
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { /* gone */ } });
+
+// ---------- Stem splitter (Toolbox → Stems) ----------
+// Splits songs into stems (vocals, drums, bass, ...) with a neural network run on this PC, in its own
+// process (stems-worker.js, onnxruntime-node; the GPU through DirectML when it can). Like UVR: models
+// aren't bundled; each is downloaded when you ask for it, into a folder you can move, and you can add
+// your own .onnx models (UVR's MDX-Net ones are recognised by UVR's hash and parameter table; Demucs
+// exports by their inputs). Your own models are used where they are, not copied.
+const stemsLib = require('./stems');
+const UVR_MODELS = 'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/';
+const STEM_CATALOG = [
+  // First, so it's the one picked by default: the fastest here, and the cleanest vocals / instrumental.
+  { id: 'kim-vocal-2', name: 'Kim Vocal 2', kind: 'mdx', size: 63.7e6, note: 'Recommended: the fastest, and the cleanest vocals and instrumental (by Kimberley Jensen).',
+    files: [{ name: 'Kim_Vocal_2.onnx', url: `${UVR_MODELS}Kim_Vocal_2.onnx` }], fallback: { nFft: 7680, dimF: 3072, dimT: 8, compensate: 1.009, primary: 'Vocals' } },
+  { id: 'htdemucs', name: 'Demucs v4 · 4 stems', kind: 'htdemucs', size: 170e6, stems: ['vocals', 'drums', 'bass', 'other', 'instrumental'],
+    note: 'Vocals, drums, bass and other (and the instrumental: all but the vocals). For drums and bass; slower.',
+    credit: "Meta's Demucs (MIT); ONNX export from Microsoft's WebNN stem separator",
+    files: [
+      { name: 'htdemucs_fwd.onnx', url: 'https://huggingface.co/webnn/stem-separator/resolve/main/onnx/htdemucs_fwd.onnx' },
+      { name: 'htdemucs_fwd.onnx.data', url: 'https://huggingface.co/webnn/stem-separator/resolve/main/onnx/htdemucs_fwd.onnx.data' },
+    ] },
+  // UVR's MDX-Net models. fallback: their entry in UVR's parameter table, used if the table can't be fetched.
+  { id: 'mdx-inst-hq3', name: 'UVR-MDX-NET Inst HQ 3', kind: 'mdx', size: 63.7e6, note: 'Instrumental and vocals: very clean instrumentals.',
+    files: [{ name: 'UVR-MDX-NET-Inst_HQ_3.onnx', url: `${UVR_MODELS}UVR-MDX-NET-Inst_HQ_3.onnx` }], fallback: { nFft: 6144, dimF: 3072, dimT: 8, compensate: 1.022, primary: 'Instrumental' } },
+  { id: 'mdx-voc-ft', name: 'UVR-MDX-NET Voc FT', kind: 'mdx', size: 63.7e6, note: 'Vocals and instrumental: clean vocals, for acapellas.',
+    files: [{ name: 'UVR-MDX-NET-Voc_FT.onnx', url: `${UVR_MODELS}UVR-MDX-NET-Voc_FT.onnx` }], fallback: { nFft: 7680, dimF: 3072, dimT: 8, compensate: 1.021, primary: 'Vocals' } },
+  { id: 'mdx-kara-2', name: 'UVR-MDX-NET Karaoke 2', kind: 'mdx', size: 50.3e6, note: 'Takes the lead vocal out and keeps the backing vocals. Best run on a vocals stem.',
+    files: [{ name: 'UVR_MDXNET_KARA_2.onnx', url: `${UVR_MODELS}UVR_MDXNET_KARA_2.onnx` }], fallback: { nFft: 5120, dimF: 2048, dimT: 8, compensate: 1.065, primary: 'Instrumental', karaoke: true } },
+];
+for (const m of STEM_CATALOG) if (m.kind === 'mdx') m.credit = 'Ultimate Vocal Remover (UVR) model';
+const stemsDir = () => { const d = readSettings().stemsModelDir; return d && typeof d === 'string' ? d : path.join(app.getPath('userData'), 'stem-models'); };
+const stemsStoreFile = () => path.join(app.getPath('userData'), 'stem-models.json');
+function stemsStore() {
+  try { const s = JSON.parse(fs.readFileSync(stemsStoreFile(), 'utf8')); return { own: Array.isArray(s.own) ? s.own : [], params: s.params && typeof s.params === 'object' ? s.params : {} }; } catch { return { own: [], params: {} }; }
+}
+const stemsSave = (s) => { try { fs.writeFileSync(stemsStoreFile(), JSON.stringify(s, null, 2)); } catch { /* not saved */ } };
+const ortInstalled = () => { try { require.resolve('onnxruntime-node'); return true; } catch { return false; } };
+const catFile = (m, f = m.files[0]) => path.join(stemsDir(), f.name);
+const catInstalled = (m) => m.files.every((f) => isFile(catFile(m, f)));
+const stemsDownloads = new Map(); // id → { got, total, ctrl }
+
+// UVR's table of MDX-Net model parameters, by hash (fetched the first time it's needed, kept a month).
+const uvrTableFile = () => path.join(app.getPath('userData'), 'uvr-mdx-table.json');
+async function uvrTable() {
+  try {
+    const st = fs.statSync(uvrTableFile());
+    if (Date.now() - st.mtimeMs < 30 * 864e5) return JSON.parse(fs.readFileSync(uvrTableFile(), 'utf8'));
+  } catch { /* fetch it */ }
+  const base = 'https://raw.githubusercontent.com/TRvlvr/application_data/main/mdx_model_data/';
+  const table = {};
+  for (const f of ['model_data.json', 'model_data_new.json']) {
+    try { const r = await net.fetch(base + f, { signal: AbortSignal.timeout(15000) }); if (r.ok) Object.assign(table, await r.json()); } catch { /* the other may do */ }
+  }
+  if (Object.keys(table).length) { try { fs.writeFileSync(uvrTableFile(), JSON.stringify(table)); } catch { /* not kept */ } return table; }
+  try { return JSON.parse(fs.readFileSync(uvrTableFile(), 'utf8')); } catch { return {}; }
+}
+function fileHash(file) {
+  const size = fs.statSync(file).size, n = Math.min(size, 10000 * 1024);
+  const fd = fs.openSync(file, 'r');
+  try { const buf = Buffer.alloc(n); fs.readSync(fd, buf, 0, n, size - n); return stemsLib.uvrHash(buf); } finally { fs.closeSync(fd); }
+}
+async function mdxParamsFor(file) {
+  const t = await uvrTable();
+  return stemsLib.mdxParamsFromUvr(t[fileHash(file)]);
+}
+
+// Every model: the catalog's (installed or not) and your own.
+function stemsModels() {
+  const st = stemsStore();
+  const cat = STEM_CATALOG.map((m) => {
+    const dl = stemsDownloads.get(m.id);
+    return { id: m.id, name: m.name, kind: m.kind, note: m.note, credit: m.credit, size: m.size, own: false,
+      installed: catInstalled(m), downloading: dl ? { got: dl.got, total: dl.total } : null,
+      stems: m.kind === 'mdx' ? stemNamesMdx(st.params[m.id] || m.fallback) : m.stems };
+  });
+  const own = st.own.map((m) => ({ id: m.id, name: m.name, kind: m.kind, note: m.path, size: (() => { try { return fs.statSync(m.path).size; } catch { return 0; } })(),
+    own: true, installed: isFile(m.path), needsParams: m.kind === 'mdx' && !m.params,
+    stems: m.kind === 'mdx' ? stemNamesMdx(m.params) : m.stems || stemsLib.DEMUCS_STEMS[4].concat('instrumental'), params: m.params || null }));
+  return [...cat, ...own];
+}
+const stemNamesMdx = (p) => { const pr = (p && p.primary) || 'Vocals'; return [pr, stemsLib.secondaryOf(pr)]; };
+// → { kind, file, params, name } for a model that's ready to use.
+async function stemsModelFor(id) {
+  const st = stemsStore();
+  const c = STEM_CATALOG.find((m) => m.id === id);
+  if (c) {
+    if (!catInstalled(c)) throw new Error(`${c.name} isn't downloaded yet. Download it under Models.`);
+    let params = null;
+    if (c.kind === 'mdx') {
+      params = st.params[c.id];
+      if (!params) {
+        params = (await mdxParamsFor(catFile(c)).catch(() => null)) || c.fallback;
+        st.params[c.id] = params;
+        stemsSave(st);
+      }
+    }
+    return { kind: c.kind, file: catFile(c), params, name: c.name };
+  }
+  const o = st.own.find((m) => m.id === id);
+  if (!o) throw new Error('That model was removed. Pick another one.');
+  if (!isFile(o.path)) throw new Error(`${o.name} isn't at ${o.path} any more.`);
+  if (o.kind === 'mdx' && !o.params) throw new Error(`${o.name} needs its settings (n_fft, dim_f, ...) first: see Models.`);
+  return { kind: o.kind, file: o.path, params: o.params || (o.stems ? { stems: o.stems } : null), name: o.name };
+}
+
+// The worker process: started when needed, stopped after a minute and a half with nothing to do (so the
+// model's memory, often on the GPU, is given back).
+let stemsProc = null, stemsSeq = 0, stemsIdle = 0;
+const stemsWait = new Map(); // id → { resolve, reject, on }
+function stemsWorker() {
+  if (stemsProc) return stemsProc;
+  const { utilityProcess } = require('electron');
+  const p = utilityProcess.fork(path.join(__dirname, 'stems-worker.js'), [], { serviceName: 'Nabbit stem splitter', stdio: 'pipe' });
+  stemsProc = p;
+  p.on('message', (m) => {
+    const w = m && stemsWait.get(m.id);
+    if (!w) return;
+    if (m.type === 'done') { stemsWait.delete(m.id); w.resolve(m); } else if (m.type === 'error') { stemsWait.delete(m.id); w.reject(new Error(m.message)); } else if (w.on) w.on(m);
+  });
+  const logLine = (d) => { for (const w of stemsWait.values()) if (w.on) w.on({ type: 'log', line: String(d).trim() }); };
+  if (p.stdout) p.stdout.on('data', logLine);
+  if (p.stderr) p.stderr.on('data', logLine);
+  p.on('exit', (code) => {
+    if (stemsProc === p) stemsProc = null;
+    for (const [id, w] of stemsWait) { stemsWait.delete(id); w.reject(new Error(code ? `The stem splitter stopped unexpectedly (code ${code}). If it happens on the GPU, try the CPU.` : 'Cancelled')); }
+  });
+  return p;
+}
+function stemsCall(msg, on) {
+  clearTimeout(stemsIdle);
+  const id = ++stemsSeq;
+  const p = stemsWorker();
+  return new Promise((resolve, reject) => {
+    stemsWait.set(id, { resolve, reject, on });
+    p.postMessage({ ...msg, id });
+  }).finally(() => {
+    if (!stemsWait.size) stemsIdle = setTimeout(() => { if (stemsProc && !stemsWait.size) { stemsProc.kill(); stemsProc = null; } }, 90000);
+  });
+}
+app.on('will-quit', () => { if (stemsProc) try { stemsProc.kill(); } catch { /* gone */ } });
+
+const STEM_FORMATS = {
+  wav: { ext: 'wav', args: ['-c:a', 'pcm_s24le'] },
+  flac: { ext: 'flac', args: ['-c:a', 'flac', '-sample_fmt', 's32'] },
+  mp3: { ext: 'mp3', args: ['-c:a', 'libmp3lame', '-b:a', '320k'] },
+};
+const stemTitle = (n) => String(n).replace(/^./, (c) => c.toUpperCase());
+// o: { input, model, outputs: [stem names] (none: all), format, device: 'gpu' | 'cpu', overlap, sample, outDir ('' = Music\Nabbit\Stems, or next to the song) }
+tools.stems = async function stems(job, o) {
+  if (!ortInstalled()) throw new Error('ONNX Runtime isn\'t installed yet. Run "npm install" in Nabbit\'s folder, then restart Nabbit.');
+  const input = String(o.input || '');
+  if (!isFile(input)) throw new Error('File not found.');
+  const model = await stemsModelFor(String(o.model || ''));
+  const fmt = STEM_FORMATS[o.format] || STEM_FORMATS.wav;
+  const meta = await probeJson(input);
+  const duration = Number(meta && meta.format && meta.format.duration) || 0;
+  const tags = (meta && meta.format && meta.format.tags) || {};
+  const title = tags.title || tags.TITLE || '';
+  const tmp = fs.mkdtempSync(path.join(app.getPath('temp'), 'nabbit-stems-'));
+  try {
+    // 1. Decoded to 44.1 kHz stereo floats (what the models were trained on). A sample: 30 s from a third in.
+    job.status('Reading the audio');
+    const mix = path.join(tmp, 'mix.f32');
+    const from = o.sample && duration > 40 ? Math.floor(duration / 3) : 0;
+    const len = o.sample ? 30 : 0;
+    await job.exec(FFMPEG, ['-hide_banner', '-y', ...(from ? ['-ss', String(from)] : []), '-i', input, ...(len ? ['-t', String(len)] : []),
+      '-vn', '-ac', '2', '-ar', '44100', '-f', 'f32le', mix], { duration: len || duration, range: [0, 5] });
+    // 2. Split.
+    const want = (Array.isArray(o.outputs) ? o.outputs : []).map((s) => String(s).toLowerCase());
+    let device = o.device === 'cpu' ? 'cpu' : 'gpu';
+    job.status(`Splitting · ${model.name} · ${device === 'gpu' ? 'GPU' : 'CPU'}`);
+    const id = stemsSeq + 1;
+    const canceller = { kill: () => { if (stemsProc) stemsProc.postMessage({ cmd: 'cancel', target: id }); } };
+    job.children.add(canceller);
+    let res;
+    try {
+      res = await stemsCall({ cmd: 'run', model: model.file, kind: model.kind, params: model.params, device, overlap: Number(o.overlap) || 0.25,
+        inFile: mix, outDir: path.join(tmp, 'out'), instrumental: model.kind !== 'mdx' && (!want.length || want.includes('instrumental')) }, (m) => {
+        if (m.type === 'progress') job.progress(5 + 85 * m.p);
+        else if (m.type === 'log' && m.line) job.log(m.line);
+        else if (m.type === 'device' && m.device !== device) { device = m.device; job.status(`Splitting · ${model.name} · CPU`); }
+      });
+    } finally { job.children.delete(canceller); }
+    if (job.cancelled) throw new Error('Cancelled');
+    // 3. Each stem asked for, in "<name> - stems": next to the song, or in the folder you picked.
+    const base = path.parse(input).name;
+    // Your folder (Split vocals and instruments → Save to), else Music\Nabbit\Stems (or next to the song).
+    const root = typeof o.outDir === 'string' && o.outDir && path.isAbsolute(o.outDir) && fs.existsSync(o.outDir) && fs.statSync(o.outDir).isDirectory() ? o.outDir : resultDir(input, 'wav', 'stems');
+    const dir = path.join(root, `${base} - stems${o.sample ? ' (sample)' : ''}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const keep = res.stems.filter((s) => !want.length || want.includes(s.name.toLowerCase()));
+    if (!keep.length) throw new Error('None of the stems you picked come out of this model.');
+    const outs = [];
+    for (let i = 0; i < keep.length; i++) {
+      const s = keep[i], label = stemTitle(s.name);
+      const out = path.join(dir, `${base} (${label}).${fmt.ext}`);
+      job.status(`Saving ${label}`);
+      await job.exec(FFMPEG, ['-hide_banner', '-y', '-f', 'f32le', '-ar', '44100', '-ac', '2', '-i', s.file, '-i', input,
+        '-map', '0:a', '-map_metadata', '1', ...(title ? ['-metadata', `title=${title} (${label})`] : []), ...fmt.args, out],
+      { duration: len || duration, range: [90 + (10 * i) / keep.length, 90 + (10 * (i + 1)) / keep.length] });
+      outs.push(out);
+    }
+    job.status(`Done · ${keep.length} stem${keep.length === 1 ? '' : 's'}${device === 'cpu' && o.device !== 'cpu' ? ' (on the CPU)' : ''}`);
+    return outs;
+  } finally {
+    fs.rm(tmp, { recursive: true, force: true }, () => {});
+  }
+};
+
+ipcMain.handle('stems-models', () => ({ dir: stemsDir(), ort: ortInstalled(), models: stemsModels() }));
+// Downloads a catalog model (every file it needs), with progress as 'stems-dl' { id, got, total }.
+ipcMain.handle('stems-download', async (_e, id) => {
+  const m = STEM_CATALOG.find((x) => x.id === id);
+  if (!m || stemsDownloads.has(id)) return { ok: false };
+  const ctrl = new AbortController();
+  const st = { got: 0, total: m.size, ctrl };
+  stemsDownloads.set(id, st);
+  const tell = (extra = {}) => send('stems-dl', { id, got: st.got, total: st.total, ...extra });
+  try {
+    fs.mkdirSync(stemsDir(), { recursive: true });
+    let done = 0;
+    for (const f of m.files) {
+      const dest = catFile(m, f);
+      if (isFile(dest)) { done += fs.statSync(dest).size; st.got = done; continue; }
+      const res = await net.fetch(f.url, { signal: ctrl.signal });
+      if (!res.ok) throw new Error(`The download failed (${res.status}).`);
+      const len = Number(res.headers.get('content-length')) || 0;
+      if (len) st.total = Math.max(st.total, done + len);
+      const part = `${dest}.part`;
+      const fh = fs.openSync(part, 'w');
+      let last = 0, wrote = 0;
+      try {
+        const reader = res.body.getReader();
+        for (;;) {
+          const { value, done: end } = await reader.read();
+          if (end) break;
+          fs.writeSync(fh, value);
+          wrote += value.length;
+          st.got = done + wrote;
+          if (Date.now() - last > 250) { last = Date.now(); tell(); }
+        }
+      } finally { fs.closeSync(fh); }
+      if (len && wrote !== len) throw new Error('The download was cut off. Try again.');
+      moveFile(part, dest);
+      done += wrote;
+    }
+    // MDX-Net: its settings from UVR's table, by the file's hash.
+    if (m.kind === 'mdx') {
+      const s = stemsStore();
+      s.params[m.id] = (await mdxParamsFor(catFile(m)).catch(() => null)) || m.fallback;
+      stemsSave(s);
+    }
+    tell({ done: true });
+    return { ok: true };
+  } catch (err) {
+    for (const f of m.files) fs.rm(`${catFile(m, f)}.part`, { force: true }, () => {});
+    tell({ error: ctrl.signal.aborted ? 'Cancelled' : err.message });
+    return { ok: false, error: err.message };
+  } finally { stemsDownloads.delete(id); }
+});
+ipcMain.handle('stems-download-cancel', (_e, id) => { const d = stemsDownloads.get(id); if (d) d.ctrl.abort(); });
+// A catalog model's files are deleted; your own model is only taken off the list (its file stays).
+ipcMain.handle('stems-remove', (_e, id) => {
+  const m = STEM_CATALOG.find((x) => x.id === id);
+  if (m) { for (const f of m.files) fs.rmSync(catFile(m, f), { force: true }); return stemsModels(); }
+  const s = stemsStore();
+  s.own = s.own.filter((x) => x.id !== id);
+  stemsSave(s);
+  return stemsModels();
+});
+// Your own models (.onnx): what kind they are, and an MDX-Net model's settings from UVR's table.
+ipcMain.handle('stems-add-own', async (_e, paths) => {
+  let files = Array.isArray(paths) ? paths : null;
+  if (!files) {
+    const r = await dialog.showOpenDialog(win, { title: 'Add your own stem model', properties: ['openFile', 'multiSelections'], filters: [{ name: 'ONNX models', extensions: ['onnx'] }] });
+    if (r.canceled) return { models: stemsModels(), added: [] };
+    files = r.filePaths;
+  }
+  const s = stemsStore(), added = [], errors = [];
+  for (const file of files) {
+    if (!isFile(file) || !/\.onnx$/i.test(file)) { errors.push(`${path.basename(file)}: not an .onnx file`); continue; }
+    if (s.own.some((x) => path.resolve(x.path) === path.resolve(file))) continue;
+    const name = path.parse(file).name.replace(/_/g, ' ');
+    let kind = null, params = null;
+    try { params = await mdxParamsFor(file); } catch { /* not known */ }
+    if (params) kind = 'mdx';
+    else if (ortInstalled()) {
+      try { const p = await stemsCall({ cmd: 'probe', model: file }); kind = p.kind; } catch (e) { errors.push(`${path.basename(file)}: ${e.message}`); continue; }
+    } else kind = 'mdx'; // can't look inside without ONNX Runtime: assume UVR's kind, settings asked for
+    if (!kind) { errors.push(`${path.basename(file)}: not a model Nabbit can use (MDX-Net or Demucs)`); continue; }
+    const m = { id: `own-${crypto.randomBytes(5).toString('hex')}`, name, path: file, kind, params };
+    s.own.push(m);
+    added.push(m.id);
+  }
+  stemsSave(s);
+  return { models: stemsModels(), added, errors };
+});
+// Settings for your own MDX-Net model that UVR's table doesn't know (or that you want to change).
+ipcMain.handle('stems-own-params', (_e, id, p = {}) => {
+  const s = stemsStore(), m = s.own.find((x) => x.id === id);
+  if (!m) return stemsModels();
+  const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
+  m.params = { nFft: num(p.nFft, 7680), dimF: num(p.dimF, 3072), dimT: num(p.dimT, 8), compensate: num(p.compensate, 1), primary: String(p.primary || 'Vocals').slice(0, 30) };
+  if (p.name) m.name = String(p.name).slice(0, 80);
+  stemsSave(s);
+  return stemsModels();
+});
+// The models folder: moving it takes the downloaded models along.
+ipcMain.handle('stems-dir', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Folder for stem models', properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled) return { dir: stemsDir(), models: stemsModels() };
+  const from = stemsDir(), to = r.filePaths[0];
+  if (path.resolve(from) !== path.resolve(to)) {
+    for (const m of STEM_CATALOG) for (const f of m.files) {
+      const a = path.join(from, f.name), b = path.join(to, f.name);
+      if (!isFile(a) || isFile(b)) continue;
+      try { moveFile(a, b); } catch { try { fs.copyFileSync(a, b); fs.rmSync(a, { force: true }); } catch { /* left where it was */ } }
+    }
+    writeSettings({ stemsModelDir: to });
+  }
+  return { dir: stemsDir(), models: stemsModels() };
+});
+
+// ---------- Audio Tools → Change pitch and tempo (export) ----------
+// Plays through the player (its tempo, pitch kept, and the pitch shifter); the export is ffmpeg, with
+// Rubber Band when this ffmpeg has it (pitchtempo.js has the filter).
+const pitchTempo = require('./pitchtempo');
+let rubberbandHere = null;
+function hasRubberband() {
+  if (rubberbandHere !== null) return Promise.resolve(rubberbandHere);
+  return new Promise((resolve) => execFile(FFMPEG, ['-hide_banner', '-filters'], { windowsHide: true, maxBuffer: 4 << 20 }, (err, out) => {
+    rubberbandHere = !err && /\brubberband\b/.test(String(out));
+    resolve(rubberbandHere);
+  }));
+}
+// The offline render (pitchtempo-worker.js, a worker thread): the rhythm modes, and the engines ffmpeg
+// doesn't have. raw: interleaved stereo f32 at sr. → resolves when outFile is written.
+function ptRender(job, opts, onProgress) {
+  const { Worker } = require('worker_threads');
+  return new Promise((resolve, reject) => {
+    const w = new Worker(path.join(__dirname, 'pitchtempo-worker.js'), { workerData: opts });
+    const killer = { kill: () => { w.terminate(); } };
+    if (job) job.children.add(killer);
+    w.on('message', (m) => { if (m.progress != null && onProgress) onProgress(m.progress); else if (m.done) resolve(m); else if (m.error) reject(new Error(m.error)); });
+    w.on('error', reject);
+    w.on('exit', (code) => { if (job) job.children.delete(killer); if (code) reject(new Error(job && job.cancelled ? 'Cancelled' : `The render stopped (code ${code}).`)); });
+  });
+}
+// The song as raw stereo f32 at its own rate (a temp file). → { raw, sr, duration, j (probe) }
+async function ptDecode(job, input, dir, rate = 0) {
+  const j = await probeJson(input);
+  const streams = (j && j.streams) || [];
+  const audio = streams.find((x) => x.codec_type === 'audio');
+  if (!audio) throw new Error('This file has no audio.');
+  const sr = rate > 0 ? Math.round(rate) : Math.max(8000, Math.min(192000, Number(audio.sample_rate) || 44100));
+  const duration = Number(j.format && j.format.duration) || 0;
+  const raw = path.join(dir, 'in.f32');
+  const args = ['-hide_banner', '-y', '-i', input, '-map', '0:a:0', '-ac', '2', '-ar', String(sr), '-f', 'f32le', raw];
+  if (job) await job.exec(FFMPEG, args, { duration, range: [0, 10] });
+  else await new Promise((res, rej) => execFile(FFMPEG, args, { windowsHide: true, maxBuffer: 8 << 20 }, (err) => (err ? rej(new Error('Couldn\'t read the audio.')) : res())));
+  return { raw, sr, duration, j, streams };
+}
+const PT_FFMPEG_ENGINES = ['pv', 'wsola'];
+// A WAV file's slice markers (its 'cue ' chunk, as FL Studio / Edison / ACID save them), in seconds:
+// only the chunk headers and the small chunks are read, not the audio.
+function wavMarkersOf(file) {
+  if (!/\.wav$/i.test(file) || !isFile(file)) return [];
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size, h = Buffer.alloc(12);
+    fs.readSync(fd, h, 0, 12, 0);
+    if (h.toString('ascii', 0, 4) !== 'RIFF' || h.toString('ascii', 8, 12) !== 'WAVE') return [];
+    const parts = [h];
+    for (let at = 12, k = 0; at + 8 <= size && k < 200; k++) {
+      const ch = Buffer.alloc(8);
+      fs.readSync(fd, ch, 0, 8, at);
+      const id = ch.toString('ascii', 0, 4), len = ch.readUInt32LE(4);
+      if (id === 'fmt ' || id === 'cue ') { const body = Buffer.alloc(Math.min(len, 1 << 20)); fs.readSync(fd, body, 0, body.length, at + 8); parts.push(ch, body); }
+      at += 8 + len + (len & 1);
+    }
+    return require('./rhythm').wavMarkers(Buffer.concat(parts));
+  } catch { return []; } finally { if (fd != null) try { fs.closeSync(fd); } catch { /* closed */ } }
+}
+ipcMain.handle('pt-markers', (_e, p) => (typeof p === 'string' && libKnown(p) ? wavMarkersOf(p) : []));
+// o: { input, semis, tempo, record, format ('auto' | 'wav' | 'flac' | 'mp3'), engine, formantRatio,
+//      voices, robotHz, force, rhythm: { mode, bpm, offset, targetBpm, sixteenths, amount } | null }
+tools.pitchtempo = async function pitchtempoTool(job, o) {
+  const input = String(o.input || '');
+  if (!isFile(input)) throw new Error('Input file not found.');
+  const semis = Math.max(-24, Math.min(24, Number(o.semis) || 0));
+  const tempo = Math.max(0.25, Math.min(4, Number(o.tempo) || 1));
+  const rhythm = o.rhythm && ['slice', 'slicemap', 'half', 'triplet', 'shaper'].includes(o.rhythm.mode) && (o.rhythm.mode !== 'shaper' || (o.rhythm.shape && Array.isArray(o.rhythm.shape.points))) ? { ...o.rhythm } : null;
+  if (rhythm && (rhythm.mode === 'slice' || rhythm.mode === 'slicemap')) rhythm.markers = wavMarkersOf(input);
+  // (Chord's notes are absolute: the pitch slider has moved them already.)
+  const engine = typeof o.engine === 'string' ? o.engine : 'pv';
+  const fr = Math.max(0.5, Math.min(2, Number(o.formantRatio) || 1));
+  const voices = Array.isArray(o.voices) ? o.voices.map(Number).filter((v) => v > 0.2 && v < 5).slice(0, 8) : null;
+  const targets = Array.isArray(o.targets) ? o.targets.map(Number).filter((v) => v >= 30 && v <= 2000).slice(0, 8) : null;
+  const set = { semis, tempo, record: !!o.record };
+  const fmt = masterFormat(input, o.format);
+  const { name } = path.parse(input);
+  const dir = resultDir(input, fmt.ext, 'pitch');
+  const tag = [pitchTempo.label(set), rhythm ? { slice: 'slice stretch', slicemap: 'slice map', half: 'half-time', triplet: 'tripletized', shaper: 'shaped' }[rhythm.mode] : '',
+    !set.record && engine !== 'pv' && engine !== 'wsola' ? { pro: 'pro', mono: 'mono', resynth: 'resynth', chord: 'chord' }[engine] : '',
+    Math.abs(fr - 1) > 1e-3 ? `formant ${fr > 1 ? '+' : '−'}${Math.abs(Math.round(12 * Math.log2(fr) * 10) / 10)}` : ''].filter(Boolean).join(', ');
+  if (!tag) throw new Error('Nothing is changed yet.');
+  const out = uniquePath(dir, `${name} (${tag})`, fmt.ext);
+  const part = `${out}.part`;
+  const offline = !!rhythm || !PT_FFMPEG_ENGINES.includes(engine) || Math.abs(fr - 1) > 1e-3 || (voices && voices.length) || (targets && targets.length) || !!o.force;
+  if (!offline) {
+    // ffmpeg alone (Rubber Band when it has it).
+    const j = await probeJson(input);
+    const streams = (j && j.streams) || [];
+    const audio = streams.find((x) => x.codec_type === 'audio');
+    if (!audio) throw new Error('This file has no audio.');
+    const sr = Number(audio.sample_rate) || 44100;
+    const rb = await hasRubberband();
+    const af = pitchTempo.filter({ ...set, sr, rubberband: rb });
+    const cover = fmt.cover && streams.some((x) => x.codec_type === 'video' && x.disposition && x.disposition.attached_pic);
+    const duration = Number(j.format && j.format.duration) || 0;
+    const t = set.record ? pitchTempo.ratioOf(semis) : tempo;
+    job.status(`Changing pitch and tempo${rb ? ' · Rubber Band' : ''}`);
+    job.log(`Filter: ${af}`);
+    try {
+      await job.exec(FFMPEG, ['-hide_banner', '-y', '-i', input, '-map', '0:a:0', ...(cover ? ['-map', '0:v:0', '-c:v', 'copy', '-disposition:v', 'attached_pic'] : []),
+        '-map_metadata', '0', '-af', af, ...fmt.args, '-f', { wav: 'wav', flac: 'flac', mp3: 'mp3' }[fmt.ext], part], { duration: duration / t });
+      moveFile(part, out);
+    } catch (e) { fs.rm(part, { force: true }, () => {}); throw e; }
+    return [out];
+  }
+  // Rendered by Nabbit (the same engines as the preview).
+  const tmp = fs.mkdtempSync(path.join(app.getPath('temp'), 'nabbit-pt-'));
+  try {
+    job.status('Reading the audio');
+    const { raw, sr, streams } = await ptDecode(job, input, tmp);
+    job.status(`Rendering${rhythm ? ' the rhythm' : ''}${engine !== 'pv' ? ` · ${engine}` : ''}`);
+    const done = path.join(tmp, 'out.f32');
+    await ptRender(job, { inFile: raw, outFile: done, sr, rhythm, tempo, record: set.record, engine, semis, formantRatio: fr, voices, targets, robotHz: Number(o.robotHz) || 0, force: !!o.force },
+      (p) => job.progress(10 + 80 * p));
+    if (job.cancelled) throw new Error('Cancelled');
+    job.status('Saving');
+    const cover = fmt.cover && streams.some((x) => x.codec_type === 'video' && x.disposition && x.disposition.attached_pic);
+    try {
+      await job.exec(FFMPEG, ['-hide_banner', '-y', '-f', 'f32le', '-ar', String(sr), '-ac', '2', '-i', done, '-i', input, '-map', '0:a',
+        ...(cover ? ['-map', '1:v:0', '-c:v', 'copy', '-disposition:v', 'attached_pic'] : []), '-map_metadata', '1', ...fmt.args,
+        '-f', { wav: 'wav', flac: 'flac', mp3: 'mp3' }[fmt.ext], part], { range: [90, 100] });
+      moveFile(part, out);
+    } catch (e) { fs.rm(part, { force: true }, () => {}); throw e; }
+    return [out];
+  } finally { fs.rm(tmp, { recursive: true, force: true }, () => {}); }
+};
+// A rhythm mode's preview: the song with only its timing changed, as a WAV in the temp folder (pitch
+// and tempo are then heard live on top). Kept per song and setting for this session.
+const ptPreviews = new Map(); // key → path
+ipcMain.handle('pitchtempo-rhythm-preview', async (_e, input, rhythm) => {
+  if (!isFile(input) || !rhythm || !['slice', 'slicemap', 'half', 'triplet'].includes(rhythm.mode)) throw new Error('Nothing to preview.');
+  const key = `${input}|${JSON.stringify(rhythm)}`;
+  if (ptPreviews.has(key) && isFile(ptPreviews.get(key))) return ptPreviews.get(key);
+  rhythm = { ...rhythm, markers: wavMarkersOf(input) };
+  const tmp = fs.mkdtempSync(path.join(app.getPath('temp'), 'nabbit-ptp-'));
+  try {
+    const { raw, sr } = await ptDecode(null, input, tmp);
+    const done = path.join(tmp, 'out.f32');
+    await ptRender(null, { inFile: raw, outFile: done, sr, rhythm, tempo: 1, semis: 0 });
+    const wav = path.join(app.getPath('temp'), `nabbit-rhythm-${crypto.randomBytes(4).toString('hex')}.wav`);
+    await new Promise((res, rej) => execFile(FFMPEG, ['-hide_banner', '-y', '-f', 'f32le', '-ar', String(sr), '-ac', '2', '-i', done, '-c:a', 'pcm_s16le', wav], { windowsHide: true }, (err) => (err ? rej(new Error('Couldn\'t save the preview.')) : res())));
+    ptPreviews.set(key, wav);
+    return wav;
+  } finally { fs.rm(tmp, { recursive: true, force: true }, () => {}); }
+});
+// Live slice stretch / slice map: the song decoded at the player's rate (interleaved stereo f32) and
+// where its slices are (the file's markers, the beat grid or the hits). The last song's audio is kept.
+// → { sr, pcm (Buffer), cuts (samples), markers (how many the file has) }
+let ptSliceSong = null; // { key, dir, raw, sr }
+const ptSliceCuts = new Map();
+ipcMain.handle('pt-slices', async (_e, input, o = {}) => {
+  if (!isFile(input) || !libKnown(input)) throw new Error('Play the song first.');
+  const rate = Math.max(8000, Math.min(192000, Number(o.sr) || 48000));
+  const st = fs.statSync(input), key = `${input}|${st.size}|${st.mtimeMs}|${rate}`;
+  if (!ptSliceSong || ptSliceSong.key !== key || !isFile(ptSliceSong.raw)) {
+    if (ptSliceSong) fs.rm(ptSliceSong.dir, { recursive: true, force: true }, () => {});
+    const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'nabbit-pts-'));
+    try {
+      const { raw, duration } = await ptDecode(null, input, dir, rate);
+      if (duration > 25 * 60) throw new Error('Too long to slice live (over 25 minutes): use the export.');
+      ptSliceSong = { key, dir, raw, sr: rate };
+    } catch (e) { fs.rm(dir, { recursive: true, force: true }, () => {}); throw e; }
+  }
+  const markers = wavMarkersOf(input);
+  const rhythm = { cutBy: ['hits', 'grid'].includes(o.cutBy) ? o.cutBy : undefined, bpm: Number(o.bpm) || 0, offset: Number(o.offset) || 0, markers, sensitivity: Number(o.sensitivity) || 1 };
+  if (rhythm.cutBy === 'grid' && !(rhythm.bpm > 0)) throw new Error('The grid needs the BPM.');
+  const ck = `${key}|${JSON.stringify(rhythm)}`;
+  let cuts = ptSliceCuts.get(ck);
+  if (!cuts) {
+    cuts = (await ptRender(null, { inFile: ptSliceSong.raw, sr: rate, cutsOnly: true, rhythm })).cuts || [];
+    ptSliceCuts.set(ck, cuts);
+    if (ptSliceCuts.size > 16) ptSliceCuts.delete(ptSliceCuts.keys().next().value);
+  }
+  return { sr: rate, pcm: o.noPcm ? null : await fs.promises.readFile(ptSliceSong.raw), cuts, markers: markers.length };
+});
+app.on('will-quit', () => { if (ptSliceSong) { try { fs.rmSync(ptSliceSong.dir, { recursive: true, force: true }); } catch { /* gone */ } } });
+app.on('will-quit', () => { for (const f of ptPreviews.values()) { try { fs.rmSync(f, { force: true }); } catch { /* gone */ } } });
+
+ipcMain.handle('pitchtempo-engine', async () => ({ rubberband: await hasRubberband() }));
+
+// A song's loudness every 5 ms (mono), for Audio Tools' beat-grid view (fine enough to line a grid
+// up with the hits). → { rate: 200, peaks: Float32Array }
+const ptWaveCache = new Map();
+ipcMain.handle('pt-wave', async (_e, p) => {
+  if (typeof p !== 'string' || !isFile(p) || !libKnown(p)) throw new Error('Play the song first.');
+  const st = fs.statSync(p), key = `${p}|${st.size}|${st.mtimeMs}`;
+  if (ptWaveCache.has(key)) return ptWaveCache.get(key);
+  const buf = await new Promise((resolve, reject) => {
+    const child = spawn(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-i', p, '-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], { windowsHide: true });
+    const out = [];
+    child.stdout.on('data', (d) => out.push(d));
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve(Buffer.concat(out)) : reject(new Error('Couldn\'t read the audio.'))));
+  });
+  const s = new Int16Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 2)), per = 40, n = Math.ceil(s.length / per);
+  const peaks = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let m = 0; for (let j = i * per, e = Math.min(s.length, j + per); j < e; j++) { const v = Math.abs(s[j]); if (v > m) m = v; } peaks[i] = m / 32768; }
+  const res = { rate: 200, peaks };
+  ptWaveCache.set(key, res);
+  if (ptWaveCache.size > 8) ptWaveCache.delete(ptWaveCache.keys().next().value);
+  return res;
+});
+// Your music download folder in Local Files (once per folder; see libAddMusicFolder).
+app.whenReady().then(() => setTimeout(libAddMusicFolder, 4000));
+
+// ---------- Updates (updater.js): from GitHub Releases, one click ----------
+// Checked a minute after start and every 6 hours (Settings → Startup → Check for updates). "Update"
+// downloads the new installer, checks it against the release's latest.yml (when there is one), runs it
+// quietly and quits: the installer puts the new version in place and opens Nabbit again.
+const updater = require('./updater');
+const UPDATE_REPO = 'N0lSES/Nabbit';
+let upd = { state: 'idle', info: null, got: 0, total: 0, error: '', checkedAt: 0 };
+const updView = () => ({ current: app.getVersion(), state: upd.state, version: upd.info ? upd.info.version : null, name: upd.info ? upd.info.name : null,
+  notes: upd.info ? upd.info.notes : '', page: upd.info ? upd.info.page : '', got: upd.got, total: upd.total, error: upd.error, checkedAt: upd.checkedAt,
+  auto: readSettings().updateCheck !== false, canInstall: app.isPackaged && process.platform === 'win32' });
+const updTell = () => send('update-state', updView());
+async function updCheck(manual = false) {
+  if (!manual && readSettings().updateCheck === false) return updView();
+  if (upd.state === 'downloading' || upd.state === 'installing') return updView();
+  upd.state = 'checking'; upd.error = ''; updTell();
+  try {
+    const res = await net.fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Nabbit/${app.getVersion()}` }, signal: AbortSignal.timeout(20000) });
+    if (res.status === 404) { upd = { ...upd, state: 'none', info: null }; }
+    else if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+    else {
+      const info = updater.fromRelease(await res.json());
+      upd = { ...upd, info: info && updater.newer(info.version, app.getVersion()) ? info : null };
+      upd.state = upd.info ? 'available' : 'none';
+    }
+  } catch (e) { upd.state = 'error'; upd.error = `Couldn't check for updates: ${e.message}`; }
+  upd.checkedAt = Date.now();
+  updTell();
+  return updView();
+}
+ipcMain.handle('update-state', () => updView());
+ipcMain.handle('update-check', () => updCheck(true));
+ipcMain.handle('update-auto', (_e, on) => { writeSettings({ updateCheck: !!on }); updTell(); return updView(); });
+ipcMain.handle('update-install', async () => {
+  const info = upd.info;
+  if (!info) throw new Error('No update to install.');
+  // Running from source (not installed): the release page instead.
+  if (!app.isPackaged || process.platform !== 'win32') { shell.openExternal(info.page || `https://github.com/${UPDATE_REPO}/releases/latest`); return updView(); }
+  if (upd.state === 'downloading' || upd.state === 'installing') return updView();
+  const dir = path.join(app.getPath('temp'), 'nabbit-update');
+  const file = path.join(dir, info.installer.name.replace(/[^\w .-]/g, '_'));
+  upd.state = 'downloading'; upd.got = 0; upd.total = info.installer.size; upd.error = ''; updTell();
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const res = await net.fetch(info.installer.url, { headers: { 'User-Agent': `Nabbit/${app.getVersion()}` } });
+    if (!res.ok || !res.body) throw new Error(`the download answered ${res.status}`);
+    upd.total = Number(res.headers.get('content-length')) || upd.total;
+    const hash = crypto.createHash('sha512');
+    const out = fs.createWriteStream(file);
+    let told = 0;
+    for await (const chunk of res.body) {
+      const b = Buffer.from(chunk);
+      hash.update(b);
+      if (!out.write(b)) await new Promise((r) => out.once('drain', r));
+      upd.got += b.length;
+      if (Date.now() - told > 250) { told = Date.now(); updTell(); }
+    }
+    await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+    if (info.installer.size && upd.got !== info.installer.size) throw new Error('the download was cut short');
+    // Checked against the release's own list, when it has one.
+    if (info.checksums) {
+      const yml = await (await net.fetch(info.checksums, { signal: AbortSignal.timeout(20000) })).text().catch(() => '');
+      const want = updater.sha512For(yml, info.installer.name);
+      if (want && want !== hash.digest('base64')) throw new Error("the download doesn't match the release (try again)");
+    }
+    upd.state = 'installing'; updTell();
+    // Quietly, then Nabbit opens again (the installer's --force-run).
+    spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    setTimeout(() => { quitting = true; app.quit(); }, 800);
+  } catch (e) {
+    try { fs.rmSync(file, { force: true }); } catch { /* gone */ }
+    upd.state = 'available'; upd.error = `Update failed: ${e.message}`; updTell();
+  }
+  return updView();
+});
+app.whenReady().then(() => {
+  // A finished update's installer, left in temp: removed.
+  try { fs.rmSync(path.join(app.getPath('temp'), 'nabbit-update'), { recursive: true, force: true }); } catch { /* in use */ }
+  setTimeout(() => updCheck().catch(() => {}), 60000);
+  setInterval(() => updCheck().catch(() => {}), 6 * 3600 * 1000);
+});

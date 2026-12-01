@@ -18,7 +18,17 @@ function norm(s) {
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 }
-const words = (s) => norm(s).split(' ').filter(Boolean);
+// Chinese, Japanese and Korean don't put spaces between words: each of their characters counts as a
+// word of its own, so "ピースサイン" is found in "ピースサイン - Peace Sign" and a near-miss still scores.
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]/u;
+const words = (s) => norm(s).replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]/gu, ' $& ').split(' ').filter(Boolean);
+// Which writing a name is in: 'latin', 'cjk', 'other' (Cyrillic, Arabic, …), or '' for none.
+function scriptOf(s) {
+  const t = String(s || '');
+  if (CJK.test(t)) return 'cjk';
+  if (/\p{Script=Latin}/u.test(t)) return 'latin';
+  return /\p{L}/u.test(t) ? 'other' : '';
+}
 
 // Share of the shorter name's words found in the other (0…1).
 function similar(a, b) {
@@ -57,7 +67,14 @@ function pickMatch(rows, want) {
     if (want.kind === 'track' && r.kind && !/^song$/i.test(r.kind)) continue; // a music video can be a different edit
     const t = similar(title, r.title);
     // The artist: from the row, else maybe in its title.
-    const a = artist ? Math.max(similar(artist, r.artist || ''), similar(artist, r.title) * 0.8) : 0.5;
+    let a = artist ? Math.max(similar(artist, r.artist || ''), similar(artist, r.title) * 0.8) : 0.5;
+    // The same song under its artist's name in another writing ("物語シリーズ" vs "Kana Hanazawa",
+    // "米津玄師" vs "Kenshi Yonezu"), or a Japanese / Chinese / Korean title matched in full: the artist
+    // is let go when the length agrees closely (within 3 s).
+    if (a < 0.5 && artist && want.kind === 'track' && want.duration && r.duration && Math.abs(want.duration - r.duration) <= 3) {
+      const other = scriptOf(artist) && scriptOf(r.artist) && scriptOf(artist) !== scriptOf(r.artist);
+      if ((other && t >= 0.9) || (scriptOf(title) === 'cjk' && t >= 0.95)) a = 0.5;
+    }
     if (t < 0.75 || a < 0.5) continue;
     if (want.kind === 'track' && want.duration && r.duration && Math.abs(want.duration - r.duration) > 4) continue;
     if (want.kind === 'album' && want.count && r.tracks && Math.abs(want.count - r.tracks) > 1) continue;
@@ -128,4 +145,42 @@ function qualityLabel(q) {
   return [khz, q.abr ? `${q.abr} kbps` : null].filter(Boolean).join(' · ') + (q.codec ? ` ${q.codec}` : '');
 }
 
-module.exports = { norm, similar, splitTitle, pickMatch, bestAudio, isBetter, qualityLabel };
+// Someone's upload of the song on YouTube or SoundCloud (a fan's, a "topic" re-upload, a lyric video),
+// for when YouTube Music doesn't have it: picked loosely. entries: a search's videos / tracks ({ id,
+// title, duration, channel }). Most of the song's name in the video's title; the artist in the title or the
+// channel, or else a length that agrees closely; the length within 40 s (60 s for a music video).
+// Plainly another thing (a cover, karaoke, nightcore, sped up / slowed, a loop, a reaction, a tutorial)
+// is left out unless asked for; another version (live, remix, acoustic, extended…) only counts less.
+// Nothing like that: the first result that has the song's name in its title.
+// → the best { id, title, duration, channel } or null.
+const NOT_IT = /\b(cover|covers|covered|karaoke|nightcore|sped ?up|slowed|reverb|8d|1 ?hour|10 ?hours?|loop|reaction|reacts?|tutorial|lesson|how to play|mashup)\b/i;
+const VERSION = /\b(live|remix|remixed|instrumental|acoustic|piano version|bass ?boost(ed)?|edit|extended|clean version|tiktok|demo)\b/i;
+function pickUpload(entries, want) {
+  const { title, artist } = splitTitle(want.title, want.artist);
+  const tw = words(title);
+  if (!tw.length) return null;
+  const asked = `${want.title} ${want.album || ''}`;
+  const allowed = (re, t) => { const m = re.exec(t); return !m || new RegExp(`\\b${m[1].replace(/\s/g, ' ?')}\\b`, 'i').test(asked); };
+  const aw = words(artist || '');
+  let best = null, first = null;
+  for (const e of entries || []) {
+    if (!e || !e.id || !e.title) continue;
+    const vt = words(e.title);
+    const have = tw.filter((w) => vt.includes(w)).length / tw.length;
+    if (have < (tw.length <= 2 ? 1 : 0.75)) continue;
+    if (!allowed(NOT_IT, e.title)) continue;
+    if (!first) first = e;
+    const inTitle = aw.length && aw.filter((w) => vt.includes(w)).length / aw.length >= 0.6;
+    const inChannel = aw.length && similar(artist, String(e.channel || '').replace(/\s*-\s*topic$/i, '')) >= 0.6;
+    const d = want.duration && e.duration ? Math.abs(want.duration - e.duration) : null;
+    if (d != null && d > (/video|mv\b/i.test(e.title) ? 60 : 40)) continue;
+    if (aw.length && !inTitle && !inChannel && !(d != null && d <= 5)) continue;
+    const extra = vt.length - tw.length - (inTitle ? aw.length : 0);
+    const score = (d == null ? 0.5 : 1 - d / 40) * 3 + have + (inChannel ? 1 : 0) + (inTitle ? 0.5 : 0) - (allowed(VERSION, e.title) ? 0 : 1.5) - Math.max(0, extra) * 0.03;
+    if (!best || score > best.score) best = { score, e };
+  }
+  const e = best ? best.e : (first && (!want.duration || !first.duration || Math.abs(want.duration - first.duration) <= 90) ? first : null);
+  return e ? { id: e.id, title: e.title, duration: e.duration || null, channel: e.channel || null } : null;
+}
+
+module.exports = { norm, words, scriptOf, similar, splitTitle, pickMatch, pickUpload, bestAudio, isBetter, qualityLabel };

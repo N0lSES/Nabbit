@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http: nbcover:" />
+  <title>Nabbit mini player</title>
+  <style>
+    @font-face { font-family: 'Space Mono'; src: local('Space Mono'), url('assets/fonts/SpaceMono-Regular.ttf') format('truetype'); font-weight: 400; }
+    @font-face { font-family: 'Space Mono'; src: local('Space Mono Bold'), url('assets/fonts/SpaceMono-Bold.ttf') format('truetype'); font-weight: 700; }
+    @font-face { font-family: 'Silkscreen'; src: local('Silkscreen'), url('assets/fonts/Silkscreen-Regular.ttf') format('truetype'); }
+    :root { color-scheme: dark; --bg: #0c0c0c; --panel: #151514; --line: #3a3a38; --text: #e9e9e6; --muted: #9c9c98; --red: #ff2a1f; --shadow: rgba(0,0,0,.5);
+      --mono: 'Space Mono', Consolas, ui-monospace, monospace; --pixel: Silkscreen, 'Space Mono', Consolas, monospace; }
+    @media (prefers-color-scheme: light) { :root { color-scheme: light; --bg: #e8e8e5; --panel: #f3f3f1; --line: #b9b9b6; --text: #0e0e0e; --muted: #5e5e5e; --shadow: rgba(0,0,0,.18); } }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: transparent; color: var(--text); font: 12px/1.35 var(--mono); overflow: hidden; user-select: none; }
+    .card { position: absolute; inset: 0 6px 6px 0; display: grid; grid-template-columns: 92px 1fr; gap: 10px; padding: 8px 10px 8px 8px;
+      background: var(--bg); border: 1px solid var(--text); box-shadow: 5px 5px 0 var(--shadow); -webkit-app-region: drag; animation: rise .35s cubic-bezier(.2,.8,.2,1) both; }
+    .cover { position: relative; width: 92px; height: 92px; background: var(--panel) center / cover no-repeat; border: 1px solid var(--line); }
+    .cover.none::after { content: '♪'; position: absolute; inset: 0; display: grid; place-items: center; font-size: 28px; color: var(--muted); }
+    .info { min-width: 0; display: flex; flex-direction: column; }
+    .top { display: flex; align-items: center; gap: 6px; height: 16px; }
+    .kicker { font: 9px var(--pixel); letter-spacing: .12em; color: var(--muted); text-transform: uppercase; }
+    .top button { -webkit-app-region: no-drag; margin-left: 0; width: 20px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted); font: 12px var(--mono); cursor: pointer; }
+    .top button + button { margin-left: 0; }
+    .top button:hover { color: var(--text); } #close:hover { color: var(--red); }
+    .title { margin-top: 3px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 44px; }
+    .artist { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 44px; }
+    .bar { -webkit-app-region: no-drag; position: relative; height: 8px; margin: 7px 44px 0 0; border: 1px solid var(--text); padding: 1px; cursor: pointer; }
+    .bar > i { display: block; height: 100%; width: 0; background: var(--red); }
+    .ctl { display: flex; align-items: center; gap: 2px; margin-top: auto; padding-right: 46px; }
+    .ctl button { -webkit-app-region: no-drag; width: 30px; height: 24px; display: grid; place-items: center; border: 0; padding: 0; background: none; color: var(--text); cursor: pointer; }
+    .ctl button:hover { color: var(--red); }
+    .ctl svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+    .ctl #pp svg { width: 20px; height: 20px; }
+    .ctl .i-pause { display: none; } .playing .ctl .i-play { display: none; } .playing .ctl .i-pause { display: inline; }
+    #like.on { color: var(--red); } #like.on svg { fill: currentColor; } #like.hidden { visibility: hidden; }
+.time { margin-left: auto; margin-right: 4px; font: 10px var(--mono); color: var(--muted); }
+    /* Volume: the speaker mutes; the slider (or the wheel anywhere on the card) sets it. */
+    .vol { -webkit-app-region: no-drag; display: flex; align-items: center; gap: 3px; margin-left: 6px; }
+    .ctl .vol button { width: 20px; }
+    .vol svg { width: 14px; height: 14px; }
+    .vol .i-off { display: none; } .vol.muted .i-on { display: none; } .vol.muted .i-off { display: inline; }
+    .vol input { -webkit-appearance: none; appearance: none; width: 58px; height: 14px; margin: 0; background: none; cursor: pointer; }
+    .vol input::-webkit-slider-runnable-track { height: 4px; border: 1px solid var(--text); background: linear-gradient(var(--text), var(--text)) 0 0 / var(--v, 80%) 100% no-repeat; }
+    .vol input::-webkit-slider-thumb { -webkit-appearance: none; width: 6px; height: 12px; margin-top: -5px; background: var(--text); border: 0; }
+    .vol.muted input::-webkit-slider-runnable-track { background-size: 0 100%; opacity: .5; }
+    /* Nabbit, on the card's right edge, dancing along. */
+    .pet { position: absolute; right: 4px; bottom: 6px; width: 48px; height: 48px; image-rendering: pixelated; pointer-events: none; transition: transform .12s ease-out; }
+    .empty .title { color: var(--muted); font-weight: 400; }
+    @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) { .card { animation: none; } .pet { transition: none; } }
+  </style>
+</head>
+<body>
+  <div class="card empty" id="card">
+    <div class="cover none" id="cover"></div>
+    <div class="info">
+      <div class="top">
+        <span class="kicker">Nabbit</span>
+        <span class="time" id="time"></span>
+        <button type="button" id="open" title="Open Nabbit" aria-label="Open Nabbit">↗</button>
+        <button type="button" id="close" title="Close the mini player" aria-label="Close the mini player">✕</button>
+      </div>
+      <div class="title" id="title">Nothing playing</div>
+      <div class="artist" id="artist"></div>
+      <div class="bar" id="bar" role="slider" aria-label="Position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"><i id="fill"></i></div>
+      <div class="ctl">
+        <button type="button" id="prev" title="Previous" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M18 6l-8 6 8 6zM6 6v12"/></svg></button>
+        <button type="button" id="pp" title="Play / pause" aria-label="Play / pause"><svg viewBox="0 0 24 24"><path class="i-play" d="M7 4.5l12 7.5-12 7.5z"/><path class="i-pause" d="M8 5v14M16 5v14"/></svg></button>
+        <button type="button" id="next" title="Next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M6 6l8 6-8 6zM18 6v12"/></svg></button>
+        <button type="button" id="like" class="hidden" title="Love" aria-label="Love" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg></button>
+        <span class="vol" id="vol"><button type="button" id="mute" title="Mute (or scroll on the card for the volume)" aria-label="Mute"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="i-on" d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/><path class="i-off" d="M17 9l5 6M22 9l-5 6"/></svg></button><input type="range" id="volume" min="0" max="100" step="1" value="80" aria-label="Volume" /></span>
+      </div>
+    </div>
+    <img class="pet" id="pet" alt="" />
+  </div>
+  <script src="mini.js"></script>
+</body>
+</html>

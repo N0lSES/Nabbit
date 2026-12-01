@@ -57,3 +57,35 @@ test('YouTube: the Opus stream wins unless the other is clearly higher', () => {
   assert.strictEqual(B.bestAudio(fmts(130, 121)).codec, 'AAC');
   assert.strictEqual(B.bestAudio(fmts(256, 140), { preferOpus: true }).codec, 'AAC'); // Premium-level AAC
 });
+
+test('matching across writings: Japanese titles and artists credited in another script', () => {
+  const B = require('../downloader/better');
+  const rows = [
+    { url: 'https://music.youtube.com/watch?v=a', title: '恋愛サーキュレーション', artist: 'Kana Hanazawa', duration: 255, kind: 'Song' },
+    { url: 'https://music.youtube.com/watch?v=b', title: 'ピースサイン - Peace Sign', artist: 'Kenshi Yonezu', duration: 239, kind: 'Song' },
+    { url: 'https://music.youtube.com/watch?v=c', title: '怪物', artist: 'YOASOBI', duration: 205, kind: 'Song' },
+  ];
+  // The series credited instead of the singer: found by the title and length.
+  assert.strictEqual(B.pickMatch(rows, { kind: 'track', title: '恋愛サーキュレーション', artist: '物語シリーズ', duration: 255 }).url, 'https://music.youtube.com/watch?v=a');
+  // …but not when the length is off.
+  assert.strictEqual(B.pickMatch(rows, { kind: 'track', title: '恋愛サーキュレーション', artist: '物語シリーズ', duration: 270 }), null);
+  assert.strictEqual(B.pickMatch(rows, { kind: 'track', title: 'ピースサイン', artist: 'Kenshi Yonezu', duration: 239 }).url, 'https://music.youtube.com/watch?v=b');
+  assert.strictEqual(B.pickMatch(rows, { kind: 'track', title: '怪物', artist: 'YOASOBI', duration: 205 }).url, 'https://music.youtube.com/watch?v=c');
+  // A different song that only shares a character isn't taken.
+  assert.strictEqual(B.pickMatch(rows, { kind: 'track', title: '怪談', artist: 'YOASOBI', duration: 205 }), null);
+  assert.equal(B.scriptOf('米津玄師'), 'cjk'); assert.equal(B.scriptOf('Kenshi'), 'latin');
+});
+
+test('a fan upload on YouTube when YouTube Music has no copy: the song, not a cover or a sped-up one', () => {
+  const v = (id, title, duration, channel) => ({ id: id.padEnd(11, 'x'), title, duration, channel });
+  const list = [v('a', 'Studio B - Exit 47 (Cover)', 304, 'someone'), v('b', 'Exit 47 sped up', 200, 'Studio B'), v('c', 'Studio B - Exit 47 [Lyrics]', 306, 'fan'),
+    v('d', 'Exit 47', 305, 'Studio B - Topic'), v('e', 'Studio B - Exit 47', 400, 'fan2'), v('f', 'Other - Exit 47', 304, 'x')];
+  assert.equal(B.pickUpload(list, { title: 'Exit 47', artist: 'Studio B', duration: 304 }).id, 'dxxxxxxxxxx');
+  assert.equal(B.pickUpload(list.filter((x) => x.id[0] !== 'd'), { title: 'Exit 47', artist: 'Studio B', duration: 304 }).id, 'cxxxxxxxxxx');
+  // A cover when a cover is what's wanted.
+  assert.equal(B.pickUpload(list, { title: 'Exit 47 (Cover)', artist: 'Studio B', duration: 304 }).id, 'axxxxxxxxxx');
+  assert.equal(B.pickUpload(list, { title: 'Nothing Like It', artist: 'Studio B', duration: 304 }), null);
+  // Loosely: the artist spelt differently but the length agrees; a live one only when nothing else is there.
+  assert.equal(B.pickUpload([v('g', 'Exit 47 (audio)', 303, 'randomfan')], { title: 'Exit 47', artist: 'Studyo Bee', duration: 304 }).id, 'gxxxxxxxxxx');
+  assert.equal(B.pickUpload([v('h', 'Studio B - Exit 47 (Live)', 310, 'x'), v('i', 'Studio B - Exit 47 HQ', 312, 'x')], { title: 'Exit 47', artist: 'Studio B', duration: 304 }).id, 'ixxxxxxxxxx');
+});

@@ -1,5 +1,6 @@
 // One-time setup: fetches the engines Nabbit ships with (run: npm run setup)
 //   bin/yt-dlp(.exe)       video downloader
+//   bin/deno.exe           the JavaScript runtime yt-dlp needs for YouTube (found next to yt-dlp; Windows)
 //   vendor/engines/        the converter's ffmpeg 8.0.1 and Ghostscript 10.02.1, the same builds
 //                          File Converter 2.3 CustomVer ships (pinned to a commit of its repository)
 // electron-builder copies bin/ and vendor/ into the packaged app (extraResources).
@@ -66,6 +67,24 @@ async function getYtDlp() {
   if (!isWin) fs.chmodSync(dest, 0o755);
 }
 
+// Since yt-dlp 2025.11.12, YouTube needs an outside JavaScript runtime to solve its challenges; without
+// one most videos come with few or no formats. yt-dlp looks for deno next to itself, so it goes in bin/.
+async function getDeno() {
+  if (!isWin) return console.log('• Skipping Deno (install it, or Node 22+, so yt-dlp can read YouTube).');
+  const dest = path.join(ROOT, 'bin', 'deno.exe');
+  if (fs.existsSync(dest) && !force) return console.log('• deno.exe already present');
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const zip = path.join(ROOT, 'bin', 'deno.zip');
+  console.log('• Downloading Deno (for yt-dlp and YouTube)…');
+  await download('https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip', zip);
+  try { execFileSync('tar', ['-xf', zip, '-C', path.dirname(dest)], { stdio: 'ignore' }); } catch {
+    execFileSync('powershell', ['-NoProfile', '-Command', `Expand-Archive -Force -LiteralPath '${zip}' -DestinationPath '${path.dirname(dest)}'`], { stdio: 'ignore' });
+  }
+  fs.rmSync(zip, { force: true });
+  if (!fs.existsSync(dest)) throw new Error("Couldn't unpack deno.exe.");
+  try { await download('https://raw.githubusercontent.com/denoland/deno/main/LICENSE.md', path.join(ROOT, 'bin', 'deno-LICENSE.md')); } catch { /* the license is MIT; best effort */ }
+}
+
 async function getEngines() {
   if (!isWin) return console.log('• Skipping Windows converter engines (ffmpeg-static and Ghostscript on PATH are used instead).');
   fs.mkdirSync(ENGINES, { recursive: true });
@@ -109,6 +128,7 @@ function cleanupOldBundle() {
     cleanupOldBundle();
     if (force || !fs.existsSync(path.join(ROOT, 'bin', isWin ? 'yt-dlp.exe' : 'yt-dlp'))) await getYtDlp();
     else console.log('• yt-dlp already present');
+    await getDeno();
     await getEngines();
     console.log('\nSetup complete. Run: npm start');
   } catch (e) {

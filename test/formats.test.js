@@ -90,7 +90,7 @@ test('remux pools only hold streams that can be copied', () => {
 test('audio-only dropdown groups', () => {
   const g = F.audioGroups(p, '__none__', true);
   assert.deepStrictEqual(g.map((x) => x.group), ['Best', 'Remux (lossless)', 'Convert (re-encode)', 'Original']);
-  assert.deepStrictEqual(g[0].items.map((i) => i.value), ['best:flac']);
+  assert.deepStrictEqual(g[0].items.map((i) => i.value), ['best:flac', 'best:mp3']);
   assert.deepStrictEqual(g[1].items.map((i) => i.label), ['AAC (remux)', 'OGG (remux)']);
   assert.deepStrictEqual(g[2].items.map((i) => i.label), ['AAC (convert)', 'MP3 (convert)', 'OGG (convert)', 'FLAC (convert)', 'WAV (convert)']);
   // With a video picked there's no "Best" (it's audio only).
@@ -190,18 +190,18 @@ test('highest quality possible: source and result', () => {
   const q = (audio) => ({ video: [], audio });
   const aac = { id: '140', codec: 'AAC', ext: 'm4a', kbps: 130, asr: 44100 };
   const opus = { id: '251', codec: 'Opus', ext: 'webm', kbps: 121, asr: 48000 };
-  // YouTube: Opus unless another is clearly higher.
+  // The stream "OGG (remux)" uses: Opus, even next to a higher-bitrate AAC; else the best there is.
   assert.strictEqual(F.bestSource(q([aac, opus])).id, '251');
-  assert.strictEqual(F.bestSource(q([{ ...aac, kbps: 256 }, opus])).id, '140');
-  // SoundCloud: the 64 kbps Opus loses to the 128 kbps MP3; the original file beats everything.
+  assert.strictEqual(F.bestSource(q([{ ...aac, kbps: 256 }, opus])).id, '251');
+  assert.strictEqual(F.bestSource(q([aac])).id, '140');
+  // Result: FLAC 16-bit or MP3 320 at the source rate, at most 48 kHz; same format kept; MP3 kept for FLAC.
   const mp3 = { id: 'http_mp3_128', codec: 'MP3', ext: 'mp3', kbps: 128, asr: 44100 };
-  assert.strictEqual(F.bestSource(q([mp3, { ...opus, id: 'hls_opus_64', kbps: 64 }])).id, 'http_mp3_128');
-  const wav = { id: 'download', codec: 'WAV', ext: 'wav', original: true };
-  assert.strictEqual(F.bestSource(q([mp3, wav])).id, 'download');
-  // Result: Opus / AAC → 16-bit FLAC; WAV → FLAC at its own bit depth; FLAC and MP3 kept.
-  assert.deepStrictEqual(F.bestOutcome(opus), { keep: false, ext: 'flac', lossless: true, bits: 16 });
-  assert.deepStrictEqual(F.bestOutcome(wav), { keep: false, ext: 'flac', lossless: true, bits: null });
+  assert.deepStrictEqual(F.bestOutcome(opus), { keep: false, ext: 'flac', lossless: true, bits: 16, rate: 48000 });
+  assert.deepStrictEqual(F.bestOutcome(opus, 'mp3'), { keep: false, ext: 'mp3', lossless: false, kbps: 320, rate: 48000 });
+  assert.strictEqual(F.bestOutcome({ codec: 'WAV', ext: 'wav', asr: 96000 }).rate, 48000);
   assert.ok(F.bestOutcome(mp3).keep);
+  assert.ok(F.bestOutcome(mp3, 'mp3').keep);
   assert.ok(F.bestOutcome({ codec: 'FLAC', ext: 'flac', original: true }).keep);
-  assert.deepStrictEqual(F.planDownload('__none__', null, 'best:flac', opus), { videoId: null, audioId: '251', merge: null, post: { type: 'best' } });
+  assert.deepStrictEqual(F.planDownload('__none__', null, 'best:mp3', opus).post, { type: 'best', ext: 'mp3' });
+  assert.deepStrictEqual(F.planDownload('__none__', null, 'best:flac', opus), { videoId: null, audioId: '251', merge: null, post: { type: 'best', ext: 'flac' } });
 });

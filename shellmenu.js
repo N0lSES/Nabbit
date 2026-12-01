@@ -10,6 +10,7 @@ const chain = require('./converter/chain');
 const ROOT = 'HKEY_CURRENT_USER\\Software\\Classes\\SystemFileAssociations';
 const VIDEO = ['3gp', '3gpp', 'avi', 'flv', 'm4v', 'mkv', 'mov', 'mp4', 'mpeg', 'mpg', 'ogv', 'ts', 'webm', 'wmv'];
 const AUDIO = ['aac', 'aiff', 'ape', 'flac', 'm4a', 'm4b', 'mp3', 'oga', 'ogg', 'opus', 'wav', 'wma'];
+const IMAGE = ['avif', 'bmp', 'heic', 'heif', 'jpeg', 'jpg', 'png', 'tif', 'tiff', 'webp'];
 
 const SEPARATOR_ABOVE = 0x20; // CommandFlags: ECF_SEPARATORBEFORE
 // Presets listed under Other ▸ (in their group) instead of with the common formats at the top.
@@ -106,7 +107,7 @@ function buildReg({ launch, icon, presets, previous = [] }) {
       key([...k, 'command'], { '': cmd(`--nabbit-convert=${p.name}`) });
     };
     if (common.length || reach.length) {
-      const conv = [...base, 'shell', '3convert'];
+      const conv = [...base, 'shell', 'c3convert'];
       key(conv, { MUIVerb: 'Convert to', SubCommands: '' });
       let i = 0;
       let audioDone = false;
@@ -133,10 +134,12 @@ function buildReg({ launch, icon, presets, previous = [] }) {
       key(more, { MUIVerb: 'Open in Converter…', CommandFlags: SEPARATOR_ABOVE });
       key([...more, 'command'], { '': cmd('--nabbit-open=convert') });
     }
-    if (VIDEO.includes(ext)) {
-      const comp = [...base, 'shell', '2compress'];
+    const isAV = VIDEO.includes(ext) || AUDIO.includes(ext);
+    // Compress ▸: videos, audio and images (sizes to fit are for videos).
+    if (isAV || IMAGE.includes(ext)) {
+      const comp = [...base, 'shell', 'c2compress'];
       key(comp, { MUIVerb: 'Compress', SubCommands: '' });
-      COMPRESS.forEach((c, i) => {
+      COMPRESS.filter((c) => VIDEO.includes(ext) || !c.arg.startsWith('target:')).forEach((c, i) => {
         const k = [...comp, 'shell', `c${i}`];
         key(k, { MUIVerb: c.label, ...(c.separator ? { CommandFlags: SEPARATOR_ABOVE } : {}) });
         key([...k, 'command'], { '': cmd(`--nabbit-compress=${c.arg}`) });
@@ -145,11 +148,31 @@ function buildReg({ launch, icon, presets, previous = [] }) {
       key(more, { MUIVerb: 'Open in Compressor…', CommandFlags: SEPARATOR_ABOVE });
       key([...more, 'command'], { '': cmd('--nabbit-open=compress') });
     }
-    // Order (Explorer sorts a submenu by key name): Open In Trimmer, Compress ▸, Convert to ▸. The quick
-    // actions come first so the long Convert list can never push them out of the menu.
-    if (VIDEO.includes(ext) || AUDIO.includes(ext)) {
-      const trim = [...base, 'shell', '1trim'];
-      key(trim, { MUIVerb: 'Open In Trimmer' });
+    // Order (Explorer sorts a submenu by key name): the player's Play / Play next / Add to queue / Add to
+    // playlist…; Separate stems, Search on Soulseek; then Share link, Open In Trimmer, Compress ▸,
+    // Convert to ▸. The quick actions come first so the long Convert list can never push them out.
+    if (isAV) {
+      const one = (k, label, arg, sepAbove) => {
+        const at = [...base, 'shell', k];
+        key(at, { MUIVerb: label, ...(sepAbove ? { CommandFlags: SEPARATOR_ABOVE } : {}) });
+        key([...at, 'command'], { '': cmd(arg) });
+      };
+      one('a1play', 'Play', '--nabbit-play=now');
+      one('a2next', 'Play next', '--nabbit-play=next');
+      one('a3queue', 'Add to queue', '--nabbit-play=queue');
+      one('a4list', 'Add to playlist…', '--nabbit-play=playlist');
+      one('b1stems', 'Separate stems', '--nabbit-stems=split', true);
+      one('b2slsk', 'Search on Soulseek', '--nabbit-slsk=search');
+    }
+    // Share link (copy): for videos (Settings → Share links in Nabbit).
+    if (VIDEO.includes(ext)) {
+      const sh = [...base, 'shell', 'c0share'];
+      key(sh, { MUIVerb: 'Share link (copy)', CommandFlags: SEPARATOR_ABOVE });
+      key([...sh, 'command'], { '': cmd('--nabbit-share=link') });
+    }
+    if (isAV) {
+      const trim = [...base, 'shell', 'c1trim'];
+      key(trim, { MUIVerb: 'Open In Trimmer', ...(VIDEO.includes(ext) ? {} : { CommandFlags: SEPARATOR_ABOVE }) });
       key([...trim, 'command'], { '': cmd('--nabbit-open=trim') });
     }
   }
@@ -163,19 +186,20 @@ function removeReg(exts) {
 
 // File types that get the menu: everything a preset converts, plus video / audio (compress, trim).
 function extensions(presets) {
-  const set = new Set([...VIDEO, ...AUDIO, ...require('./converter/extra').inputs()]);
+  const set = new Set([...VIDEO, ...AUDIO, ...IMAGE, ...require('./converter/extra').inputs()]);
   for (const p of presets) for (const t of p.inputTypes || []) if (/^[a-z0-9]{1,10}$/.test(t)) set.add(t);
   return [...set].sort();
 }
 
 // Reads an action from a command line: { action, value, file } or null.
-//   --nabbit-convert=<preset> | --nabbit-compress=quality:high|target:25 | --nabbit-open=trim|compress|convert
+//   --nabbit-convert=<preset> | --nabbit-compress=quality:high|target:25 | --nabbit-open=trim|compress|convert | --nabbit-share=link
+//   | --nabbit-play=now|next|queue|playlist | --nabbit-stems=split | --nabbit-slsk=search
 // isFile(path) → true only for files (not folders).
 function parseArgs(argv, isFile = () => true) {
   const exists = isFile;
-  const flag = argv.find((a) => /^--nabbit-(convert|compress|open|chain)=/.test(a));
+  const flag = argv.find((a) => /^--nabbit-(convert|compress|open|chain|share|play|stems|slsk)=/.test(a));
   if (!flag) return null;
-  const [, action, value] = /^--nabbit-(convert|compress|open|chain)=(.*)$/.exec(flag);
+  const [, action, value] = /^--nabbit-(convert|compress|open|chain|share|play|stems|slsk)=(.*)$/.exec(flag);
   // The file: the last argument that is an existing file. (Not "the one after the flag": Chromium
   // moves switches to the front when it passes a command line to the running Nabbit, and in dev the
   // app folder is an argument too — so only real files count.)
@@ -188,7 +212,11 @@ function parseArgs(argv, isFile = () => true) {
   }
   if (action === 'open' && !['trim', 'compress', 'convert'].includes(value)) return null;
   if (action === 'chain' && !/^[a-z0-9]{1,16}$/.test(value)) return null;
+  if (action === 'share' && value !== 'link') return null;
+  if (action === 'play' && !['now', 'next', 'queue', 'playlist'].includes(value)) return null;
+  if (action === 'stems' && value !== 'split') return null;
+  if (action === 'slsk' && value !== 'search') return null;
   return { action, value, file };
 }
 
-module.exports = { buildReg, removeReg, extensions, parseArgs, COMPRESS, VIDEO, AUDIO };
+module.exports = { IMAGE, buildReg, removeReg, extensions, parseArgs, COMPRESS, VIDEO, AUDIO };

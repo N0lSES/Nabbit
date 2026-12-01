@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Nabbit",
-  "version": "0.5.0",
-  "description": "Send the page you're on, or any link, to the Nabbit app's Video or Music Downloader.",
+  "version": "0.7.2",
+  "description": "Send the page you're on, or any link, to the Nabbit app's Video or Music Downloader, and sign Nabbit in to YouTube Music / SoundCloud / Spotify from here.",
   "icons": {
     "48": "icons/icon-48.png",
     "96": "icons/icon-96.png"
@@ -25,7 +25,9 @@
     "contextMenus",
     "storage",
     "activeTab",
-    "notifications"
+    "notifications",
+    "cookies",
+    "alarms"
   ],
   "host_permissions": [
     "http://127.0.0.1/*"
@@ -66,7 +68,8 @@
       "js": [
         "content/common.js",
         "content/menu.js",
-        "content/youtube.js"
+        "content/youtube.js",
+        "content/signin.js"
       ],
       "run_at": "document_idle"
     },
@@ -77,10 +80,30 @@
       "js": [
         "content/common.js",
         "content/menu.js",
-        "content/soundcloud.js"
+        "content/soundcloud.js",
+        "content/signin.js"
       ],
       "run_at": "document_idle",
       "all_frames": true
+    },
+    {
+      "matches": [
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "content/signin.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://open.spotify.com/*",
+        "https://accounts.spotify.com/*"
+      ],
+      "js": [
+        "content/signin.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
@@ -94,5 +117,11 @@
         "https://soundcloud.com/*"
       ]
     }
+  ],
+  "optional_host_permissions": [
+    "https://*.youtube.com/*",
+    "https://soundcloud.com/*",
+    "https://*.soundcloud.com/*",
+    "https://*.spotify.com/*"
   ]
 }

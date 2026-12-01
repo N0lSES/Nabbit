@@ -1,0 +1,81 @@
+<head>
+  <title>Nabbit</title>
+  <meta description="Your lights to Nabbit's music: the playing song's cover colours, pulsing on its beat and rising with its energy. Nabbit sends it all; keep Nabbit open." />
+  <meta publisher="Nabbit" />
+  <meta property="pulse" label="Beat pulse" type="number" min="0" max="100" default="60" />
+  <meta property="flow" label="Colour flow speed" type="number" min="0" max="100" default="35" />
+  <meta property="idleColor" label="Colour when nothing plays" type="color" default="#e2231a" />
+</head>
+<body style="margin: 0; padding: 0; background: #000">
+  <canvas id="exCanvas" width="320" height="200"></canvas>
+</body>
+<script>
+  // Nabbit (the music player) sends events to this effect (SignalRGB's canvas API):
+  //   c:RRGGBB:RRGGBB   the song's cover colours
+  //   bpm:BPM:MS        its tempo, and how many ms until the next beat (sent now and then, to stay in sync)
+  //   e:0.00            how loud / busy it is right now (0 … 1)
+  //   play / pause / stop
+  var canvas = document.getElementById('exCanvas');
+  var ctx = canvas.getContext('2d');
+  var W = canvas.width, H = canvas.height;
+
+  var c1 = [226, 35, 26], c2 = [255, 140, 60]; // until the first song
+  var t1 = c1.slice(), t2 = c2.slice();         // fading towards these
+  var bpm = 0, beatAt = 0;                       // the next beat (performance.now() time)
+  var energy = 0, energyT = 0;
+  var state = 'stop', lastEvent = 0, flowT = 0, last = performance.now();
+
+  function hex(h) { var n = parseInt(h, 16); return isNaN(n) ? null : [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  function onCanvasApiEvent(apiEvent) {
+    if (apiEvent['sender'] !== 'nabbit') return;
+    var ev = String(apiEvent['event'] || ''), p = ev.split(':');
+    lastEvent = performance.now();
+    if (p[0] === 'c' && p.length === 3) { var a = hex(p[1]), b = hex(p[2]); if (a && b) { t1 = a; t2 = b; } }
+    else if (p[0] === 'bpm' && p.length === 3) { bpm = Number(p[1]) || 0; beatAt = performance.now() + (Number(p[2]) || 0); }
+    else if (p[0] === 'e') energyT = Math.max(0, Math.min(1, Number(p[1]) || 0));
+    else if (ev === 'play' || ev === 'pause' || ev === 'stop') state = ev;
+  }
+  function mix(a, b, k) { return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]; }
+  function rgb(c, k) { return 'rgb(' + Math.round(c[0] * k) + ',' + Math.round(c[1] * k) + ',' + Math.round(c[2] * k) + ')'; }
+
+  function update() {
+    var now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    // Nabbit gone quiet (closed, or nothing sent for a while): its colour, breathing slowly.
+    var idle = state !== 'play' || now - lastEvent > 30000;
+    var ic = hex(String(typeof idleColor !== 'undefined' ? idleColor : '#e2231a').replace('#', '')) || [226, 35, 26];
+    // Colours glide to the new song's over about a second.
+    var k = 1 - Math.exp(-dt * 3);
+    c1 = mix(c1, idle ? ic : t1, k); c2 = mix(c2, idle ? mix(ic, [0, 0, 0], 0.5) : t2, k);
+    energy += (energyT - energy) * (1 - Math.exp(-dt * 8));
+    // The beat: a quick rise and a fall at each one, from the tempo Nabbit sent.
+    var beat = 0;
+    if (!idle && bpm > 0) {
+      var period = 60000 / bpm;
+      var since = (((now - beatAt) % period) + period) % period; // ms since the last beat
+      beat = Math.exp(-since / (period * 0.22));
+    }
+    var amt = (typeof pulse !== 'undefined' ? Number(pulse) : 60) / 100;
+    var level = idle ? 0.35 + 0.15 * Math.sin(now / 1400) : 0.45 + 0.35 * energy + amt * 0.4 * beat;
+    level = Math.max(0.05, Math.min(1, level));
+    flowT += dt * (0.05 + ((typeof flow !== 'undefined' ? Number(flow) : 35) / 100) * (idle ? 0.2 : 0.6 + energy));
+    // A slow wave of the two colours across the canvas (your devices sit on it).
+    var x = (Math.sin(flowT) * 0.5 + 0.5) * W;
+    var g = ctx.createLinearGradient(x - W, 0, x + W, H);
+    g.addColorStop(0, rgb(c2, level));
+    g.addColorStop(0.5, rgb(c1, level));
+    g.addColorStop(1, rgb(c2, level));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    // On the beat, a flash of the main colour from the middle out.
+    if (beat > 0.05 && amt > 0) {
+      var r = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W * (0.3 + 0.5 * beat));
+      r.addColorStop(0, 'rgba(' + Math.round(c1[0]) + ',' + Math.round(c1[1]) + ',' + Math.round(c1[2]) + ',' + (0.6 * beat * amt) + ')');
+      r.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = r;
+      ctx.fillRect(0, 0, W, H);
+    }
+    window.requestAnimationFrame(update);
+  }
+  window.requestAnimationFrame(update);
+</script>

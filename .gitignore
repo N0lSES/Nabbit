@@ -2,7 +2,12 @@ node_modules/
 dist/
 vendor/
 bin/*
-!bin/.gitkeep
+!bin/README.txt
 *.log
 .DS_Store
 Thumbs.db
+
+# VST3 plugin host: the SDK clone, the build folder and the built program
+vsthost/vst3sdk/
+vsthost/build/
+bin/nabbit-vsthost.exe

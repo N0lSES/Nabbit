@@ -1,0 +1,1093 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self' blob:; media-src 'self' file: http://127.0.0.1:*; img-src 'self' https: data:" />
+  <title>Nabbit</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Title bar drawn by the app (so it fades with the theme); Windows adds the window buttons on the right -->
+  <header class="titlebar"><img src="assets/icon.png" alt="" /><span id="win-title">Nabbit</span><span class="tb-code">// _B42;</span><span class="ticks run tb-ticks" aria-hidden="true"></span>
+    <div class="tb-ctrl hidden" id="tb-ctrl">
+      <button type="button" id="tb-min" aria-label="Minimize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" stroke-width="1"/></svg></button>
+      <button type="button" id="tb-max" aria-label="Maximize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path class="i-max" d="M.5.5h9v9h-9z" fill="none" stroke="currentColor" stroke-width="1"/><path class="i-restore" d="M2.5.5h7v7M.5 2.5h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1"/></svg></button>
+      <button type="button" id="tb-close" class="tb-x" aria-label="Close"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M.5.5l9 9M9.5.5l-9 9" stroke="currentColor" stroke-width="1"/></svg></button>
+    </div></header>
+  <aside class="sidebar">
+    <div class="brand"><img class="logo pulse" src="assets/icon.png" alt="" />
+      <div class="brand-text"><span class="brand-name">Nabbit</span><span class="brand-sub">Media toolbox</span></div>
+    </div>
+    <!-- Toolbox / Player: the tools, or a music player for your own files -->
+    <div class="mode-switch" id="mode-switch" role="radiogroup" aria-label="Mode">
+      <button type="button" data-mode-sw="toolbox" role="radio" aria-checked="true" class="on">Toolbox</button>
+      <button type="button" data-mode-sw="player" role="radio" aria-checked="false">Player<span class="mode-eq" id="mode-eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
+    </div>
+    <div class="bars run brand-bars" aria-hidden="true"></div>
+    <!-- Player mode's sidebar: the library -->
+    <div class="lib-side" id="lib-side">
+      <input type="text" id="lib-q" class="lib-q" placeholder="Filter library…" aria-label="Filter the library" spellcheck="false" />
+      <div class="lib-label">■ Library</div>
+      <div class="lib-views" id="lib-views" role="listbox" aria-label="Library views"></div>
+      <div class="lib-label">■ Playlists <button type="button" class="lib-mini" id="lib-newpl" title="A new, empty playlist">+ New</button></div>
+      <div class="lib-pls" id="lib-pls" role="listbox" aria-label="Playlists"></div>
+      <div class="lib-label">■ Artists</div>
+      <div class="lib-artists" id="lib-artists" role="listbox" aria-label="Artists"></div>
+      <div class="lib-label">■ Folders <button type="button" class="lib-mini" id="lib-rescan" title="Look for new and changed files">Rescan</button></div>
+      <div class="lib-folders" id="lib-folders"></div>
+      <button type="button" class="lib-mini lib-add" id="lib-add">+ Add folder</button>
+    </div>
+    <div class="side-label" aria-hidden="true">■ Tools</div>
+    <nav>
+      <button class="tab active" data-tool="download" data-mode="video"><span class="code" aria-hidden="true">01</span><span class="tab-label">Video Downloader</span><span class="arrow" aria-hidden="true">◂</span></button>
+      <button class="tab" data-tool="download" data-mode="music"><span class="code" aria-hidden="true">02</span><span class="tab-label">Music Downloader</span><span class="arrow" aria-hidden="true">◂</span></button>
+      <button class="tab" data-tool="convert"><span class="code" aria-hidden="true">03</span><span class="tab-label">Converter</span><span class="arrow" aria-hidden="true">◂</span></button>
+      <button class="tab" data-tool="trim"><span class="code" aria-hidden="true">04</span><span class="tab-label">Trimmer</span><span class="arrow" aria-hidden="true">◂</span></button>
+      <button class="tab" data-tool="compress"><span class="code" aria-hidden="true">05</span><span class="tab-label">Compressor</span><span class="arrow" aria-hidden="true">◂</span></button>
+      <button class="tab" data-tool="editor"><span class="code" aria-hidden="true">06</span><span class="tab-label">Audio Tools</span><span class="arrow" aria-hidden="true">◂</span></button>
+    </nav>
+    <div class="side-deco" aria-hidden="true"><img class="hud-ink breathe" src="assets/hud/rings.svg" alt="" /></div>
+    <!-- Shows / hides the Recent downloads box on the right -->
+    <button type="button" class="side-recent" id="recent-toggle" aria-controls="recent" aria-expanded="true" title="Recent downloads and running jobs">
+      <span class="live" aria-hidden="true"></span><span>Recent</span><span id="jobs-count" class="jobs-count hidden"></span>
+    </button>
+    <div class="side-foot">
+      <button type="button" class="tab settings-tab" data-tool="settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M12.78 6.52 L14.70 6.85 L14.70 9.15 L12.78 9.48 L12.42 10.33 L13.55 11.93 L11.93 13.55 L10.33 12.42 L9.48 12.78 L9.15 14.70 L6.85 14.70 L6.52 12.78 L5.67 12.42 L4.07 13.55 L2.45 11.93 L3.58 10.33 L3.22 9.48 L1.30 9.15 L1.30 6.85 L3.22 6.52 L3.58 5.67 L2.45 4.07 L4.07 2.45 L5.67 3.58 L6.52 3.22 L6.85 1.30 L9.15 1.30 L9.48 3.22 L10.33 3.58 L11.93 2.45 L13.55 4.07 L12.42 5.67 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+      <div class="version" id="app-version">v0.2.0</div>
+      <div id="theme-switch" class="theme-switch" role="radiogroup" aria-label="Theme">
+        <button type="button" data-theme="system" role="radio" title="System theme" aria-label="System theme">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 14h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" data-theme="light" role="radio" title="Light theme" aria-label="Light theme">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3.1 3.1l1.1 1.1M11.8 11.8l1.1 1.1M3.1 12.9l1.1-1.1M11.8 4.2l1.1-1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" data-theme="dark" role="radio" title="Dark theme" aria-label="Dark theme">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <div class="content">
+    <!-- Downloader -->
+    <section class="panel active" id="download">
+            <div class="hud-tag" aria-hidden="true"><span>■ <b class="v-code">01</b><b class="m-code">02</b>* ——— Downloader</span><span class="sys">SYS.READY <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
+      <div class="hud-title"><h1 id="dl-heading">Video Downloader</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
+      <p class="hint" id="dl-hint">Paste a link to a video.</p>
+
+      <form id="dl-form" class="searchbar" autocomplete="off">
+        <img class="sb-ico hud-ink" src="assets/hud/crosshair.svg" alt="" />
+        <input id="dl-url" type="text" value="https://" placeholder="https://" spellcheck="false" />
+        <button type="button" class="icon-btn" id="dl-clear" title="Clear" aria-label="Clear"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+        <button type="submit" class="search-btn" id="dl-search">Search</button>
+      </form>
+
+      <!-- Video Downloader: one link, or a batch of links (and playlists) downloaded as a queue -->
+      <div class="dl-modes video-only" role="radiogroup" aria-label="Links">
+        <button type="button" class="dl-mode on" data-bmode="one" role="radio" aria-checked="true">One link</button>
+        <button type="button" class="dl-mode" data-bmode="batch" role="radio" aria-checked="false">Batch<span id="bq-mode-n"></span></button>
+      </div>
+      <div class="bq-in video-only hidden" id="bq-in">
+        <label for="bq-links" class="sr-only">Links, one per line</label>
+        <textarea id="bq-links" rows="4" spellcheck="false" placeholder="Paste links, one per line (a playlist adds every video)"></textarea>
+        <div class="bq-in-foot">
+          <span class="bq-lab">Each as</span>
+          <select id="bq-quality" aria-label="Quality"></select>
+          <select id="bq-container" aria-label="Format"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WEBM</option><option value="mp3">Audio · MP3</option><option value="m4a">Audio · M4A</option></select>
+          <span class="bq-note hint small" id="bq-note"></span>
+          <button type="button" class="ghost" id="bq-clear-in">Clear</button>
+          <button type="button" class="primary" id="bq-add">Add to queue</button>
+        </div>
+      </div>
+      <div class="bq video-only hidden" id="bq">
+        <div class="bq-head">
+          <span>■ Queue</span><b id="bq-count">00</b><span class="bq-dim" id="bq-par" title="Downloads running at the same time">2 at a time</span>
+          <span class="bq-sp"></span>
+          <span class="bq-dim" id="bq-left"></span>
+          <button type="button" class="vz-btn" id="bq-pause">Pause</button>
+          <button type="button" class="vz-btn" id="bq-clear-done" title="Remove finished and failed rows">Clear done</button>
+        </div>
+        <ol class="bq-list" id="bq-list"></ol>
+        <div class="bq-foot hint small">Drag rows to reorder · ✕ removes a row (a running one is cancelled)</div>
+      </div>
+
+      <!-- Music Downloader: what to search for when the box holds words instead of a link -->
+      <div id="mu-types" class="mu-types music-only" role="radiogroup" aria-label="Search for">
+        <button type="button" class="chip active" data-type="songs" role="radio" aria-checked="true">Songs</button>
+        <button type="button" class="chip" data-type="albums" role="radio" aria-checked="false">Albums</button>
+        <button type="button" class="chip" data-type="playlists" role="radio" aria-checked="false">Playlists</button>
+        <button type="button" class="chip" data-type="artists" role="radio" aria-checked="false">Artists</button>
+        <button type="button" class="chip slsk-batch-btn hidden" id="slsk-batch-btn" aria-pressed="false" title="Find many at once: lists, CSV files, playlists, links">Batch</button>
+        <div id="mu-provider" class="mu-provider" role="radiogroup" aria-label="Search on">
+          <button type="button" class="seg active" data-provider="ytmusic" role="radio" aria-checked="true">YouTube Music</button>
+          <button type="button" class="seg" data-provider="soundcloud" role="radio" aria-checked="false">SoundCloud</button>
+          <button type="button" class="seg" data-provider="soulseek" role="radio" aria-checked="false">Soulseek</button>
+        </div>
+      </div>
+
+      <!-- Soulseek batch: many inputs (lists, CSV, playlists, links) found and downloaded one after another -->
+      <section id="slsk-batch" class="slsk-batch hidden" aria-label="Soulseek batch">
+        <div class="sb-head"><span>■ Batch</span><button type="button" class="mb-x" id="sb-close" aria-label="Close batch">✕</button></div>
+        <textarea id="sb-text" rows="6" spellcheck="false" placeholder="One per line:
+Artist - Album   ·   s:Artist - Song   ·   title=Song, artist=Name, length=215
+Playlist / album links: YouTube, YouTube Music, Spotify, SoundCloud, Bandcamp, MusicBrainz
+slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
+&quot;Artist - Album&quot; &quot;format=flac; album-track-count&gt;=10&quot;   (conditions, as in sockseek)"></textarea>
+        <div class="sb-row">
+          <button type="button" class="ghost" id="sb-file">Add file…</button>
+          <span class="hint small" id="sb-note">Plain lines are searched as <b id="sb-mode">albums</b> (the chip above); s: makes a line a song.</span>
+          <button type="button" class="ghost" id="sb-preview">Preview</button>
+        </div>
+        <div id="sb-list" class="sb-list hidden"></div>
+        <div class="sb-row sb-go-row hidden" id="sb-go-row">
+          <span class="hint small" id="sb-count"></span>
+          <button type="button" class="primary" id="sb-go">Find &amp; download all</button>
+        </div>
+      </section>
+
+      <div id="dl-state" class="dl-state hidden"></div>
+
+      <!-- Music: results on the left, the opened album beside them -->
+      <div id="mu-split" class="mu-split">
+      <!-- Music search results -->
+      <div id="mu-results" class="mu-results hidden"></div>
+      <button type="button" id="mu-back" class="link-btn mu-back hidden">← Back to results</button>
+
+      <!-- Artist page (filled by renderArtist) -->
+      <article id="mu-artist-page" class="artist-page hidden" aria-live="polite"></article>
+
+      <!-- Album / playlist view -->
+      <article id="mu-album" class="mu-album hidden">
+        <div class="album-head">
+          <img id="mu-cover" alt="" />
+          <div class="album-meta">
+            <div class="album-kind" id="mu-kind">Album</div>
+            <h2 id="mu-title"></h2>
+            <div class="meta-line uploader" id="mu-artist"></div>
+            <div class="meta-line" id="mu-stats"></div>
+            <div class="meta-line src-line hidden" id="mu-src"></div>
+          </div>
+        </div>
+        <div class="track-head">
+          <label class="check"><input type="checkbox" id="mu-all" checked /> Select all</label>
+          <span id="mu-selcount" class="hint small"></span>
+        </div>
+        <ol id="mu-tracks" class="track-list"></ol>
+      </article>
+
+      <article id="dl-card" class="video-card hidden">
+        <div class="thumb-wrap">
+          <img id="dl-thumb" alt="" />
+          <span id="dl-duration-badge" class="duration-badge hidden"></span>
+          <button type="button" id="dl-thumb-btn" class="thumb-dl" title="Download thumbnail" aria-label="Download thumbnail" aria-haspopup="menu" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div id="dl-thumb-menu" class="thumb-menu hidden" role="menu" aria-label="Thumbnail sizes"></div>
+        </div>
+        <div class="video-meta">
+          <h2 id="dl-title"></h2>
+          <div id="dl-uploader" class="meta-line uploader"></div>
+          <div id="dl-stats" class="meta-line"></div>
+          <div id="dl-date" class="meta-line"></div>
+          <div id="dl-tech" class="meta-line"></div>
+          <div id="dl-src" class="meta-line src-line hidden"></div>
+          <div id="dl-source" class="meta-line source"></div>
+        </div>
+      </article>
+      </div>
+
+
+      <!-- Download options: each dropdown only offers what the site actually has for the choices to its left -->
+      <div id="dl-options" class="dl-options hidden">
+        <div class="opt-row" id="dl-vrow">
+          <span class="opt-ico" title="Video">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 10.5 5-3v9l-5-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          </span>
+          <select id="dl-vfmt" title="Video format"></select>
+          <select id="dl-vres" title="Resolution"></select>
+          <select id="dl-vfps" title="Frame rate"></select>
+          <select id="dl-vbr" title="Video bitrate"></select>
+          <span class="opt-size" id="dl-vsize" title="Estimated file size"></span>
+        </div>
+        <div id="dl-oor-note" class="oor-note hidden"></div>
+        <div class="opt-row" id="dl-arow">
+          <span class="opt-ico" title="Audio">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="17.5" cy="16" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+          </span>
+          <select id="dl-afmt" title="Audio format"></select>
+          <select id="dl-asr" title="Sample rate"></select>
+          <!-- Sample size: only shown for lossless formats (FLAC / WAV) -->
+          <select id="dl-abits" class="slot-hidden" title="Sample size"></select>
+          <select id="dl-abr" title="Audio bitrate"></select>
+          <span class="opt-size" id="dl-asize" title="Estimated file size"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Converter (built-in engine ported from File Converter) -->
+    <section class="panel" id="convert">
+      <div class="hud-tag" aria-hidden="true"><span>■ 03* ——— Converter</span><span class="sys">SYS.READY <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
+      <div class="hud-title"><h1>File Converter</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
+      <p class="hint" id="cv-hint">Convert video, audio, images, PDFs and Office documents. Add files to see the presets that fit them.</p>
+
+      <!-- Files (the converter engine) or Playlists (the Playlist Converter, playlist-convert.js) -->
+      <div class="dl-modes cv-modes" role="radiogroup" aria-label="Convert">
+        <button type="button" class="cv-mode on" data-cvmode="files" role="radio" aria-checked="true">Files</button>
+        <button type="button" class="cv-mode" data-cvmode="playlists" role="radio" aria-checked="false">Playlists</button>
+      </div>
+
+      <div id="pc" class="pc hidden">
+        <div class="bq-in pc-in">
+          <label for="pc-src" class="sr-only">Playlist link or list of songs</label>
+          <textarea id="pc-src" rows="3" spellcheck="false" placeholder="Paste a playlist link (Spotify, Apple Music, YouTube Music, SoundCloud, Deezer, TIDAL…), or a list of songs: one per line, like “Artist - Title”. CSV exports work too."></textarea>
+          <div class="bq-in-foot">
+            <span class="bq-lab">Or</span>
+            <select id="pc-mine" aria-label="One of your Nabbit playlists"><option value="">One of my playlists…</option></select>
+            <span class="bq-note hint small" id="pc-read-note"></span>
+            <button type="button" class="ghost" id="pc-clear">Clear</button>
+            <button type="button" class="primary" id="pc-read">Read playlist</button>
+          </div>
+        </div>
+
+        <div class="bq pc-box hidden" id="pc-box">
+          <div class="pc-top">
+            <div class="pc-art" id="pc-art" aria-hidden="true"></div>
+            <div class="pc-meta">
+              <div class="pc-from" id="pc-from"></div>
+              <input type="text" id="pc-name" class="pc-name" aria-label="Playlist name" spellcheck="false" />
+              <div class="pc-count" id="pc-count"></div>
+            </div>
+          </div>
+          <div class="pc-to">
+            <span class="bq-lab">Convert to</span>
+            <div class="mu-provider pc-targets" id="pc-targets" role="radiogroup" aria-label="Convert to">
+              <button type="button" class="seg" data-t="ytmusic" role="radio">YouTube Music</button>
+              <button type="button" class="seg" data-t="soundcloud" role="radio">SoundCloud</button>
+              <button type="button" class="seg" data-t="library" role="radio">My library</button>
+              <button type="button" class="seg" data-t="file" role="radio">File</button>
+            </div>
+            <select id="pc-file" class="hidden" aria-label="File type">
+              <option value="m3u8">M3U8 playlist</option>
+              <option value="csv">CSV (title, artist, album, link)</option>
+              <option value="txt">Text (Artist - Title)</option>
+            </select>
+            <select id="pc-privacy" aria-label="Who can see it">
+              <option value="PRIVATE">Private</option>
+              <option value="UNLISTED">Unlisted</option>
+              <option value="PUBLIC">Public</option>
+            </select>
+          </div>
+          <p class="hint small pc-acct" id="pc-acct"></p>
+          <ol class="pc-list" id="pc-list"></ol>
+          <div class="bq-in-foot pc-foot">
+            <span class="bq-note hint small" id="pc-status"></span>
+            <button type="button" class="ghost hidden" id="pc-stop">Stop</button>
+            <button type="button" class="ghost" id="pc-find">Find songs</button>
+            <button type="button" class="primary" id="pc-make" disabled>Make playlist</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="cv-files">
+      <div id="cv-drop" class="drop">
+        <p>Drop files here, or</p>
+        <button class="ghost" id="cv-add">Add files…</button>
+      </div>
+      <ul id="cv-list" class="file-list"></ul>
+      <div class="row">
+        <div class="field">
+          <span class="field-label" id="cv-pk-label">Preset</span>
+          <!-- The select keeps the value; the picker below shows it with collapsible groups (renderer.js) -->
+          <select id="cv-preset" class="pk-native" tabindex="-1" aria-hidden="true"></select>
+          <div class="pk" id="cv-pk">
+            <button type="button" class="pk-btn" id="cv-pk-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="cv-pk-label cv-pk-val"><span class="pk-val" id="cv-pk-val">Choose a preset</span><span class="pk-caret" aria-hidden="true">▾</span></button>
+            <div class="pk-pop hidden" id="cv-pk-pop">
+              <input type="text" class="pk-filter" id="cv-pk-filter" placeholder="Filter presets…" spellcheck="false" aria-label="Filter presets" />
+              <div class="pk-list" id="cv-pk-list" role="listbox" aria-label="Presets"></div>
+            </div>
+          </div>
+        </div>
+        <label>Hardware encoding (MP4/MKV)
+          <select id="cv-hw">
+            <option value="off">Off (CPU)</option>
+            <option value="cuda">NVIDIA (NVENC)</option>
+            <option value="amf">AMD (AMF)</option>
+          </select>
+        </label>
+      </div>
+      <p id="cv-preset-hint" class="hint small"></p>
+      <div class="row">
+        <button class="primary" id="cv-go">Convert</button>
+        <button class="ghost" id="cv-edit">Edit presets…</button>
+        <button class="ghost" id="cv-reset">Reset presets</button>
+        <button class="ghost" id="cv-reload">Reload presets</button>
+      </div>
+      <p class="hint small" id="cv-engine"></p>
+      </div>
+    </section>
+
+    <!-- Trimmer -->
+    <section class="panel" id="trim">
+      <div class="hud-tag" aria-hidden="true"><span>■ 04* ——— Trimmer</span><span class="sys">LOSSLESS <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
+      <div class="hud-title"><h1>Trimmer</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span><button type="button" class="ghost tm-open" id="tm-open">Open file…</button></div>
+      <div class="tm-file"><b id="tm-name">No file open</b><span id="tm-info">Drop a video or audio file here, or open one. Mark the parts to keep, then export: no re-encoding needed.</span></div>
+
+      <div class="tm-top">
+        <div class="tm-screen" id="tm-screen">
+          <video id="tm-video" preload="auto"></video>
+          <img class="tm-deco hud-ink" src="assets/hud/crosshair.svg" alt="" aria-hidden="true" />
+          <div class="scanline" aria-hidden="true"></div>
+          <div class="tm-ov tl"><span class="live" aria-hidden="true"></span><span id="tm-pstate">No file</span></div>
+          <div class="tm-ov tr hidden" id="tm-kf"></div>
+          <div class="tm-ov bl"><span id="tm-tc">00:00.00</span><span class="dim"> / <span id="tm-dur">00:00.00</span></span></div>
+          <div class="tm-ov br" id="tm-frame"></div>
+          <span class="tm-brk a" aria-hidden="true"></span><span class="tm-brk b" aria-hidden="true"></span>
+          <div class="tm-busy hidden" id="tm-busy" role="status"><span class="spinner"></span><span id="tm-busy-text"></span></div>
+        </div>
+        <div class="tm-segs">
+          <div class="tm-segs-head"><span>■ Segments</span><span id="tm-segcount">00</span></div>
+          <ol id="tm-seglist" class="tm-seglist"></ol>
+          <div class="tm-segs-foot">
+            <div class="tm-keep"><span id="tm-keeplabel">Keeping</span><b id="tm-keeptotal">—</b></div>
+            <div class="tm-row"><button type="button" class="tool" id="tm-add" title="Add a segment at the playhead">+ Add</button><button type="button" class="tool" id="tm-del" title="Remove the selected segment (Delete)" aria-label="Remove the selected segment">✕</button></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tm-transport">
+        <button type="button" class="tool" id="tm-pkf" title="Previous keyframe (Shift+←)" aria-label="Previous keyframe">|◂◂</button>
+        <button type="button" class="tool" id="tm-pf" title="Previous frame (←)" aria-label="Previous frame">◂|</button>
+        <button type="button" class="tm-play" id="tm-play" title="Play / pause (Space)" aria-label="Play"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path class="i-play" d="M4 2.5v11L13 8z" fill="currentColor"/><path class="i-pause" d="M4 2.5h3v11H4zM9 2.5h3v11H9z" fill="currentColor"/></svg></button>
+        <button type="button" class="tool" id="tm-nf" title="Next frame (→)" aria-label="Next frame">|▸</button>
+        <button type="button" class="tool" id="tm-nkf" title="Next keyframe (Shift+→)" aria-label="Next keyframe">▸▸|</button>
+        <span class="tm-gap"></span>
+        <button type="button" class="tool" id="tm-in" title="Start the selected segment here (I)"><kbd>I</kbd> Start</button>
+        <button type="button" class="tool" id="tm-out" title="End the selected segment here (O)"><kbd>O</kbd> End</button>
+        <button type="button" class="tool" id="tm-split" title="Split the segment at the playhead (S)"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle cx="4" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 10.5 12 2M10.5 10.5 4 2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>Split</button>
+        <span class="tm-flex"></span>
+        <button type="button" class="tool" id="tm-snap" title="Save this frame as a PNG (Videos → Nabbit → Frames)" aria-label="Snapshot"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 5h3l1.5-2h3L11 5h3v8H2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="9" r="2.3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+        <button type="button" class="tool" id="tm-zout" title="Zoom out" aria-label="Zoom out">−</button>
+        <span class="tm-zoom" id="tm-zoom">1×</span>
+        <button type="button" class="tool" id="tm-zin" title="Zoom in" aria-label="Zoom in">+</button>
+      </div>
+
+      <div class="tm-timeline" id="tm-tl">
+        <div class="tm-trackarea" id="tm-area">
+          <canvas class="tm-ruler" id="tm-ruler" aria-hidden="true"></canvas>
+          <canvas class="tm-kfs" id="tm-kfs" aria-hidden="true"></canvas>
+          <div class="tm-segrow" id="tm-segrow"></div>
+          <canvas class="tm-wave" id="tm-wave" aria-hidden="true"></canvas>
+          <div class="tm-ph" id="tm-ph" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="tm-tracks" id="tm-tracks"><span class="tm-lab">Tracks</span></div>
+
+      <div class="tm-bar">
+        <div class="tm-opt"><span class="tm-lab">Cut</span>
+          <div class="tm-seg" role="radiogroup" aria-label="Cut mode">
+            <button type="button" class="chip" data-cut="keyframe" title="Lossless and instant. Each segment starts on the keyframe at or before its start.">Keyframe</button>
+            <button type="button" class="chip" data-cut="smart" disabled title="Coming soon: lossless except a few frames at each cut">Smart</button>
+            <button type="button" class="chip active" data-cut="exact" title="Re-encodes: starts and ends on the exact frame. Slower.">Exact</button>
+          </div></div>
+        <div class="tm-opt"><span class="tm-lab">Segments</span>
+          <div class="tm-seg" role="radiogroup" aria-label="Segments">
+            <button type="button" class="chip active" data-keep="1">Keep</button>
+            <button type="button" class="chip" data-keep="0" title="Export everything except the segments">Cut away</button>
+          </div></div>
+        <div class="tm-opt"><span class="tm-lab">Output</span>
+          <div class="tm-seg" role="radiogroup" aria-label="Output">
+            <button type="button" class="chip" data-merge="0" title="One file per segment">Separate</button>
+            <button type="button" class="chip active" data-merge="1">Merge</button>
+          </div></div>
+        <div class="tm-opt tm-fmt"><span class="tm-lab">Format</span>
+          <select id="tm-fmt" title="Output format: the same as the file (no re-encoding), or a Converter preset"><option value="">Same as input</option></select></div>
+        <button type="button" class="primary" id="tm-go" disabled>Export</button>
+      </div>
+    </section>
+
+    <!-- Compressor -->
+    <section class="panel" id="compress">
+      <div class="hud-tag" aria-hidden="true"><span>■ 05* ——— Compressor</span><span class="sys">SYS.READY <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
+      <div class="hud-title"><h1>Compressor</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
+      <p class="hint">Video, audio, images, GIFs and PDFs. Drop a mix: each kind of file has its own settings, and the results are saved in the Nabbit folders (Music, Videos or Documents → Nabbit → Compressed / Misc), or next to the originals: Settings → Where results go.</p>
+      <div class="cp-main">
+        <div class="cp-left">
+          <button type="button" class="cp-drop" id="cp-drop"><img class="hud-ink" src="assets/hud/crosshair.svg" alt="" aria-hidden="true" /><span>Drop files or folders</span><span class="dim">· [+] Add…</span></button>
+          <div class="cp-queue">
+            <div class="cp-qhead"><span class="t">Type</span><span class="f">File</span><span class="s">Size → after</span><span class="v">Saved</span><button type="button" class="cp-clear" id="cp-clear" aria-label="Remove every file from the list" title="Clear the list">✕</button></div>
+            <ol class="cp-list" id="cp-list"></ol>
+            <p class="cp-empty" id="cp-empty">No files yet. Drop some here, or use Add.</p>
+          </div>
+        </div>
+        <div class="cp-set">
+          <div class="cp-set-head"><span id="cp-set-title">■ Settings</span><span id="cp-set-count"></span></div>
+          <div class="cp-set-body" id="cp-set-body"></div>
+          <div class="cp-set-foot"><div><span class="tm-lab">This file</span><span id="cp-sel-before">—</span></div><b class="cp-est" id="cp-sel-after"></b></div>
+        </div>
+      </div>
+      <div class="cp-bar">
+        <label class="check cp-keep"><input type="checkbox" id="cp-keep" checked /> Keep the original if the result isn't smaller</label>
+        <div class="cp-dest"><span class="tm-lab">Save to</span><span>Nabbit's Compressed folders · <b>name_small.ext</b></span></div>
+        <div class="cp-tot"><span class="tm-lab" id="cp-tot-label">0 files</span><span id="cp-tot">—</span></div>
+        <button type="button" class="primary" id="cp-go" disabled>Compress</button>
+      </div>
+    </section>
+
+
+    <!-- Audio Tools: a list of tools that fold down to one row each -->
+    <section class="panel" id="editor">
+      <div class="hud-tag" aria-hidden="true"><span>■ 06* ——— Audio tools</span><span class="sys">SYS.STANDBY <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
+      <div class="hud-title"><h1>Audio Tools</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
+      <p class="hint">Find a song's key, tempo and tuning, master it, split it into stems, and change its pitch and tempo.</p>
+
+      <!-- Key & BPM finder (laid out like Antares Auto-Key: source · result · scale · piano) -->
+      <div class="ed-tools-bar"><span>■ Tools <b id="ed-tools-n"></b></span><button type="button" class="ghost" id="ed-tools-all">Collapse all</button></div>
+      <div class="ed-tools" id="ed-tools">
+      <details class="ak ed-tool" id="tool-keybpm">
+        <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Key &amp; BPM finder</span><span class="ak-sub">Key · tempo · tuning · scale</span></summary>
+        <div class="ak-methods" role="tablist" aria-label="Detection method">
+          <button type="button" class="ak-method active" role="tab" aria-selected="true" data-m="file" id="ak-m-file">
+            <span class="ak-m-label">Use file</span>
+            <svg viewBox="0 0 48 56" aria-hidden="true"><path d="M6 2h24l12 12v40H6z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M30 2v12h12" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M13 36v-6M18 40v-14M23 42v-18M28 38v-10M33 35v-4" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+            <span class="ak-m-file" id="ak-file">Drop a song here, or click</span>
+          </button>
+          <button type="button" class="ak-method" role="tab" aria-selected="false" data-m="manual" id="ak-m-manual">
+            <span class="ak-m-label">Manual</span>
+            <svg viewBox="0 0 56 48" aria-hidden="true"><rect x="2" y="2" width="52" height="44" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M15 2v44M28 2v44M41 2v44" stroke="currentColor" stroke-width="2"/><rect x="11" y="2" width="8" height="26" fill="currentColor"/><rect x="24" y="2" width="8" height="26" fill="currentColor"/><rect x="37" y="2" width="8" height="26" fill="currentColor"/></svg>
+            <span class="ak-m-file">Pick a key, tap the tempo</span>
+          </button>
+        </div>
+
+        <div class="ak-manual hidden" id="ak-manual">
+          <label>Key <select id="ak-root"></select></label>
+          <label>Mode <select id="ak-mode"><option value="major">Major</option><option value="minor">Minor</option></select></label>
+          <label>BPM <input id="ak-bpm-in" type="number" min="20" max="400" step="0.1" placeholder="—" /></label>
+        </div>
+
+        <div class="ak-result" id="ak-result" aria-live="polite">
+          <div class="ak-bpm">
+            <span class="ak-num" id="ak-bpm">---</span><span class="ak-unit">BPM</span>
+            <span class="ak-x"><button type="button" id="ak-half" title="Half the tempo">/2</button><button type="button" id="ak-dbl" title="Double the tempo">X2</button></span>
+          </div>
+          <div class="ak-key">
+            <span class="ak-keyname" id="ak-key">-- -----</span>
+            <span class="ak-rel"><span id="ak-relname">—</span><button type="button" id="ak-swap" title="Switch to the relative major / minor" aria-label="Switch to the relative key">⇅</button></span>
+          </div>
+          <div class="ak-tune"><span id="ak-tune">A=440Hz</span><span class="ak-cam" id="ak-cam">Camelot --</span></div>
+        </div>
+        <div class="ak-status hint small" id="ak-status">Drop a song on “Use file”, or choose Manual.</div>
+
+        <div class="ak-tools">
+          <label>Scale <select id="ak-scale"></select></label>
+          <button type="button" class="ghost" id="ak-tap" title="Tap along to the beat (or press T)">Tap tempo</button>
+          <span class="ak-tools-right">
+            <button type="button" class="ghost" id="ak-copy">Copy</button>
+            <button type="button" class="primary" id="ak-tags" disabled title="Write the BPM and key into the file's tags (MP3, FLAC, Ogg, Opus)">Write to tags</button>
+          </span>
+        </div>
+        <div class="ak-piano" id="ak-piano" role="group" aria-label="Piano: the scale's notes are lit"></div>
+      </details>
+      <details class="ed-tool ms" id="tool-master">
+        <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Mastering</span><span class="ak-sub">Stereo → Spectral → EQ → Clipper</span></summary>
+        <div class="ms-top">
+          <button type="button" class="ms-src" id="ms-src" title="Choose a song to master (or drop one here)">
+            <svg viewBox="0 0 48 56" aria-hidden="true"><path d="M6 2h24l12 12v40H6z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M30 2v12h12" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M13 36v-6M18 40v-14M23 42v-18M28 38v-10M33 35v-4" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+            <span class="ms-src-name" id="ms-name">Drop a song here, or click</span>
+          </button>
+          <div class="ms-transport">
+            <p class="ms-barnote dim">Play, pause and seek on the play bar below (its volume is the listening volume). <button type="button" class="ghost hidden" id="ms-onbar" title="The player has the play bar: put this song back on it">▶ Play on the bar</button></p>
+            <div class="ms-row ms-meters">
+              <button type="button" class="ghost ms-ab" id="ms-ab" title="Hear the song without the chain (B), or with it (A)" aria-pressed="false">A/B · Chain</button>
+              <div class="ms-mgrp" title="Output peak, left and right">
+                <span class="ms-mlab">Out</span>
+                <span class="ms-meter"><span>L</span><i><b id="ms-out-l"></b></i><em id="ms-out-lv">-∞</em></span>
+                <span class="ms-meter"><span>R</span><i><b id="ms-out-r"></b></i><em id="ms-out-rv">-∞</em></span>
+              </div>
+              <div class="ms-mgrp clip" title="How many dB the clipper is taking off, left and right">
+                <span class="ms-mlab">Clip</span>
+                <span class="ms-meter"><span>L</span><i><b id="ms-clip-l"></b></i><em id="ms-clip-lv">0.0</em></span>
+                <span class="ms-meter"><span>R</span><i><b id="ms-clip-r"></b></i><em id="ms-clip-rv">0.0</em></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ms-viz" id="ms-viz">
+          <div class="ms-vz vz-lis">
+            <div class="ms-scope-head"><span>Lissajous</span><span class="ms-corr-lab">Corr <em id="ms-corr">+0.00</em></span></div>
+            <div class="crt"><canvas id="vz-lis" aria-label="Lissajous: the stereo image (up is mono, the diagonals are left and right)"></canvas></div>
+            <div class="ms-corr" title="Correlation: +1 mono, 0 wide, below 0 out of phase (trouble in mono)"><i><b id="ms-corr-bar"></b></i><span>-1</span><span>0</span><span>+1</span></div>
+          </div>
+          <div class="ms-vz vz-osc">
+            <div class="ms-scope-head"><span>Oscilloscope</span><span class="ms-corr-lab"><em id="vz-pitch">—</em></span></div>
+            <div class="crt"><canvas id="vz-osc" aria-label="Oscilloscope, following the pitch"></canvas></div>
+          </div>
+          <div class="ms-vz vz-loud">
+            <div class="ms-scope-head"><span>Loudness</span><button type="button" class="vz-btn" id="vz-reset" title="Start the integrated loudness and peak again">Reset</button></div>
+            <div class="crt"><canvas id="vz-vu" aria-label="VU meters, left and right"></canvas></div>
+            <div class="vz-lufs">
+              <div class="vz-l big"><span>Momentary</span><em id="vz-m">—</em><small>LUFS</small></div>
+              <div class="vz-lbar"><b id="vz-m-bar"></b></div>
+              <div class="vz-l"><span>Short-term</span><em id="vz-s">—</em></div>
+              <div class="vz-l"><span>Integrated</span><em id="vz-i">—</em></div>
+              <div class="vz-l"><span>Peak</span><em id="vz-peak">—</em></div>
+            </div>
+          </div>
+          <div class="ms-vz vz-fft">
+            <div class="ms-scope-head"><span>Spectrum</span><span class="vz-read" id="vz-read"></span>
+              <span class="ms-sa-key"><i class="mid"></i><span id="vz-key-a">Mid</span> <i class="side"></i><span id="vz-key-b">Side</span>
+                <span class="vz-modes"><button type="button" class="vz-btn on" data-m="ms" aria-pressed="true">M/S</button><button type="button" class="vz-btn" data-m="lr" aria-pressed="false">L/R</button></span></span></div>
+            <div class="crt"><canvas id="vz-fft" aria-label="Spectrum analyser with a spectrogram underneath; point at it for the frequency, level and note"></canvas></div>
+          </div>
+        </div>
+        <div class="ms-chain">
+          <section class="ms-fx" data-fx="stereo">
+            <div class="ms-fx-head"><span><b>01</b> Stereo</span><button type="button" class="ms-on" data-on="stereo" aria-pressed="true">On</button></div>
+            <div class="ms-fx-body" id="ms-stereo"></div>
+          </section>
+          <section class="ms-fx" data-fx="spectral">
+            <div class="ms-fx-head"><span><b>02</b> Spectral compressor</span><button type="button" class="ms-on" data-on="spectral" aria-pressed="true">On</button></div>
+            <div class="ms-fx-body" id="ms-spectral"></div>
+          </section>
+          <section class="ms-fx ms-fx-eq" data-fx="eq">
+            <div class="ms-fx-head"><span><b>03</b> EQ</span><span class="ms-eq-tools"><button type="button" class="ghost" id="ms-eq-flat" title="Set every band back to 0 dB">Flat</button><button type="button" class="ms-on" data-on="eq" aria-pressed="true">On</button></span></div>
+            <div class="ms-fx-body">
+              <canvas class="ms-eq" id="ms-eq" height="190" aria-label="EQ: drag a point to change a band, scroll to change its width, double-click to turn it on or off"></canvas>
+              <div class="ms-eq-read hint small" id="ms-eq-read">Drag a point: left / right for the frequency, up / down for the gain. Scroll for the width (Q). Double-click turns a band on or off.</div>
+            </div>
+          </section>
+          <section class="ms-fx" data-fx="clip">
+            <div class="ms-fx-head"><span><b>04</b> Clipper</span><button type="button" class="ms-on" data-on="clip" aria-pressed="true">On</button></div>
+            <div class="ms-fx-body" id="ms-clipper"></div>
+          </section>
+        </div>
+        <div class="ms-foot">
+          <label class="ms-fmt">Save as <select id="ms-format"><option value="auto" title="MP3 stays MP3, WAV stays WAV, anything else becomes FLAC">Auto · like the song</option><option value="wav">WAV · 24-bit</option><option value="flac">FLAC · 24-bit</option><option value="mp3">MP3 · 320 kbps</option></select></label>
+          <button type="button" class="ghost" id="ms-reset" title="Back to the preset's settings">Reset</button>
+          <span class="ms-status hint small" id="ms-status"></span>
+          <button type="button" class="primary" id="ms-export" disabled>Export master</button>
+        </div>
+      </details>
+      <!-- Stem splitter: songs into vocals, drums, bass, ... with a model run on this PC (stems-ui.js) -->
+      <details class="ed-tool sp" id="tool-stems">
+        <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Split vocals and instruments</span><span class="ak-sub">Stems · Demucs · UVR models</span></summary>
+        <div class="sp-body">
+        <p class="hint small">Split songs into vocals, drums, bass and the rest, on this PC. Models are downloaded only when you ask (or use your own).</p>
+        <p class="sp-warn hidden" id="sp-ort">ONNX Runtime isn't installed yet: run <b>npm install</b> in Nabbit's folder, then restart Nabbit.</p>
+        <div class="cp-main">
+          <div class="cp-left">
+            <button type="button" class="cp-drop" id="sp-drop"><img class="hud-ink" src="assets/hud/crosshair.svg" alt="" aria-hidden="true" /><span>Drop songs or videos</span><span class="dim">· [+] Add…</span></button>
+            <div class="cp-queue">
+              <div class="cp-qhead"><span class="t">#</span><span class="f">File</span><span class="v">Status</span><button type="button" class="cp-clear" id="sp-clear" aria-label="Remove every file from the list" title="Clear the list">✕</button></div>
+              <ol class="cp-list" id="sp-list"></ol>
+              <p class="cp-empty" id="sp-empty">No files yet. Drop some here, or use Add.</p>
+            </div>
+          </div>
+          <div class="cp-set">
+            <div class="cp-set-head"><span>■ Settings</span><span id="sp-dev-tag"></span></div>
+            <div class="cp-set-body" id="sp-set"></div>
+          </div>
+        </div>
+        <div class="cp-bar">
+          <label class="check cp-keep"><input type="checkbox" id="sp-sample" /> Try 30 seconds first</label>
+          <div class="cp-dest sp-dest"><span class="tm-lab">Save to</span><span><button type="button" class="sp-link" id="sp-out" title="Choose a folder for the stems (each song gets its own folder in it)"></button> <button type="button" class="sp-link hidden" id="sp-out-reset" title="Back to where results go (Settings)">· the usual place</button></span><span class="dim" id="sp-out-eg"></span></div>
+          <button type="button" class="primary" id="sp-go" disabled>Split</button>
+        </div>
+        <div class="sp-models">
+          <div class="cp-set-head"><span>■ Models</span><span class="sp-dir"><span id="sp-dir" class="dim"></span> <button type="button" class="sp-link" id="sp-dir-btn">Change folder…</button></span></div>
+          <ol class="sp-mlist" id="sp-mlist"></ol>
+          <div class="sp-mfoot"><button type="button" id="sp-add-own">+ Add your own model (.onnx)…</button><span class="dim">UVR's MDX-Net models and Demucs ONNX exports work. Your own models stay where they are.</span></div>
+        </div>
+        </div>
+      </details>
+      <!-- Change pitch and tempo: plays through the player (pitchtempo-ui.js); export with ffmpeg -->
+      <details class="ed-tool pt" id="tool-pitch">
+        <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Change pitch and tempo</span><span class="ak-sub">Pitch · tempo · key · BPM</span></summary>
+        <div class="pt-body">
+          <div class="pt-top">
+            <button type="button" class="ms-src" id="pt-src" title="Choose a song (or drop one here)">
+              <svg viewBox="0 0 48 56" aria-hidden="true"><path d="M6 2h24l12 12v40H6z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M30 2v12h12" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M13 36v-6M18 40v-14M23 42v-18M28 38v-10M33 35v-4" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+              <span class="ms-src-name" id="pt-name">Drop a song here, or click</span>
+            </button>
+            <div class="pt-read">
+              <div class="pt-stat"><span class="tm-lab">Key</span><b id="pt-key">—</b><small id="pt-key0"></small></div>
+              <div class="pt-stat"><span class="tm-lab">Tempo</span><b id="pt-bpm">—</b><small id="pt-bpm0"></small></div>
+              <div class="pt-stat"><span class="tm-lab">Length</span><b id="pt-len">—</b><small id="pt-len0"></small></div>
+              <span id="pt-play-slot"></span>
+            </div>
+          </div>
+          <section class="pt-sec">
+            <div class="pt-sec-head"><span>■ Pitch &amp; tempo</span><label class="check pt-rec" title="Pitch and tempo together, from the pitch (like changing a record's speed or the sample rate): the cleanest sound"><input type="checkbox" id="pt-record" /> Like a record</label></div>
+            <div class="pt-ctls">
+              <label class="pt-ctl"><span class="tm-lab">Pitch <em id="pt-semis-v">0 st</em></span><input type="range" class="cp-range" id="pt-semis" min="-12" max="12" step="1" value="0" aria-label="Pitch in semitones" title="Semitones. Double-click: 0" /></label>
+              <label class="pt-ctl"><span class="tm-lab">Fine <em id="pt-cents-v">0 ¢</em></span><input type="range" class="cp-range" id="pt-cents" min="-100" max="100" step="1" value="0" aria-label="Fine pitch in cents" title="Cents (hundredths of a semitone). Double-click: 0" /></label>
+              <label class="pt-ctl"><span class="tm-lab">Tempo <em id="pt-tempo-v">100 %</em></span><input type="range" class="cp-range" id="pt-tempo" min="50" max="200" step="0.5" value="100" aria-label="Tempo in percent" title="Double-click: 100 %" /></label>
+              <label class="pt-ctl pt-bpmin"><span class="tm-lab">To BPM</span><input type="number" id="pt-bpm-in" min="20" max="400" step="0.1" placeholder="—" aria-label="Target tempo in BPM" /></label>
+            </div>
+          </section>
+          <section class="pt-sec">
+            <div class="pt-sec-head"><span>■ Engine</span></div>
+            <div class="tm-seg cp-seg" id="pt-algo" role="radiogroup" aria-label="Pitch engine"></div>
+            <p class="dim small pt-algo-note" id="pt-algo-note"></p>
+            <div class="pt-more">
+              <label class="pt-ctl pt-formant hidden" id="pt-formant-box"><span class="tm-lab">Formant <em id="pt-formant-v">0 st</em></span><input type="range" class="cp-range" id="pt-formant" min="-12" max="12" step="0.5" value="0" aria-label="Formant shift in semitones" title="Moves the voice's resonances on their own (deeper / chipmunk) without changing the notes. Double-click: 0" /></label>
+              <div class="pt-chord hidden" id="pt-chord">
+                <div class="pt-chord-top"><span class="tm-lab">Chord</span><div class="tm-seg cp-seg" id="pt-chord-presets"></div><label class="check"><input type="checkbox" id="pt-latch" checked /> Latch</label><span class="dim small" id="pt-midi"></span></div>
+                <div class="pt-keys" id="pt-keys" aria-label="Notes of the chord"></div>
+                <p class="dim small" id="pt-chord-note"></p>
+              </div>
+            </div>
+          </section>
+          <section class="pt-sec pt-grid" id="pt-grid">
+            <div class="pt-sec-head"><span>■ Beat grid</span><button type="button" class="ghost sh-btn pt-metro" id="pt-metro" aria-pressed="false" title="Metronome: a click on every beat of the grid while the song plays (higher on the first beat of each bar)">♩ Metronome</button></div>
+            <div class="pt-grid-top">
+              <div class="pt-gbpm"><span class="tm-lab">BPM</span><div class="pt-row"><input type="number" id="pt-gbpm" min="40" max="300" step="1" aria-label="Tempo (whole BPM)" /><button type="button" class="ghost sh-btn" id="pt-ghalf" title="Half the tempo">÷2</button><button type="button" class="ghost sh-btn" id="pt-gdbl" title="Double the tempo">×2</button></div></div>
+              <div class="pt-goff"><span class="tm-lab">Offset <em id="pt-goff-v">0 ms</em></span><div class="pt-row"><button type="button" class="ghost sh-btn" id="pt-gl" title="Grid 5 ms earlier (Shift: 1 ms)">−</button><input type="range" class="cp-range" id="pt-goff" min="0" max="2000" step="1" value="0" aria-label="Where the first bar starts (ms)" title="Moves the grid: where the bars start. Double-click: back to the analysis" /><button type="button" class="ghost sh-btn" id="pt-gr" title="Grid 5 ms later (Shift: 1 ms)">+</button></div></div>
+              <div class="pt-gview"><span class="tm-lab">View</span><div class="pt-row"><div class="tm-seg cp-seg" id="pt-gzoom" aria-label="Zoom"></div><button type="button" class="ghost sh-btn" id="pt-greset" title="Back to what the analysis found (whole BPM)">Reset</button></div></div>
+            </div>
+            <canvas class="pt-gcv" id="pt-gcv" aria-label="The song's waveform with the beat grid"></canvas>
+            <p class="dim small pt-ghint">Drag the grid so the numbered bar lines sit on the downbeats · scroll to move · click to play from there</p>
+          </section>
+          <section class="pt-sec">
+            <div class="pt-sec-head"><span>■ Rhythm</span></div>
+            <div class="pt-rhythm"><div class="tm-seg cp-seg" id="pt-rhythm" role="radiogroup" aria-label="Rhythm"></div><span class="pt-rhy-opts" id="pt-rhy-opts"></span><button type="button" class="ghost sh-btn" id="pt-rhy-go">Render preview</button></div>
+            <p class="dim small pt-rhy-note" id="pt-rhy-note"></p>
+            <div class="pt-shaper hidden" id="pt-shaper"></div>
+          </section>
+          <div class="pt-save">
+            <div class="tm-seg cp-seg" id="pt-fmt" role="radiogroup" aria-label="Save as"></div>
+            <button type="button" class="ghost" id="pt-reset" title="Everything back to the song as recorded">Reset all</button>
+            <button type="button" class="primary" id="pt-go" disabled>Export</button>
+          </div>
+          <p class="hint small pt-note" id="pt-note">It plays on the play bar below, through the player (its tempo with the pitch kept, and DJ mode's pitch shifter). The export is saved in Music → Nabbit → Pitch and Tempo (or next to the song: Settings → Where results go) as "name (+2 st, 110 %)".</p>
+        </div>
+      </details>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section class="panel" id="settings">
+      <div class="hud-tag" aria-hidden="true"><span>■ 07* ——— Config</span><span class="sys">SYS.READY <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
+      <div class="hud-title"><h1>Settings</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
+      <p class="hint">Saved as soon as you change them.</p>
+
+      <div class="set-group win-only">
+        <h2>Startup</h2>
+        <label class="check"><input id="st-login" type="checkbox" /> Start Nabbit when Windows starts</label>
+        <label class="check sub"><input id="st-min" type="checkbox" /> Start minimized in the system tray</label>
+      </div>
+
+      <div class="set-group">
+        <h2>Window</h2>
+        <label class="check"><input id="st-tray" type="checkbox" /> Keep running in the system tray when the window is closed</label>
+        <p class="hint small">Downloads, conversions and the browser extension keep working while Nabbit is in the tray.</p>
+        <label class="check"><input id="st-mediakeys" type="checkbox" /> Media keys always control Nabbit while a song is loaded</label>
+        <p class="hint small">So a browser tab or another app can't take over play / pause, next and previous. With the player closed they go back to other apps.</p>
+      </div>
+
+      <div class="set-group">
+        <h2>Appearance</h2>
+        <div class="mu-provider" id="st-theme" role="radiogroup" aria-label="Theme">
+          <button type="button" class="seg" data-theme="system" role="radio">System</button>
+          <button type="button" class="seg" data-theme="light" role="radio">Light</button>
+          <button type="button" class="seg" data-theme="dark" role="radio">Dark</button>
+        </div>
+        <div class="st-accent">
+          <span class="st-accent-l">Accent colour</span>
+          <span class="st-swatches" id="st-swatches" role="radiogroup" aria-label="Accent colour"></span>
+          <label class="st-pick" title="Any colour"><input type="color" id="st-accent" aria-label="Pick any accent colour" /></label>
+          <button type="button" class="ghost small" id="st-accent-reset" title="Back to Nabbit red">Default</button>
+        </div>
+        <label class="check"><input id="st-fx" type="checkbox" /> Cursor effects (tether lines)</label>
+        <label class="check win-only" id="st-blur-row"><input id="st-blur" type="checkbox" /> Window blur (see-through background, Windows 11)</label>
+      </div>
+
+      <div class="set-group" id="st-nabbit">
+        <h2>Nabbit</h2>
+        <div class="nb-wrap">
+          <div class="nb-stage"><canvas id="nb-preview" width="120" height="120" aria-label="Nabbit, as he'll look"></canvas></div>
+          <div class="nb-opts">
+            <div class="st-accent">
+              <span class="st-accent-l">Colour</span>
+              <span class="st-swatches" id="nb-colours" role="radiogroup" aria-label="Nabbit's colour"></span>
+              <label class="st-pick" title="Any colour"><input type="color" id="nb-colour" aria-label="Pick any colour for Nabbit" /></label>
+            </div>
+            <div class="st-accent">
+              <span class="st-accent-l">Clothes colour</span>
+              <span class="st-swatches" id="nb-cloth-colours" role="radiogroup" aria-label="Clothes colour"></span>
+              <label class="st-pick" title="Any colour"><input type="color" id="nb-cloth" aria-label="Pick any colour for his clothes" /></label>
+            </div>
+            <div class="nb-items">
+              <label>Hat <select id="nb-hat"></select></label>
+              <label>Glasses <select id="nb-eyes"></select></label>
+              <label>Neck <select id="nb-neck"></select></label>
+              <label>Outfit <select id="nb-body"></select></label>
+            </div>
+            <div class="nb-btns">
+              <button type="button" class="ghost small" id="nb-random">Surprise me</button>
+              <button type="button" class="ghost small" id="nb-reset">Reset</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="set-group win-only">
+        <h2>File Explorer</h2>
+        <label class="check"><input id="st-shell" type="checkbox" /> Add Nabbit to the right-click menu in File Explorer (Open In Trimmer, Compress, Convert to)</label>
+      </div>
+
+      <div class="set-group">
+        <h2>Streaming</h2>
+        <label>Quality when playing music
+          <select id="st-sq">
+            <option value="low">Low · about 64 kbps (saves data)</option>
+            <option value="normal">Normal · about 128 kbps</option>
+            <option value="high">High · best available</option>
+          </select>
+        </label>
+        <label class="check" title="Each song is downloaded whole to a temporary file, then played (deleted when the song changes). Off: it streams straight away"><input id="st-pd" type="checkbox" /> Download each song before it plays</label>
+        <label class="check" title="A music video (or a fan upload) from YouTube plays as the same song from its album on YouTube Music, when it's there: no intros, skits or different edits"><input id="st-albumtracks" type="checkbox" /> Play album versions, not music videos</label>
+        <label>Keep up to
+          <select id="st-scache">
+            <option value="256">256 MB of music cached</option>
+            <option value="512">512 MB of music cached</option>
+            <option value="1024">1 GB of music cached</option>
+            <option value="2048">2 GB of music cached</option>
+            <option value="5120">5 GB of music cached</option>
+            <option value="10240">10 GB of music cached</option>
+          </select>
+        </label>
+        <div class="row"><p class="hint small" id="st-scache-info">Cache: empty</p><button type="button" class="ghost" id="st-scache-clear">Clear cache</button></div>
+      </div>
+
+      <div class="set-group" id="lf-group">
+        <h2>Last.fm</h2>
+        <p class="hint small">Sends what you play in Player mode to your Last.fm profile ("scrobbling"), with your own free Last.fm API account: <button type="button" class="linkish" id="lf-create">create one</button> (any name, no callback needed), then paste its API key and shared secret here.</p>
+        <p class="lf-status" id="lf-status">Not set up</p>
+        <div class="lf-keys">
+          <input type="text" id="lf-key" placeholder="API key" spellcheck="false" autocomplete="off" aria-label="Last.fm API key" />
+          <input type="password" id="lf-secret" placeholder="Shared secret" spellcheck="false" autocomplete="off" aria-label="Last.fm shared secret" />
+          <button type="button" class="ghost" id="lf-save">Save</button>
+        </div>
+        <div class="row lf-acts">
+          <button type="button" class="ghost" id="lf-connect">Sign in to Last.fm</button>
+          <button type="button" class="ghost hidden" id="lf-cancel">Cancel</button>
+          <button type="button" class="ghost hidden" id="lf-out">Sign out</button>
+        </div>
+        <label class="check"><input id="lf-on" type="checkbox" /> Scrobble what I play</label>
+        <label class="check"><input id="lf-love" type="checkbox" /> Send ♥ as Last.fm loves</label>
+      </div>
+
+      <div class="set-group" id="sh-group">
+        <h2>Share links</h2>
+        <p class="hint small">Share a video on your PC as a link that plays right in Discord, while Nabbit is open. It goes through Tailscale Funnel (free), so your IP address stays hidden. <button type="button" class="linkish" id="sh-get">Get Tailscale</button> (downloads the installer), sign in, then turn this on. Videos that wouldn't play in Discord get an MP4 copy automatically.</p>
+        <p class="lf-status" id="sh-status">Off</p>
+        <div class="row lf-acts">
+          <button type="button" class="ghost hidden" id="sh-enable">Turn on Funnel for your tailnet</button>
+          <button type="button" class="ghost hidden" id="sh-retry">Try again</button>
+        </div>
+        <label class="check"><input id="sh-on" type="checkbox" /> Share links while Nabbit is open</label>
+        <label class="check"><input id="sh-embed" type="checkbox" /> Lighter copy for Discord's player when a video is too big</label>
+        <p class="hint small" id="sh-embed-info">Discord downloads the whole video within about 10 seconds, so big ones get a smaller copy (for Discord only; the link's page keeps the original).</p>
+        <label>Copy links as
+          <select id="sh-style">
+            <option value="clean">Just the video (clean: no title or link text in Discord)</option>
+            <option value="page">With title and picture (a page; opens the original in a browser)</option>
+          </select>
+        </label>
+        <label>New links last
+          <select id="sh-hours">
+            <option value="1">1 hour</option>
+            <option value="24">1 day</option>
+            <option value="168">1 week</option>
+            <option value="720">30 days</option>
+            <option value="0">Until I take them back</option>
+          </select>
+        </label>
+        <div class="row"><button type="button" class="ghost" id="sh-pick">Share a video…</button><p class="hint small">or drop one here, or right-click a video in Recent or in Explorer (Nabbit ▸ Share link).</p></div>
+        <ul class="sh-list" id="sh-list"></ul>
+        <p class="hint small">Embed not showing in Discord? <button type="button" class="linkish" id="sh-log">See what was asked for</button> (the request log).</p>
+      </div>
+
+      <div class="set-group" id="dc-group">
+        <h2>Discord</h2>
+        <p class="hint small">Shows what you play in Player mode on your Discord profile ("Listening to Nabbit"), with the song's cover and your Nabbit. Your own songs' covers come from your Share address when Share links are on, else from YouTube Music when the album matches. Through the Discord app on this PC: no sign-in.</p>
+        <div class="dc-row">
+          <div class="dc-opts">
+            <div class="mu-provider st-layout" id="dc-mode" role="radiogroup" aria-label="Show on Discord">
+              <button type="button" class="seg" data-v="off" role="radio">Off</button>
+              <button type="button" class="seg" data-v="songs" role="radio">Songs</button>
+              <button type="button" class="seg" data-v="tools" role="radio">Songs + tools</button>
+            </div>
+            <p class="lf-status" id="dc-status">Off</p>
+            <div class="mu-provider st-layout" id="dc-pic" role="radiogroup" aria-label="Picture">
+              <button type="button" class="seg" data-v="mine" role="radio">My Nabbit</button>
+              <button type="button" class="seg" data-v="preset" role="radio">Ready-made</button>
+            </div>
+            <p class="hint small" id="dc-pic-hint"></p>
+            <label class="check"><input id="dc-album" type="checkbox" /> Album name (on hover)</label>
+            <label class="check"><input id="dc-time" type="checkbox" /> Time and progress bar</label>
+            <label class="check"><input id="dc-play" type="checkbox" /> "Play on YouTube Music / SoundCloud" button (streamed songs)</label>
+            <p class="hint small">Streamed songs show their own cover with your Nabbit on it; your own files show your Nabbit (their covers stay on this PC). The Toolbox shows only what's happening ("Converting 3 files"), never file names. Paused for 5 minutes: it goes.</p>
+            <label class="dc-app" id="dc-app-row">Discord application ID
+              <input type="text" id="dc-app" placeholder="e.g. 1234567890123456789" spellcheck="false" autocomplete="off" inputmode="numeric" />
+            </label>
+          </div>
+          <div class="dc-prev"><span class="dc-prev-l">What Discord gets</span><canvas id="dc-preview" width="128" height="128" aria-label="Your Nabbit, as Discord shows him"></canvas></div>
+        </div>
+      </div>
+
+      <div class="set-group" id="st-where">
+        <h2>Where results go</h2>
+        <div class="mu-provider st-layout" id="st-layout" role="radiogroup" aria-label="Where results go">
+          <button type="button" class="seg" data-layout="nabbit" role="radio">Nabbit folders</button>
+          <button type="button" class="seg" data-layout="beside" role="radio">Next to the original</button>
+        </div>
+        <p class="hint small" id="st-layout-hint"></p>
+        <div class="st-folders" id="st-folders"></div>
+      </div>
+
+      <div class="set-group">
+        <h2>Downloads</h2>
+        <label>Save downloads to</label>
+        <div class="folder-pick">
+          <input id="st-dir" type="text" readonly />
+          <button type="button" class="ghost" id="st-dir-pick">Browse</button>
+          <button type="button" class="ghost" id="st-dir-reset" title="Back to Nabbit's folders: Videos\Nabbit\Videos and Music\Nabbit\Music">Reset</button>
+        </div>
+        <label class="check"><input id="st-ytm" type="checkbox" /> Check YouTube Music for a higher-quality copy of SoundCloud songs and albums</label>
+        <p class="hint small">When you open a SoundCloud song or album, Nabbit looks for the same release on YouTube Music and tells you if its audio is better.</p>
+      </div>
+
+      <div class="set-group">
+        <h2>Soulseek</h2>
+        <p class="hint small">Search other people's shared music folders in the Music Downloader (choose <b>Soulseek</b> next to SoundCloud). Signing in with a new name and password creates the account. Only download music you have the right to.</p>
+        <div class="slsk-form">
+          <label>Username <input id="st-slsk-user" type="text" autocomplete="off" spellcheck="false" maxlength="30" /></label>
+          <label>Password <input id="st-slsk-pass" type="password" autocomplete="new-password" /></label>
+          <label>Listening port <input id="st-slsk-port" type="number" min="1024" max="65535" value="2234" /></label>
+        </div>
+        <div class="row"><p class="hint small" id="st-slsk-state">Not signed in.</p><button type="button" class="ghost" id="st-slsk-go">Sign in</button></div>
+        <p class="hint small">Nabbit doesn't share any of your files, and some users only send to people who share, so expect some downloads to be declined. Forwarding the listening port on your router lets more users reach you.</p>
+        <h3 class="set-sub">Search</h3>
+        <div class="slsk-form even">
+          <label>Prefer
+            <select id="st-slsk-pref">
+              <option value="flac">Lossless (FLAC)</option>
+              <option value="mp3">MP3</option>
+              <option value="any">No preference</option>
+            </select>
+          </label>
+          <label>Lowest bitrate (lossy)
+            <select id="st-slsk-minbr">
+              <option value="0">Any</option>
+              <option value="128">128 kbps</option>
+              <option value="192">192 kbps</option>
+              <option value="256">256 kbps</option>
+              <option value="320">320 kbps</option>
+            </select>
+          </label>
+          <label>If little matches
+            <select id="st-slsk-fb">
+              <option value="0">Stop there</option>
+              <option value="1">Also try the first artist</option>
+              <option value="2">Also try each artist</option>
+              <option value="3">…and no artist at all</option>
+            </select>
+          </label>
+        </div>
+        <label class="check"><input id="st-slsk-hires" type="checkbox" /> Prefer hi-res (24-bit, 96 kHz and up) among lossless copies</label>
+        <label class="check"><input id="st-slsk-strict" type="checkbox" /> Exact match: only files whose path has the artist and the title or album</label>
+        <label>Never download from (one username per line)
+          <textarea id="st-slsk-ban" rows="3" spellcheck="false"></textarea>
+        </label>
+      </div>
+
+      <div class="set-group">
+        <h2>Converter</h2>
+        <label>Hardware encoding (MP4/MKV)
+          <select id="st-hw">
+            <option value="off">Off (CPU)</option>
+            <option value="cuda">NVIDIA (NVENC)</option>
+            <option value="amf">AMD (AMF)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="set-group">
+        <h2>Browser extension</h2>
+        <p class="hint small" id="st-ext">No browsers connected.</p>
+        <button type="button" class="ghost" id="st-ext-forget">Disconnect all browsers</button>
+        <div id="st-ext-promo"></div>
+      </div>
+    </section>
+    </div>
+
+    <!-- Player mode (player-mode.js): your music library grouped by album, now playing, play bar -->
+    <div class="lp" id="lp" aria-label="Music library">
+      <div class="lp-row">
+        <div class="lp-main">
+          <div class="lp-head">
+            <span class="lp-title" id="lp-title">Local Files</span>
+            <span class="lp-title lp-ptitle" id="lp-ptitle"></span>
+            <span class="lp-stats" id="lp-stats"></span>
+            <span class="lp-stats lp-pstats" id="lp-pstats"></span>
+            <span class="lp-sp"></span>
+            <span class="lp-scan hidden" id="lp-scan"></span>
+            <button type="button" class="lp-hbtn" id="lp-playall" aria-label="Play all" title="Play all"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M7 4.5v15l12-7.5z"/></svg></button>
+            <button type="button" class="lp-hbtn" id="lp-shuffleall" aria-label="Shuffle all" title="Shuffle all"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3c5 0 5 10 10 10h3M17 14l3 3-3 3M4 17h3c1.5 0 2.5-.9 3.3-2M13.7 9c.8-1.1 1.8-2 3.3-2h3M17 4l3 3-3 3"/></svg></button>
+            <button type="button" class="lp-hbtn" id="lp-sort" aria-label="Sort: Album" title="Sorted by album: click to follow your folders"></button>
+            <span class="tm-seg lp-prov" id="lp-prov" role="tablist" aria-label="Music from"></span>
+          </div>
+          <div class="lp-cols" aria-hidden="true"><span>Artwork</span><span>Album</span><span>#</span><span>Title</span><span>Artist</span><span>Rating</span><span>Time</span></div>
+          <div class="lp-list" id="lp-list" tabindex="-1"></div>
+          <!-- Nabbit Home (nabbit-home.js), YouTube Music / SoundCloud homes and Discovery (home-ui.js) -->
+          <div class="lp-home" id="lp-home" tabindex="-1"></div>
+        </div>
+        <aside class="lp-now" id="lp-now" aria-label="Now playing">
+          <!-- The loop: behind the top of the panel, down to the bottom of the cover's spot -->
+          <div class="lp-loopbg" aria-hidden="true"><video id="lp-loop" class="lp-loop" playsinline muted loop disablepictureinpicture></video></div>
+          <div class="lp-speed">
+            <label class="lp-speed-on"><input type="checkbox" id="lp-speed-on" /> Speed <em id="lp-speed-v">100%</em></label>
+            <input type="range" id="lp-speed" min="-50" max="300" step="0.1" value="0" aria-label="Playback speed (scroll: one semitone)" title="Scroll for one semitone (100 cents) up or down; double-click for 100%" />
+            <div class="lp-ends"><span>-50%</span><span>300%</span></div>
+          </div>
+          <div class="lp-next-name" id="lp-next-name"></div>
+          <div class="lp-now-body">
+            <div class="lp-cover" id="lp-cover"><span id="lp-cover-t"></span>
+              <video id="lp-video" class="lp-video lp-media" playsinline></video>
+              <video id="lp-video-b" class="lp-video lp-media" playsinline></video>
+              <video id="lp-ytv" class="lp-video lp-ytv" playsinline muted></video>
+              <div class="lp-ytinfo hidden" id="lp-ytinfo"><span id="lp-yt-t"></span><span class="lp-yt-aud" role="radiogroup" aria-label="Audio"><button type="button" data-ytaud="local" role="radio" title="Your file plays; the video follows it, muted">Local</button><button type="button" data-ytaud="youtube" role="radio" title="The video plays with its own sound">YouTube</button></span><button type="button" id="lp-yt-next" title="Wrong video: try the next YouTube result">Not this one</button></div>
+              <button type="button" class="lp-vtoggle hidden" id="lp-vtoggle" aria-pressed="false" title="Show the music video instead of the cover">Switch to video</button>
+            </div>
+            <div class="lp-np-head"><div class="lp-np-thumb" id="lp-np-thumb" aria-hidden="true"></div><div class="lp-np-tt">
+              <div class="lp-np-title" id="lp-np-title">Nothing playing</div>
+              <div class="lp-np-artist" id="lp-np-artist">Double-click a song to play it.</div>
+            </div></div>
+            <div class="lp-np-rate"><button type="button" class="lp-heart" id="lp-np-heart" aria-label="Love this song" aria-pressed="false">♥</button><span class="lp-stars" id="lp-np-stars"></span></div>
+            <div class="lp-np-fmt" id="lp-np-fmt"></div>
+            <div class="lp-np-dj hidden" id="lp-np-dj"></div>
+            <div class="lp-lyr-head"><span>Lyrics</span><span id="lp-lyr-src"></span></div>
+            <div class="lp-lyrics" id="lp-lyrics"></div>
+          </div>
+          <!-- Up next: a bar at the bottom of the panel; click it for the whole queue in a pop-up -->
+          <div class="lp-un" id="lp-un">
+            <div class="lp-un-pop hidden" id="lp-un-pop" role="dialog" aria-label="Up next"><div class="lp-un-head"><b>Up next</b><span id="lp-un-count"></span><button type="button" class="lib-mini" id="lp-un-save" title="Your own songs in the queue, as a new playlist">Save as playlist</button></div><ol class="lp-upnext" id="lp-upnext"></ol></div>
+            <button type="button" class="lp-un-btn" id="lp-un-btn" aria-expanded="false" aria-controls="lp-un-pop" title="The queue"><span class="k">Next</span><span class="t" id="lp-un-next">—</span><span class="c" id="lp-un-n"></span><span class="chev" aria-hidden="true">▴</span></button>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- Downloader action bar, docked at the bottom of the window once a video is found -->
+    <div id="dl-bar" class="bottom-bar hidden">
+      <!-- Music extras (single songs and albums) -->
+      <div id="mu-extras" class="bar-extras hidden">
+        <label class="check" title="The album cover, saved inside each file"><input type="checkbox" id="mu-cover-on" checked /> Embed cover art</label>
+        <label class="check" title="Time-synced lyrics from LRCLIB, embedded in the audio file"><input type="checkbox" id="mu-lyrics-on" checked /> Synced lyrics
+          <span class="hint small">from <button type="button" class="link-btn" id="mu-lrclib">LRCLIB</button></span></label>
+      </div>
+      <div class="bar-inner">
+        <!-- Album / playlist options (Get album asks where to save) -->
+        <div id="mu-aopts" class="bar-opts hidden">
+          <span class="bar-label">Format</span>
+          <select id="mu-afmt" title="Format for every track"></select>
+          <select id="mu-aqual" title="Quality"></select>
+          <select id="mu-asr" title="Sample rate"></select>
+          <select id="mu-pack" title="Save as">
+            <option value="folder">Folder</option>
+            <option value="zip">Zip file</option>
+          </select>
+          <span class="opt-size" id="mu-asize" title="Estimated size"></span>
+        </div>
+        <div class="folder-pick" title="Save to">
+          <input id="dl-out" type="text" readonly />
+          <button type="button" class="ghost" data-folder="dl-out">Browse</button>
+        </div>
+        <button type="button" class="ghost pl-start hidden" id="dl-play" title="Play without downloading (cached as it plays)">▶ Play</button>
+        <button class="primary" id="dl-go">Download</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- The play bar (player-mode.js): one player for your library and for songs played from the Music Downloader -->
+  <div class="lp-bar hidden" id="lp-bar">
+    <div class="lp-bar-art" id="lp-bar-art"></div>
+    <div class="lp-bar-meta"><b id="lp-bar-title">—</b><span id="lp-bar-artist"></span><span class="lp-np-rate"><button type="button" class="lp-heart" id="lp-bar-heart" aria-label="Love this song" aria-pressed="false">♥</button><span class="lp-stars" id="lp-bar-stars"></span></span><span class="lp-bar-state" id="lp-bar-state"></span></div>
+    <canvas class="lp-osc" id="lp-osc" aria-hidden="true" title="Oscilloscope: what you're hearing"></canvas>
+    <div class="lp-bar-mid">
+      <div class="lp-transport">
+        <button type="button" class="lp-ico" id="lp-repeat" aria-label="Repeat: off" aria-pressed="false" title="Repeat: off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4"/><path class="i-one" d="M11.2 10.2l1.3-.9v5.4"/></svg></button>
+        <button type="button" class="lp-ico" id="lp-prev" aria-label="Previous" title="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6l-8 6 8 6zM6 6v12"/></svg></button>
+        <button type="button" class="lp-ico big" id="lp-play" aria-label="Play" title="Play (Space)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5l12 7.5-12 7.5z"/><path class="i-pause" d="M8 5v14M16 5v14"/></svg></button>
+        <button type="button" class="lp-ico" id="lp-next" aria-label="Next" title="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l8 6-8 6zM18 6v12"/></svg></button>
+        <button type="button" class="lp-ico" id="lp-shuffle" aria-label="Shuffle" aria-pressed="false" title="Shuffle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3c5 0 5 10 10 10h3M17 14l3 3-3 3M4 17h3c1.5 0 2.5-.9 3.3-2M13.7 9c.8-1.1 1.8-2 3.3-2h3M17 4l3 3-3 3"/></svg></button>
+      </div>
+      <div class="lp-time"><span id="lp-t0">0:00</span><span class="lp-wave"><canvas id="lp-wave" aria-hidden="true"></canvas><input type="range" id="lp-seek" min="0" max="1000" value="0" aria-label="Position" /></span><span id="lp-t1">0:00</span></div>
+    </div>
+    <div class="lp-bar-right">
+      <button type="button" class="lp-ico lp-dj" id="lp-dj" aria-label="DJ mode" aria-pressed="false" aria-expanded="false" title="DJ mode (D): long crossfades in time and in key"><span aria-hidden="true">DJ</span></button>
+      <button type="button" class="lp-ico" id="lp-fx" aria-label="Effects" title="Effects" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16"/><path d="M3 15h4M10 8h4M17 12h4"/></svg></button>
+      <button type="button" class="lp-ico" id="lp-mute" aria-label="Mute" title="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="i-wave" d="M16 9a4 4 0 0 1 0 6"/><path class="i-x" d="M16 10l4 4M20 10l-4 4"/></svg></button>
+      <span class="lp-volwrap" title="Volume · the bars show the output level, left and right (red: clipping)"><canvas id="lp-vmeter" aria-hidden="true"></canvas><input type="range" id="lp-vol" min="0" max="100" value="80" aria-label="Volume" /></span>
+      <button type="button" class="lp-ico lp-close" id="lp-close" aria-label="Stop and close" title="Stop and close the player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+  </div>
+
+  <!-- Recent downloads: what's running now, and the files made lately (drag one out of the window) -->
+  <aside class="recent" id="recent" aria-label="Recent downloads">
+    <div class="rc-head"><span>■ Recent downloads</span><button type="button" class="vz-btn" id="rc-folder" title="Open the download folder">Open folder</button></div>
+    <div class="rc-sec" id="rc-now-h"><span>Now</span><span><button type="button" id="jobs-clear" class="link-btn hidden" title="Remove finished jobs from this list">Clear</button></span></div>
+    <div id="jobs" class="rc-now"><p class="empty">Nothing running.</p></div>
+    <div class="rc-sec"><span>Done</span><span><button type="button" class="link-btn" id="rc-clear" title="Empty this list (the files stay)">Clear</button></span></div>
+    <input type="text" class="rc-filter" id="rc-filter" placeholder="Filter…" aria-label="Filter recent downloads" />
+    <ol class="rc-list" id="rc-list"></ol>
+  </aside>
+  <div class="rc-menu hidden" id="rc-menu" role="menu"></div>
+
+  <script src="nav-history.js"></script>
+  <script src="ranges.js"></script>
+  <script src="../downloader/formats.js"></script>
+  <script src="../compressor.js"></script>
+  <canvas id="fx" aria-hidden="true"></canvas>
+  <div id="gbar" aria-hidden="true"></div>
+  <script src="addon-promo.js"></script>
+  <script src="stream-menu.js"></script>
+  <script src="playlist-convert.js"></script>
+  <script src="../slsk-search.js"></script>
+<script src="../slsk-inputs.js"></script>
+<script src="demo-data.js"></script>
+<script src="demo.js"></script>
+<script src="renderer.js"></script>
+  <script src="fx.js"></script>
+  <script src="tips.js"></script>
+  <script src="scrub.js"></script>
+  <script src="trim.js"></script>
+  <script src="../analyzer.js"></script>
+  <script src="editor.js"></script>
+  <script src="../mastering.js"></script>
+  <script src="../player-core.js"></script>
+  <script src="eq-editor.js"></script>
+  <script src="visualizers.js"></script>
+  <script src="master.js"></script>
+  <script src="recent.js"></script>
+  <script src="batch.js"></script>
+  <script src="../library.js"></script>
+  <script src="player-mode.js"></script>
+  <script src="discovery-ui.js"></script>
+  <script src="nabbit-home.js"></script>
+  <script src="home-ui.js"></script>
+  <script src="nabbit-pet.js"></script>
+  <script src="player-fx.js"></script>
+  <script src="lastfm-ui.js"></script>
+  <script src="share-ui.js"></script>
+  <script src="compress.js"></script>
+  <script src="stems-ui.js"></script>
+  <script src="file-actions.js"></script>
+  <script src="../pitch.js"></script>
+  <script src="shaper-ui.js"></script>
+  <script src="pitchtempo-ui.js"></script>
+  <script src="selects.js"></script>
+</body>
+</html>

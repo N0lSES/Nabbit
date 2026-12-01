@@ -1,0 +1,173 @@
+// Plug-ins and themes (Settings → Plug-ins & themes). Pure: reading and checking their manifests, and
+// the examples Nabbit can write for you. main.js finds them in <userData>/plugins and <userData>/themes.
+//
+// A theme: a folder with theme.json { name, author, description, version, base: 'dark' | 'light' | 'any',
+// vars: { '--bg': '#101010', … } } and, optionally, theme.css (any CSS). Applied over Nabbit's own look.
+//
+// A plug-in: a folder with plugin.json { id, name, version, description, author, main: 'plugin.js',
+// permissions: ['network', 'player', 'notify'] } and its script. It runs in a worker of its own (no
+// access to the page, your files or Nabbit's internals) and talks to Nabbit through `nabbit` (see
+// PLUGIN_API below and the example). Plug-ins are off until you turn each one on.
+
+const PERMISSIONS = {
+  player: 'See what’s playing and control playback',
+  network: 'Fetch things from the internet (https only)',
+  notify: 'Show messages in Nabbit',
+  panel: 'Add a page of its own to Player mode',
+};
+const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+const str = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+
+/** plugin.json → a checked manifest (throws with what's wrong). */
+function pluginManifest(json, folder) {
+  if (!json || typeof json !== 'object') throw new Error('plugin.json isn’t valid JSON.');
+  const id = str(json.id, 64).toLowerCase() || String(folder || '').toLowerCase();
+  if (!ID.test(id)) throw new Error('Its id should be lower-case letters, numbers, dots and dashes.');
+  const main = str(json.main, 100) || 'plugin.js';
+  if (!/^[\w.-]+\.js$/.test(main)) throw new Error('"main" should be a .js file in the plug-in’s folder.');
+  const perms = (Array.isArray(json.permissions) ? json.permissions : []).map(String).filter((p) => p in PERMISSIONS);
+  return { id, name: str(json.name, 60) || id, version: str(json.version, 20) || '0.0.0', description: str(json.description, 300), author: str(json.author, 60), main, permissions: [...new Set(perms)] };
+}
+const VAR = /^--[a-z0-9-]{1,40}$/i;
+const VALUE = /^[^;{}<>\\]{1,300}$/;
+// A theme's own pictures and fonts: files in its folder (up to two sub-folders deep), served to the page as
+// nbtheme://<theme id>/<file> (main.js). Only these kinds of file; nothing outside the theme's folder.
+const ASSET = /^(?!.*\.\.)[\w-][\w .-]{0,80}(?:\/[\w-][\w .-]{0,80}){0,2}\.(png|jpe?g|gif|webp|avif|svg|woff2?|ttf|otf)$/i;
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf' };
+const assetFile = (f) => { const v = String(f || '').trim().replace(/\\/g, '/').replace(/^\.\//, ''); return ASSET.test(v) ? v : ''; };
+const assetUrl = (id, f) => `nbtheme://${id}/${f.split('/').map(encodeURIComponent).join('/')}`;
+const URLS = /url\(\s*(['"]?)([^)'"]*)\1\s*\)/gi;
+/** url(…)s in a theme's CSS or colours: data: kept, the theme's own files pointed at nbtheme://, anything else removed. */
+function localUrls(text, id) {
+  return String(text || '').replace(URLS, (m, q, u) => {
+    if (/^data:/i.test(u.trim())) return m;
+    const f = id ? assetFile(u) : '';
+    return f ? `url("${assetUrl(id, f)}")` : 'none';
+  });
+}
+/** theme.json → a checked theme: only CSS custom properties with plain values (url() only to its own files). */
+function themeManifest(json, folder) {
+  if (!json || typeof json !== 'object') throw new Error('theme.json isn’t valid JSON.');
+  const id = String(folder || '').toLowerCase();
+  if (!ID.test(id)) throw new Error('The theme’s folder name should be lower-case letters, numbers, dots and dashes.');
+  const vars = {};
+  for (const [k, v] of Object.entries(json.vars || {})) {
+    const val = String(v).trim();
+    if (!VAR.test(k) || !VALUE.test(val) || /expression|@import|javascript:/i.test(val)) continue;
+    if (/url\s*\(/i.test(val) && [...val.matchAll(URLS)].some((m) => !assetFile(m[2]) && !/^data:/i.test(m[2]))) continue;
+    vars[k] = val;
+  }
+  // Fonts of its own: [{ family, file, weight, style }] (or { "Family": "file.woff2" }).
+  const fl = Array.isArray(json.fonts) ? json.fonts : Object.entries(json.fonts && typeof json.fonts === 'object' ? json.fonts : {}).map(([family, file]) => ({ family, file }));
+  const fonts = fl.slice(0, 12).map((f) => ({ family: str(f && f.family, 60).replace(/['"\\;{}<>]/g, ''), file: assetFile(f && f.file), weight: /^\d{3}$|^(normal|bold)$/.test(String(f && f.weight)) ? String(f.weight) : '', style: f && f.style === 'italic' ? 'italic' : '' })).filter((f) => f.family && f.file && /\.(woff2?|ttf|otf)$/i.test(f.file));
+  // A picture behind everything: "background": "bg.jpg" or { image, dim (0–1, how much the colour covers it), blur (px) }.
+  const b = typeof json.background === 'string' ? { image: json.background } : json.background && typeof json.background === 'object' ? json.background : null;
+  const img = b && assetFile(b.image);
+  const background = img && !/\.(woff2?|ttf|otf)$/i.test(img) ? { image: img, dim: Math.max(0, Math.min(1, Number.isFinite(+b.dim) ? +b.dim : 0.6)), blur: Math.max(0, Math.min(40, Number(b.blur) || 0)) } : null;
+  return { id, name: str(json.name, 60) || id, author: str(json.author, 60), description: str(json.description, 300), version: str(json.version, 20) || '1.0', base: ['dark', 'light'].includes(json.base) ? json.base : 'any', vars, fonts, background, css: str(json.css, 100) || 'theme.css' };
+}
+/** A theme's own CSS, made safe to add: no @import (it can't fetch more), only data: and its own files in url(). */
+function cleanCss(css, id) {
+  return localUrls(String(css || '').slice(0, 200000).replace(/@import[^;]*;?/gi, ''), id);
+}
+// Reduce effects and Performance mode (html.lite-fx) still hold with a theme on: its animations, transitions
+// and see-through blurs are stopped like Nabbit's own. In a layer: an !important in a layer wins over any
+// unlayered one, however specific, so a theme's own "!important" can't keep them going.
+const LITE = '@layer nabbit-lite { html.lite-fx, html.lite-fx *, html.lite-fx::before, html.lite-fx::after, html.lite-fx *::before, html.lite-fx *::after { animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; transition-delay: 0s !important; backdrop-filter: none !important; } }';
+/** Everything a theme adds, as CSS: its fonts, its background picture, its colours and its own CSS. */
+function themeSheet(t, css) {
+  const vars = Object.entries(t.vars || {}).map(([k, v]) => `${k}: ${localUrls(v, t.id)} !important;`).join(' ');
+  const out = [];
+  for (const f of t.fonts || []) out.push(`@font-face { font-family: "${f.family}"; src: url("${assetUrl(t.id, f.file)}"); font-display: swap;${f.weight ? ` font-weight: ${f.weight};` : ''}${f.style ? ` font-style: ${f.style};` : ''} }`);
+  out.push(`:root, body { ${vars} }`);
+  if (t.background) {
+    // (Not "fixed": the page itself never scrolls, and a fixed picture is repainted more often.)
+    out.push(`html, html.blur { background: var(--bg) url("${assetUrl(t.id, t.background.image)}") center / cover no-repeat; }`);
+    // Blurring a picture the size of the window costs on every repaint: off with Reduce effects / Performance mode.
+    if (t.background.blur) out.push(`html:not(.lite-fx)::before { content: ""; position: fixed; inset: -${t.background.blur * 2}px; z-index: -1; background: inherit; filter: blur(${t.background.blur}px); }`);
+    const d = Math.round(t.background.dim * 100);
+    out.push(`html body { background: color-mix(in srgb, var(--bg) ${d}%, transparent) !important; }`);
+    out.push(`html .titlebar, html .sidebar, html .lp-bar { background: color-mix(in srgb, var(--panel) ${Math.min(100, d + 10)}%, transparent); }`);
+  }
+  out.push(cleanCss(css, t.id));
+  out.push(LITE);
+  return out.join('\n');
+}
+
+// ---------- Examples ----------
+const EXAMPLE_PLUGIN = {
+  'plugin.json': JSON.stringify({
+    id: 'sleep-timer', name: 'Sleep timer', version: '1.0.0', author: 'Nabbit', description: 'Stops the music after 15, 30, 45 or 60 minutes, or at the end of the song. An example of a Nabbit plug-in: open its folder to see how it works.',
+    main: 'plugin.js', permissions: ['player', 'notify', 'panel'],
+  }, null, 2),
+  'plugin.js': `// Sleep timer: an example Nabbit plug-in. It runs in a worker of its own; \`nabbit\` is its way to Nabbit.
+//
+//   nabbit.command(id, title, fn)          a command (Player → Plug-ins menu)
+//   nabbit.panel(id, title)                a page of its own in Player mode ('panel' permission);
+//   nabbit.render(id, html)                  its content: simple HTML (no scripts); <button data-action="x">
+//                                            calls nabbit.on('action', ({ panel, action }) => …)
+//   nabbit.on('song', fn)                  the song changed: { title, artist, album, duration } ('player')
+//   nabbit.on('state', fn)                 playing or paused: { playing, position } ('player')
+//   nabbit.player.pause() / .resume() / .next() / .previous() / .now()   ('player')
+//   nabbit.toast(text)                     a message at the bottom of the window ('notify')
+//   nabbit.fetch(url, { method, headers, body }) → { status, text }       https only ('network')
+//   nabbit.storage.get(key) / .set(key, value)    kept for this plug-in
+
+let until = 0, endOfSong = false, timer = null;
+function stop() {
+  clearTimeout(timer);
+  until = 0; endOfSong = false;
+  draw();
+}
+function start(minutes) {
+  clearTimeout(timer);
+  endOfSong = false;
+  until = Date.now() + minutes * 60000;
+  timer = setTimeout(() => { nabbit.player.pause(); nabbit.toast('Sleep timer: goodnight'); stop(); }, minutes * 60000);
+  nabbit.toast(\`Sleep timer: the music stops in \${minutes} minutes\`);
+  draw();
+}
+function draw() {
+  const left = until ? Math.max(0, Math.round((until - Date.now()) / 60000)) : 0;
+  const state = endOfSong ? 'Stopping at the end of this song.' : until ? \`Stopping in \${left} minute\${left === 1 ? '' : 's'}.\` : 'Off.';
+  nabbit.render('timer', \`<h3>Sleep timer</h3><p>\${state}</p>
+    <p><button data-action="15">15 min</button> <button data-action="30">30 min</button> <button data-action="45">45 min</button> <button data-action="60">60 min</button></p>
+    <p><button data-action="song">At the end of this song</button> <button data-action="off">Off</button></p>\`);
+}
+nabbit.panel('timer', 'Sleep timer');
+for (const m of [15, 30, 45, 60]) nabbit.command(\`stop-\${m}\`, \`Sleep timer: \${m} minutes\`, () => start(m));
+nabbit.command('stop-song', 'Sleep timer: end of this song', () => { stop(); endOfSong = true; nabbit.toast('Sleep timer: the music stops after this song'); draw(); });
+nabbit.command('off', 'Sleep timer: off', () => { stop(); nabbit.toast('Sleep timer off'); });
+nabbit.on('action', ({ action }) => {
+  if (action === 'off') stop();
+  else if (action === 'song') { stop(); endOfSong = true; draw(); }
+  else start(Number(action));
+});
+nabbit.on('song', () => { if (endOfSong) { nabbit.player.pause(); nabbit.toast('Sleep timer: goodnight'); stop(); } });
+setInterval(() => { if (until) draw(); }, 30000);
+draw();
+`,
+};
+function exampleTheme(vars) {
+  return {
+    'theme.json': JSON.stringify({ name: 'My theme', author: 'You', description: 'Your colours: change any of these, then pick it in Settings → Plug-ins & themes (Reload after saving).', version: '1.0', base: 'any', vars }, null, 2),
+    'theme.css': `/* Any CSS here is added after Nabbit's own, e.g.:
+.lp-np-title { letter-spacing: .05em; }
+
+Pictures and fonts: put the files in this folder (or a folder inside it) and point at them by name:
+.lp-bar { background-image: url("img/stripes.png"); }
+
+In theme.json you can also add:
+  "background": { "image": "bg.jpg", "dim": 0.6, "blur": 0 }   a picture behind everything (dim: how much
+                                                              the theme's colour covers it, 0–1)
+  "fonts": { "My Font": "fonts/MyFont.woff2" }                then use it: "vars": { "--display": "'My Font'" }
+Nabbit's fonts are --mono (most text), --display (titles) and --pixel (small labels).
+Pictures: png, jpg, gif, webp, avif, svg. Fonts: woff2, woff, ttf, otf. Nothing from the internet.
+*/
+`,
+  };
+}
+// The colours a theme can set (Nabbit's own, read from the page when making an example).
+const THEME_VARS = ['--bg', '--panel', '--panel-2', '--line', '--line-strong', '--text', '--muted', '--hover', '--active', '--accent', '--on-accent', '--red', '--on-red', '--ok', '--err'];
+
+module.exports = { PERMISSIONS, pluginManifest, themeManifest, cleanCss, themeSheet, localUrls, assetFile, MIME, EXAMPLE_PLUGIN, exampleTheme, THEME_VARS };

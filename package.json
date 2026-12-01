@@ -1,7 +1,7 @@
 {
   "name": "nabbit",
   "productName": "Nabbit",
-  "version": "0.1.0",
+  "version": "0.3.3",
   "description": "Media toolbox: video downloader, file converter (engine ported from File Converter), trimmer and compressor",
   "main": "main.js",
   "scripts": {
@@ -9,12 +9,15 @@
     "start": "electron .",
     "dist": "electron-builder --win",
     "setup:force": "node scripts/setup.js --force",
-    "test": "node --test",
-    "pack:ext": "node scripts/pack-extension.js"
+    "test": "node --test \"test/*.test.js\"",
+    "pack:ext": "node scripts/pack-extension.js",
+    "demo": "node scripts/build-demo.js",
+    "pack:chrome": "node scripts/build-chrome-extension.js"
   },
   "dependencies": {
     "ffmpeg-static": "^5.2.0",
-    "ffprobe-static": "^3.1.0"
+    "ffprobe-static": "^3.1.0",
+    "onnxruntime-node": "^1.22.0"
   },
   "devDependencies": {
     "electron": "^33.0.0",
@@ -24,11 +27,7 @@
     "appId": "com.nabbit.app",
     "productName": "Nabbit",
     "files": [
-      "main.js",
-      "preload.js",
-      "bridge.js",
-      "shellmenu.js",
-      "streamer.js",
+      "*.js",
       "converter/**/*",
       "downloader/**/*",
       "src/**/*",
@@ -38,16 +37,29 @@
     "asarUnpack": [
       "node_modules/ffmpeg-static/**",
       "node_modules/ffprobe-static/**",
+      "node_modules/onnxruntime-node/**",
       "converter/office-to-pdf.ps1"
     ],
     "extraResources": [
       {
         "from": "bin",
-        "to": "bin"
+        "to": "bin",
+        "filter": [
+          "**/*",
+          "!yt-dlp.pin",
+          "!yt-dlp-latest*",
+          "!yt-dlp.prev*",
+          "!*.old",
+          "!README.txt"
+        ]
       },
       {
         "from": "vendor",
         "to": "vendor"
+      },
+      {
+        "from": "extension/chrome",
+        "to": "extension-chrome"
       }
     ],
     "win": {

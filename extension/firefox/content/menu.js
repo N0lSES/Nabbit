@@ -276,7 +276,7 @@ var nabbitMenu; // shared with the other content scripts
       const pk = el('select');
       // "Highest quality possible" is for YouTube only (SoundCloud's streams don't go that high).
       const yt = /(^|\.)(youtube\.com|youtu\.be)$/i.test(new URL(url).hostname);
-      const formats = yt ? m.formats : m.formats.filter((x) => x.value !== 'best:flac');
+      const formats = yt ? m.formats : m.formats.filter((x) => !String(x.value).startsWith('best:'));
       fill(f, formats, prefs.format && formats.some((x) => x.value === prefs.format) ? prefs.format : yt ? 'best:flac' : 'orig:best');
       const update = () => {
         const [kind, ext] = f.value.split(':');

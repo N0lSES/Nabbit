@@ -5,7 +5,8 @@ const Formats = require('./formats');
 const music = require('./music');
 
 const MUSIC_FORMATS = [
-  { group: 'Best', value: 'best:flac', label: 'Highest quality possible (FLAC)' },
+  { group: 'Best', value: 'best:flac', label: 'Highest quality · FLAC (up to 48 kHz)' },
+  { group: 'Best', value: 'best:mp3', label: 'Highest quality · MP3 320 (up to 48 kHz)' },
   { group: 'Original', value: 'orig:best', label: 'Best · Original' },
   { group: 'Original', value: 'orig:m4a', label: 'Best · M4A (AAC)' },
   { group: 'Original', value: 'orig:opus', label: 'Best · WEBM (Opus)' },
@@ -77,7 +78,8 @@ function videoArgs({ quality, container }) {
 // Music, one track: the same format choices as an album (selector + remux / convert step).
 function trackJob(url, opts) {
   // "Highest quality possible" is for YouTube only; elsewhere it means the best original.
-  const format = opts.format === 'best:flac' && !/(^|\.)(youtube\.com|youtu\.be)\//i.test(String(url).replace(/^https?:\/\//, '')) ? 'orig:best' : opts.format;
+  const notYt = !/(^|\.)(youtube\.com|youtu\.be)\//i.test(String(url).replace(/^https?:\/\//, ''));
+  const format = notYt && opts.format === 'best:flac' ? 'orig:best' : notYt && opts.format === 'best:mp3' ? 'convert:mp3' : opts.format;
   const fmt = music.albumFormat(format);
   return {
     url,

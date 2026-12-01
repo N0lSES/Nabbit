@@ -35,7 +35,8 @@ async function call(path, { method = 'GET', body, token } = {}) {
 
 // → { app, version, paired }
 async function nabbitStatus() {
-  const data = await call('/v1/status', { token: await getToken() });
+  // This extension's version along (Nabbit tells you when a newer one is out).
+  const data = await call(`/v1/status?ext=${encodeURIComponent(browser.runtime.getManifest().version)}`, { token: await getToken() });
   if (data.app !== 'Nabbit') throw new NabbitError('offline', "Something else is using Nabbit's port.");
   return data;
 }
@@ -80,4 +81,52 @@ async function nabbitDownload(url, mode, options, title) {
   const token = await getToken();
   if (!token) throw new NabbitError('unpaired', 'Not connected to Nabbit yet.');
   return call('/v1/download', { method: 'POST', body: { url, mode, options, title }, token });
+}
+
+// ---------- Signing Nabbit in (YouTube Music / SoundCloud) ----------
+// Only while Nabbit is waiting for it (its status lists the service under "wants"), and only your
+// sign-in for that one site, sent to the app on this computer.
+const SIGNIN = {
+  soundcloud: { domain: 'soundcloud.com', origins: ['https://soundcloud.com/*', 'https://*.soundcloud.com/*'], ready: (cs) => cs.some((c) => c.name === 'oauth_token' && c.value), name: 'SoundCloud', page: 'https://soundcloud.com/signin' },
+  spotify: { domain: 'spotify.com', origins: ['https://*.spotify.com/*'], ready: (cs) => cs.some((c) => c.name === 'sp_dc' && c.value), name: 'Spotify', page: 'https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F' },
+  youtube: { domain: 'youtube.com', origins: ['https://*.youtube.com/*'], ready: (cs) => cs.some((c) => (c.name === 'SAPISID' || c.name === '__Secure-3PAPISID') && c.value), name: 'YouTube Music', page: 'https://music.youtube.com/' },
+};
+// The site's cookies from the cookie store you're signed in to it in (the normal one first, then any
+// container), without the big short-lived ones YouTube piles up (ST-…): only what a sign-in needs, small
+// enough to send (a whole YouTube jar can be too big).
+async function signinCookies(service) {
+  const s = SIGNIN[service];
+  const getAll = async (storeId) => {
+    const q = { domain: s.domain, ...(storeId ? { storeId } : {}) };
+    try { return await browser.cookies.getAll({ ...q, firstPartyDomain: null }); } catch { return browser.cookies.getAll(q).catch(() => []); }
+  };
+  let list = await getAll(null);
+  if (!s.ready(list)) {
+    let stores = [];
+    try { stores = await browser.cookies.getAllCookieStores(); } catch { stores = []; }
+    for (const st of stores) {
+      if (!st || !st.id || st.id === 'firefox-default' || st.incognito) continue;
+      const other = await getAll(st.id);
+      if (s.ready(other)) { list = other; break; }
+    }
+  }
+  return list.filter((c) => !c.partitionKey && !/^ST-/.test(c.name) && String(c.value).length <= 8192).slice(0, 300)
+    .map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path, secure: c.secure, httpOnly: c.httpOnly, expirationDate: c.expirationDate, sameSite: c.sameSite }));
+}
+async function nabbitSession(service, cookies) {
+  const token = await getToken();
+  if (!token) throw new NabbitError('unpaired', 'Not connected to Nabbit yet.');
+  return call('/v1/session', { method: 'POST', body: { service, cookies }, token });
+}
+
+
+// ---------- Updates ----------
+// Firefox updates the extension from Firefox Add-ons by itself (about once a day). Nabbit says when a
+// newer one is out (extLatest); this opens it (Firefox asks to update).
+const XPI_LATEST = 'https://addons.mozilla.org/firefox/downloads/latest/nabbit/latest.xpi';
+function newerThanMe(v) {
+  const x = String(v || '').split('.').map(Number), y = browser.runtime.getManifest().version.split('.').map(Number);
+  if (!v || x.some(Number.isNaN)) return false;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
 }

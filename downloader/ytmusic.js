@@ -13,7 +13,8 @@ const PARAMS = {
   artists: 'EgWKAQIgAWoKEAoQAxAEEAkQBQ==',
 };
 
-function searchRequest(query, type = 'songs') {
+// lang: { hl, gl } to search as someone in that language would (Japanese titles in Japanese).
+function searchRequest(query, type = 'songs', lang = null) {
   return {
     url: 'https://music.youtube.com/youtubei/v1/search?prettyPrint=false',
     init: {
@@ -26,7 +27,7 @@ function searchRequest(query, type = 'songs') {
         Referer: 'https://music.youtube.com/',
       },
       body: JSON.stringify({
-        context: { client: { clientName: CLIENT.clientName, clientVersion: CLIENT.clientVersion, hl: 'en', gl: 'US' } },
+        context: { client: { clientName: CLIENT.clientName, clientVersion: CLIENT.clientVersion, hl: (lang && lang.hl) || 'en', gl: (lang && lang.gl) || 'US' } },
         query: String(query).trim().slice(0, 200),
         params: PARAMS[type] || PARAMS.songs,
       }),
@@ -233,6 +234,11 @@ function parseArtist(json) {
   const monthly = textOf(header.monthlyListenerCount) || null;
   const desc = textOf(header.description) || textOf((findAll(json, 'musicDescriptionShelfRenderer')[0] || {}).description) || null;
   const thumbnail = bigArt(lastThumb(header.thumbnail || header.foregroundThumbnail));
+  const sections = parseSections(json);
+  return { provider: 'ytmusic', name, subs: [subs, monthly].filter(Boolean).join(' · ') || null, description: desc ? desc.trim() : null, thumbnail, sections };
+}
+// A browse page's shelves (song rows) and carousels / grids (rows or tiles) → sections, in order.
+function parseSections(json) {
   const sections = [];
   const shelves = findAll(json && json.contents, 'musicShelfRenderer');
   for (const shelf of shelves) {
@@ -247,7 +253,192 @@ function parseArtist(json) {
     if (rows.length) sections.push({ title: title || 'Songs', kind: 'songs', items: rows });
     if (tiles.length) sections.push({ title: title || 'More', kind: 'tiles', items: tiles });
   }
-  return { provider: 'ytmusic', name, subs: [subs, monthly].filter(Boolean).join(' · ') || null, description: desc ? desc.trim() : null, thumbnail, sections };
+  for (const grid of findAll(json && json.contents, 'gridRenderer')) {
+    const tiles = (grid.items || []).filter((c) => c.musicTwoRowItemRenderer).map((c) => parseTile(c.musicTwoRowItemRenderer)).filter(Boolean);
+    const head = grid.header && Object.values(grid.header)[0];
+    if (tiles.length) sections.push({ title: textOf(head && head.title) || 'Playlists', kind: 'tiles', items: tiles });
+  }
+  return sections;
 }
 
-module.exports = { searchRequest, parseSearch, bigArt, PARAMS, CLIENT, browseRequest, parseArtist, parseTile, artistId, artistUrl };
+// ---------- Your account (Player → YouTube Music home) ----------
+// Signed-in requests: the cookies of your sign-in (in Nabbit's sign-in window's storage) and the
+// "SAPISIDHASH" YouTube's own web app sends with them: SHA-1 of "<time> <SAPISID> <origin>".
+const ORIGIN = 'https://music.youtube.com';
+// A song's details (the player request, as the web app makes it): what kind of upload it is.
+function playerRequest(videoId) {
+  const req = browseRequest('x');
+  const body = JSON.parse(req.init.body);
+  delete body.browseId;
+  body.videoId = String(videoId);
+  return { url: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false', init: { ...req.init, body: JSON.stringify(body) } };
+}
+/** → { video (a music video or someone's upload, not the album track), type, title, artist, duration } or null. */
+function parsePlayer(json) {
+  const d = json && json.videoDetails;
+  if (!d) return null;
+  const type = String(d.musicVideoType || '');
+  return { type, video: /_(OMV|UGC|OFFICIAL_SOURCE_MUSIC|PODCAST_EPISODE)$/.test(type) && !/_ATV$/.test(type), title: d.title || '', artist: String(d.author || '').replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').trim(), duration: Number(d.lengthSeconds) || 0 };
+}
+// The signed-in header, as the web app sends it: SAPISIDHASH, plus the 1P and 3P hashes when those
+// cookies are there (keys: a SAPISID string, or { sapisid, p1, p3 }).
+function authHeaders(keys, now = Date.now()) {
+  const k = typeof keys === 'string' ? { sapisid: keys } : (keys || {});
+  const ts = Math.floor(now / 1000);
+  const h = (v) => `${ts}_${require('crypto').createHash('sha1').update(`${ts} ${v} ${ORIGIN}`).digest('hex')}`;
+  const parts = [`SAPISIDHASH ${h(k.sapisid || k.p3 || k.p1)}`];
+  if (k.p1) parts.push(`SAPISID1PHASH ${h(k.p1)}`);
+  if (k.p3) parts.push(`SAPISID3PHASH ${h(k.p3)}`);
+  return { Authorization: parts.join(' '), 'X-Goog-AuthUser': '0', 'X-Origin': ORIGIN };
+}
+// Whether YouTube answered as signed in: its responses say so (responseContext → logged_in 1 / 0).
+// null when the answer doesn't say.
+function loggedIn(json) {
+  for (const s of (json && json.responseContext && json.responseContext.serviceTrackingParams) || []) {
+    for (const p of s.params || []) if (p.key === 'logged_in') return p.value === '1';
+  }
+  return null;
+}
+// Who's signed in (the account menu, as the web app asks).
+function accountMenuRequest() {
+  const req = browseRequest('x');
+  const body = JSON.parse(req.init.body);
+  delete body.browseId;
+  return { url: 'https://music.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false', init: { ...req.init, body: JSON.stringify(body) } };
+}
+function parseAccount(json) {
+  const h = findKey(json, ['activeAccountHeaderRenderer']);
+  if (!h) return null;
+  return { name: textOf(h.accountName).trim() || null, avatar: (() => { const l = (h.accountPhoto && h.accountPhoto.thumbnails) || []; return l.length ? l[l.length - 1].url : null; })() };
+}
+const uniqRows = (rows) => { const seen = new Set(); return rows.filter((r) => r && r.url && !seen.has(r.url) && seen.add(r.url)); };
+/** Your home from the browse pages → { sections }: YouTube Music's own home shelves (Quick picks,
+ *  Listen again, Mixed for you …), then recently played, liked songs and your playlists. */
+function parseHome({ home, history, liked, playlists } = {}) {
+  const sections = home ? parseSections(home) : [];
+  const songs = (j) => uniqRows(j ? parseSearch(j, 'songs') : []);
+  const hist = songs(history).slice(0, 30);
+  if (hist.length) sections.push({ title: 'Recently played', kind: 'songs', items: hist });
+  const likes = songs(liked);
+  if (likes.length) sections.push({ title: 'Liked songs', kind: 'songs', items: likes });
+  const mine = uniqRows(playlists ? findAll(playlists.contents || playlists, 'musicTwoRowItemRenderer').map(parseTile).filter(Boolean) : []);
+  if (mine.length) sections.push({ title: 'Your playlists', kind: 'tiles', items: mine });
+  return { sections };
+}
+// A playlist's or album's page id from its link (playlist?list=X → VLX; browse/MPREb… as it is).
+function browseIdOf(url) {
+  const u = String(url || '');
+  const list = /[?&]list=([\w-]+)/.exec(u);
+  if (list) return `VL${list[1]}`;
+  const b = /\/browse\/([\w-]+)/.exec(u);
+  return b ? b[1] : null;
+}
+// A playlist's songs come 100 at a time: the rest is asked for with a continuation token, at the end
+// of the playlist's own shelf (not the page's: that one loads "Suggestions" and the like).
+function setContinuation(json) {
+  // The "load more" item at the end of the list. Its token sits in continuationCommand, which YouTube
+  // has moved about (straight in the endpoint, in a button, or inside a commandExecutorCommand's list).
+  const tokenOf = (items) => {
+    const c = (items || []).map((x) => x && x.continuationItemRenderer).find(Boolean);
+    if (!c) return null;
+    const cmd = findKey(c, ['continuationCommand']);
+    if (cmd && cmd.token) return cmd.token;
+    const nd = findKey(c, ['nextContinuationData']);
+    return (nd && nd.continuation) || null;
+  };
+  const shelf = findKey(json, ['musicPlaylistShelfRenderer', 'musicPlaylistShelfContinuation']);
+  if (shelf) {
+    const t = tokenOf(shelf.contents);
+    if (t) return t;
+    const old = (shelf.continuations || []).map((c) => c && c.nextContinuationData && c.nextContinuationData.continuation).find(Boolean);
+    if (old) return old;
+  }
+  for (const a of (json && json.onResponseReceivedActions) || []) {
+    const t = tokenOf(a && a.appendContinuationItemsAction && a.appendContinuationItemsAction.continuationItems);
+    if (t) return t;
+  }
+  return null;
+}
+/** The next part of a playlist. legacy: the older form (the token in the address). */
+function continuationRequest(token, legacy = false) {
+  const req = browseRequest('x');
+  const body = JSON.parse(req.init.body);
+  delete body.browseId;
+  if (legacy) {
+    const t = encodeURIComponent(token);
+    return { url: `https://music.youtube.com/youtubei/v1/browse?ctoken=${t}&continuation=${t}&type=next&prettyPrint=false`, init: { ...req.init, body: JSON.stringify(body) } };
+  }
+  body.continuation = String(token);
+  return { url: req.url, init: { ...req.init, body: JSON.stringify(body) } };
+}
+// The songs in one page of a playlist: from its own shelf when there is one (not the suggestions under it).
+function setRows(json) {
+  const shelf = findKey(json, ['musicPlaylistShelfRenderer', 'musicPlaylistShelfContinuation']);
+  const actions = ((json && json.onResponseReceivedActions) || []).map((a) => a && a.appendContinuationItemsAction).filter(Boolean);
+  const from = shelf || (actions.length ? actions : json);
+  return parseSearch(from, 'songs');
+}
+/** How many songs a playlist's page says it has ("250 songs • 15+ hours"), or null. */
+function setCount(json) {
+  const head = findKey(json, ['musicResponsiveHeaderRenderer', 'musicDetailHeaderRenderer']) || {};
+  const text = [textOf(head.secondSubtitle), textOf(head.subtitle)].join(' ');
+  const m = /([\d.,\s]+)\s*(songs|tracks|videos|titres|canciones|lieder|brani|músicas)\b/i.exec(text);
+  const n = m ? Number(m[1].replace(/[^\d]/g, '')) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+/** A playlist's / album's page → its songs, filling an album's artist and picture from its header.
+ *  more: the songs of the pages after it (continuations), filled the same way. */
+function parseSetPage(json, more = []) {
+  const rows = uniqRows([...setRows(json), ...more.flatMap(setRows)]);
+  const head = findKey(json, ['musicResponsiveHeaderRenderer', 'musicDetailHeaderRenderer']) || {};
+  const artist = textOf(head.straplineTextOne) || null;
+  const pic = bigArt(lastThumb(head.thumbnail && (head.thumbnail.musicThumbnailRenderer ? head.thumbnail : head.thumbnail)));
+  const album = textOf(head.title) || null;
+  const isAlbum = /MPREb_/.test(JSON.stringify(head).slice(0, 4000)) || /\b(Album|Single|EP)\b/.test(textOf(head.subtitle));
+  return rows.map((r) => ({ ...r, artist: r.artist || artist, thumbnail: r.thumbnail || pic, album: r.album || (isAlbum ? album : null) }));
+}
+
+// ---------- Related (the player's "Related" tab, as the web app shows it) ----------
+// The "next" request (what plays after a song): its tabs hold the Related page's browse id (MPTRt_…).
+function nextRequest(videoId) {
+  const req = browseRequest('x');
+  const body = JSON.parse(req.init.body);
+  delete body.browseId;
+  Object.assign(body, { videoId: String(videoId), isAudioOnly: true, enablePersistentPlaylistPanel: true, tunerSettingValue: 'AUTOMIX_SETTING_NORMAL' });
+  return { url: 'https://music.youtube.com/youtubei/v1/next?prettyPrint=false', init: { ...req.init, body: JSON.stringify(body) } };
+}
+function relatedBrowseId(json) {
+  for (const tab of findAll(json, 'tabRenderer')) {
+    const id = tab.endpoint && tab.endpoint.browseEndpoint && tab.endpoint.browseEndpoint.browseId;
+    if (id && /^MPTRt_/.test(id)) return id;
+  }
+  return null;
+}
+/** The Related page → sections in its own order: { title, kind: 'songs' | 'tiles' | 'about', items | text }
+ *  ("You might also like", "Recommended playlists", "Other performances", "Similar artists",
+ *  "More from …", "About the artist"). */
+function parseRelated(json) {
+  const out = [];
+  const list = findAll(json && json.contents, 'sectionListRenderer')[0];
+  for (const c of (list && list.contents) || []) {
+    const car = c.musicCarouselShelfRenderer;
+    if (car) {
+      const head = car.header && (car.header.musicCarouselShelfBasicHeaderRenderer || Object.values(car.header)[0]);
+      const title = textOf(head && head.title).trim();
+      const rows = (car.contents || []).filter((x) => x.musicResponsiveListItemRenderer).map((x) => parseRow(x.musicResponsiveListItemRenderer, 'songs')).filter(Boolean);
+      const tiles = (car.contents || []).filter((x) => x.musicTwoRowItemRenderer).map((x) => parseTile(x.musicTwoRowItemRenderer)).filter(Boolean);
+      if (rows.length) out.push({ title: title || 'You might also like', kind: 'songs', items: rows });
+      if (tiles.length) out.push({ title: title || 'More', kind: 'tiles', items: tiles });
+      continue;
+    }
+    const d = c.musicDescriptionShelfRenderer;
+    if (d) {
+      const text = textOf(d.description).trim();
+      if (text) out.push({ title: textOf(d.header).trim() || 'About the artist', kind: 'about', text, subtitle: textOf(d.subheader).trim() || null });
+    }
+  }
+  return out;
+}
+
+module.exports = { searchRequest, parseSearch, bigArt, PARAMS, CLIENT, browseRequest, parseArtist, parseTile, artistId, artistUrl, nextRequest, relatedBrowseId, parseRelated,
+  parseSections, authHeaders, loggedIn, accountMenuRequest, playerRequest, parsePlayer, parseAccount, parseHome, browseIdOf, parseSetPage, setContinuation, continuationRequest, setCount };

@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- The app and tray icons: Nabbit's head without its fill (his outline and eyes) in one colour, drawn by
+     src/nabbit-pet.js (the same art as the in-app logo), at each size. Open this file in a browser and save
+     the images; scripts/nabbit-icons.py builds icon.ico from them. window.icons() returns them as
+     PNG data URLs by size. -->
+<meta charset="utf-8" />
+<title>Nabbit icons</title>
+<body style="background:#222;color:#ddd;font:13px sans-serif">
+<div id="out" style="display:flex;gap:16px;align-items:end;flex-wrap:wrap"></div>
+<script src="../src/nabbit-pet.js"></script>
+<script>
+  const ACCENT = '#ff2a1f'; // the default accent
+  // Each size drawn for itself (one pixel of the art per pixel of the icon), like the in-app logo.
+  const icon = (size) => window.NabbitArt.logo(size, ACCENT);
+  window.icons = () => Object.fromEntries([16, 24, 32, 48, 64, 128, 256].map((s) => [s, icon(s).toDataURL('image/png')]));
+  for (const [s, url] of Object.entries(window.icons())) {
+    const f = document.createElement('figure');
+    f.style.margin = 0;
+    f.innerHTML = `<img src="${url}" width="${s}" height="${s}"><figcaption>${s}</figcaption>`;
+    document.getElementById('out').append(f);
+  }
+  document.getElementById('nabbit-pet')?.remove(); // not roaming here
+</script>
+</body>
