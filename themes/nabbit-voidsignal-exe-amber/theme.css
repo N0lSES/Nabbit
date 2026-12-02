@@ -650,3 +650,82 @@ html:not(.cur-on) :is(a[href], button:not(:disabled), [role=button], [role=tab],
   .link-btn, .ap-song, .lp-tr, .ap-tile, .chip, .seg, .lib-item, .rl-song, .apn-song),
 html:not(.cur-on) :is(a[href], button:not(:disabled), [role=button], [role=tab], [role=option], label, summary, .lp-tr, .lib-item, .chip) * { cursor: var(--cur-ptr); }
 html:not(.cur-on) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=button]):not([type=submit]), textarea, [contenteditable=true]) { cursor: var(--lumi-cur-text); }
+
+/* ═══════════════════════════════════════════════════════════════
+   Light mode: a pastel amber sky
+   On whenever Nabbit is set to Light (or to System while Windows is light).
+   Same layout and motion as the dark version, in soft daylight colours.
+   ═══════════════════════════════════════════════════════════════ */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light !important;
+    --bg: #faf6ed !important; --panel: rgba(252, 250, 245, .88) !important; --panel-2: #f5f1e5 !important;
+    --line: #e4ddc8 !important; --line-strong: #bbac81 !important;
+    --text: #473d1f !important; --muted: #8c7f5a !important;
+    --hover: #f4eddd !important; --active: #ede4c9 !important;
+    --accent: #dfac20 !important; --on-accent: #ffffff !important;
+    --red: #ae3813 !important; --on-red: #ffffff !important;
+    --ok: #ae3813 !important; --err: #c94a9c !important;
+    --scroll: #e4ddc8 !important; --scroll-hover: #dfac20 !important;
+    --shadow: rgba(187, 172, 129, .25) !important; --ink-filter: none !important;
+    /* the theme's own colours, turned to daylight */
+    --lumi-void: #faf6ed; --lumi-panel: #fcfaf5; --lumi-matter: #f5f1e5; --lumi-shadow: #ede4c9;
+    --lumi-ghost: #473d1f; --lumi-ink: #473d1f; --lumi-lav: #8c7f5a;
+    --lumi-violet: #dfac20; --lumi-purple: #dfac20; --lumi-teal: #ae3813; --lumi-pink: #c94a9c;
+    --lumi-glass: rgba(252, 250, 245, .82);
+    --lumi-edge: rgba(223, 172, 32, .28); --lumi-edge-hi: rgba(223, 172, 32, .55);
+    --lumi-grad: linear-gradient(135deg, #f2dea6, #eeb2a0); --lumi-grad-x: linear-gradient(90deg, #f2dea6, #eeb2a0);
+  }
+  ::selection { background: #f2dea6; color: #473d1f; }
+  html { background: #faf6ed !important; }
+
+  /* the sky: pastel nebula and planet; stars turn soft and dusky so they show on light */
+  html::before { background: url("img/sky-motion.svg") center / cover no-repeat, url("img/nebula-light.svg") center / cover no-repeat !important; }
+  html::after, body::before { filter: invert(.8) hue-rotate(180deg); opacity: .55; }
+  body::after {
+    background: url("img/scanlines.svg"), radial-gradient(ellipse at center, transparent 62%, rgba(242, 222, 166, .35) 100%) !important;
+    opacity: .18 !important;
+  }
+
+  /* surfaces that were near-black */
+  .titlebar { background: linear-gradient(90deg, rgba(242, 222, 166, .85), rgba(238, 178, 160, .45)), #fcfaf5 !important; color: #473d1f !important; border-bottom-color: rgba(223, 172, 32, .4) !important; }
+  .sidebar { background: linear-gradient(180deg, rgba(252, 250, 245, .94), rgba(250, 246, 237, .94)) !important; border-right-color: rgba(223, 172, 32, .3) !important; box-shadow: none !important; }
+  .lp-now { background: linear-gradient(180deg, rgba(252, 250, 245, .82), rgba(250, 246, 237, .88)) !important; box-shadow: 0 0 26px rgba(223, 172, 32, .12) !important; }
+  .lp-now::before { background-image: url("img/winctl.svg"), linear-gradient(90deg, rgba(242, 222, 166, .9), rgba(238, 178, 160, .5)) !important; color: #473d1f !important; border-bottom-color: rgba(223, 172, 32, .4) !important; }
+  .lp-now::before { filter: none; }
+  .lp-bar { background: linear-gradient(180deg, rgba(252, 250, 245, .94), rgba(250, 246, 237, .97)) !important; box-shadow: 0 -10px 30px rgba(223, 172, 32, .08) !important; }
+  .lp-head { background: rgba(252, 250, 245, .5) !important; }
+  .lp-cols { background: rgba(252, 250, 245, .75) !important; }
+  input[type=text], input[type=search], input[type=number], input[type=password], select, textarea, .lib-q { background: rgba(255, 255, 255, .7) !important; }
+  .searchbar, .video-card, .mu-album, .dl-options, .result, .job, .notice { background: var(--lumi-glass) !important; box-shadow: 0 6px 24px rgba(223, 172, 32, .12) !important; }
+  .lp-osc, .bar { background: rgba(255, 255, 255, .6) !important; }
+  #tip, .lp-toast { background: #fcfaf5 !important; color: #473d1f !important; }
+  .mode-switch button.on, .tab.active, .lib-item.on { color: #473d1f !important; }
+
+  /* frosted glass: panels blur the sky behind them */
+  .titlebar, .sidebar, .lp-now, .lp-bar, .lp-head, .lp-cols, .searchbar, .video-card, .mu-album, .dl-options, .result, .job, .notice, #tip, .lp-toast, .side-recent {
+    -webkit-backdrop-filter: blur(16px) saturate(1.3) !important; backdrop-filter: blur(16px) saturate(1.3) !important;
+  }
+  .sidebar { background: linear-gradient(180deg, rgba(252, 250, 245, .72), rgba(250, 246, 237, .7)) !important; }
+  .lp-now { background: linear-gradient(180deg, rgba(252, 250, 245, .66), rgba(250, 246, 237, .72)) !important; }
+  .lp-bar { background: linear-gradient(180deg, rgba(252, 250, 245, .75), rgba(250, 246, 237, .8)) !important; }
+  .searchbar, .video-card, .mu-album, .dl-options, .result, .job, .notice { background: rgba(252, 250, 245, .62) !important; }
+
+  /* text that sat on dark gradients */
+  .lp-title, main h1 { background: linear-gradient(90deg, #dfac20, #ae3813) !important; -webkit-background-clip: text !important; background-clip: text !important; color: transparent !important; filter: none !important; }
+  .lp-tr.now { background: linear-gradient(90deg, rgba(242, 222, 166, .55), rgba(242, 222, 166, .08) 70%) !important; }
+  .lp-tr.now .t, .lp-ly.on, .lp-upnext li.now b { color: #ae3813 !important; text-shadow: none !important; }
+  .lp-np-tt::before, body:has(.lp-bar.playing) .lp-np-tt::before { text-shadow: none !important; }
+  .brand-name::before, .brand-name::after { text-shadow: none; }
+
+  /* pastel buttons with dark text */
+  button.primary, .search-btn, .bar-inner .primary { background: linear-gradient(90deg, #f2dea6, #eeb2a0) !important; color: #473d1f !important; }
+  .lp-ico.big { background: linear-gradient(135deg, #f2dea6, #eeb2a0) !important; color: #473d1f !important; box-shadow: 0 0 0 1px rgba(223, 172, 32, .3), 0 0 14px rgba(223, 172, 32, .25) !important; }
+  .lp-ico.big:hover { color: #473d1f !important; }
+  .lp-hbtn:hover, .lp-hbtn.on, #lp-playall { background: linear-gradient(135deg, #f2dea6, #eeb2a0) !important; color: #473d1f !important; }
+  .chip.active, .dl-mode.on, .cv-mode.on, .mu-provider .seg.active, .theme-switch button.active, .vz-btn.on, .pk-item.on, .tm-srow.on, .cp-row.on, .pl-tool.on, .duration-badge, .thumb-dl { background: #f2dea6 !important; color: #473d1f !important; }
+
+  /* covers with no picture */
+  .lp-acover, .lp-cover, .lp-mini, .lp-bar-art { background-image: linear-gradient(140deg, #f2dea6, #fcfaf5 80%); }
+  .lp-cover > span { color: #473d1f !important; }
+}

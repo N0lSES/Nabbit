@@ -2,7 +2,7 @@
   "name": "voidsignal.exe \u00b7 green",
   "author": "Lumi",
   "description": "signal established. welcome to the void.",
-  "base": "dark",
+  "base": "any",
   "family": "voidsignal.exe",
   "preset": "Green",
   "vars": {
