@@ -2440,8 +2440,9 @@ document.querySelectorAll('#mu-provider .seg').forEach((b) => b.addEventListener
 function slskChips() {
   const on = muProvider === 'soulseek';
   document.querySelectorAll('#mu-types .chip[data-type]').forEach((c) => c.classList.toggle('hidden', on && !['songs', 'albums'].includes(c.dataset.type)));
-  $('slsk-batch-btn').classList.toggle('hidden', !on);
-  if (!on && typeof slskBatchShow === 'function') slskBatchShow(false);
+  // Batch works with every source (Soulseek, or each song from YouTube Music): just its wording changes.
+  $('slsk-batch-btn').classList.remove('hidden');
+  try { sbPaintSource(); } catch { /* (at start: the batch panel isn't set up yet) */ }
   if (on && !['songs', 'albums'].includes(muType)) document.querySelector('#mu-types .chip[data-type="albums"]').click();
 }
 slskChips();
@@ -2556,6 +2557,13 @@ async function slskInput(text) {
 }
 
 let sbItems = [];
+// The batch panel's wording for the source chosen (Soulseek, or YouTube Music / SoundCloud).
+function sbPaintSource() {
+  const box = $('slsk-batch');
+  if (!box) return;
+  box.setAttribute('aria-label', muProvider === 'soulseek' ? 'Soulseek batch' : 'Batch');
+  if (sbItems && sbItems.length && !$('sb-go').disabled) slskBatchPreview({ items: sbItems, errors: [] });
+}
 function slskBatchShow(on) {
   $('slsk-batch').classList.toggle('hidden', !on);
   $('slsk-batch-btn').classList.toggle('active', on);
@@ -2624,14 +2632,29 @@ function slskBatchPreview(r) {
   if (sbItems.length > 500) box.append(Object.assign(document.createElement('p'), { className: 'hint small', textContent: `…and ${sbItems.length - 500} more.` }));
   for (const e of r.errors || []) box.append(Object.assign(document.createElement('p'), { className: 'sb-err', textContent: `✕ ${e.input.slice(0, 120)}: ${e.message}` }));
   box.classList.toggle('hidden', !sbItems.length && !(r.errors || []).length);
-  $('sb-count').textContent = sbItems.length ? `${sbItems.length} to find · roughly ${Math.max(1, Math.round((sbItems.length * 10) / 60))} min of searching (Soulseek limits searches)` : 'Nothing to find.';
+  // Searches: songs from the same album share one (main.js grabs the album), the rest one each; about
+  // 9 s a search (Soulseek limits how often). Songs already in Local Files are skipped there, so it may be less.
+  const nm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const albums = new Map();
+  let searches = 0;
+  for (const it of sbItems) {
+    const t = it.target || {};
+    if (it.mode === 'songs' && t.album && t.artist) { const k = `${nm(t.artist.split(/,|&/)[0])}|${nm(t.album)}`; albums.set(k, (albums.get(k) || 0) + 1); } else searches++;
+  }
+  for (const c of albums.values()) searches += c >= 2 ? 1 : c;
+  const mins = Math.max(1, Math.round((searches * 9) / 60));
+  if (muProvider !== 'soulseek') {
+    const n = sbItems.filter((it) => it.mode !== 'link').length;
+    $('sb-count').textContent = sbItems.length ? `${n.toLocaleString()} to find on YouTube Music (YouTube and SoundCloud for any it doesn't have) · songs you already have are skipped` : 'Nothing to find.';
+  } else $('sb-count').textContent = sbItems.length ? `${sbItems.length.toLocaleString()} to find · about ${searches.toLocaleString()} searches (songs from one album share one) · roughly ${mins >= 90 ? `${Math.round(mins / 60)} h` : `${mins} min`} of searching (Soulseek limits searches)` : 'Nothing to find.';
   $('sb-go').textContent = `Find & download all (${sbItems.length})`;
   $('sb-go').disabled = !sbItems.length;
   $('sb-go-row').classList.remove('hidden');
 }
 $('sb-go').onclick = () => {
   if (!sbItems.length) return;
-  start('slsk-batch', { items: sbItems }, `Soulseek batch · ${sbItems.length} item${sbItems.length === 1 ? '' : 's'}`);
+  const viaSlsk = muProvider === 'soulseek';
+  start('slsk-batch', { items: sbItems, source: viaSlsk ? 'slsk' : 'ytm' }, `${viaSlsk ? 'Soulseek batch' : 'Batch'} · ${sbItems.length} item${sbItems.length === 1 ? '' : 's'}`);
   $('sb-go').disabled = true;
   $('sb-count').textContent = 'Started: follow it in Jobs.';
 };

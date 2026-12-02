@@ -31,7 +31,7 @@
   const pos = () => (st ? Math.min(st.duration || Infinity, st.position + (st.playing ? (performance.now() - at) / 1000 : 0)) : 0);
   api.onMiniState((s) => {
     st = s; at = performance.now();
-    if (s.frames) frames = s.frames;
+    if (s.frames) { frames = s.frames; const p = document.getElementById('pet'); if (p) p.dataset.k = ''; } // new pictures: shown now, even standing still
     const card = $('card');
     card.classList.toggle('empty', !s.has);
     document.body.classList.toggle('playing', !!s.playing);

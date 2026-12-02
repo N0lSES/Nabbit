@@ -39,7 +39,49 @@ function run(cmd, args, { quiet = false, ok = false } = {}) {
   return r;
 }
 
+// Pictures (svg, png …) that clash: GitHub's copy is kept. Copying files to this PC can add a little
+// provenance label inside a picture, so the same picture can differ only by that: not a real clash.
+const ASSET = /\.(svg|png|jpe?g|gif|webp|ico)$/i;
+/** Commits what's changed, then brings in what's on GitHub since (a merged pull request, an edited
+ *  README) with yours on top. Clashing pictures: GitHub's kept; any other clash: stops, nothing pushed.
+ *  → the branch. */
+function syncWithGitHub(version) {
+  run('git', ['add', '-A'], { quiet: true });
+  if (run('git', ['diff', '--cached', '--quiet'], { quiet: true, ok: true }).status !== 0) {
+    run('git', ['commit', '-m', `Nabbit ${version}`], { quiet: true });
+    console.log(`[OK] Committed the changes as "Nabbit ${version}"`);
+  }
+  const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim() || 'main';
+  run('git', ['fetch', 'origin'], { quiet: true, ok: true });
+  const behind = run('git', ['rev-list', '--count', `HEAD..origin/${branch}`], { quiet: true, ok: true });
+  if (!(behind.status === 0 && Number(behind.stdout.trim()) > 0)) return branch;
+  let r = run('git', ['pull', '--rebase', 'origin', branch], { quiet: true, ok: true });
+  for (let i = 0; r.status !== 0 && i < 20; i++) {
+    const clash = run('git', ['diff', '--name-only', '--diff-filter=U'], { quiet: true, ok: true }).stdout.split(/\r?\n/).filter(Boolean);
+    if (!clash.length || clash.some((f) => !ASSET.test(f))) break;
+    // (In a rebase, "ours" is GitHub's side.)
+    for (const f of clash) { run('git', ['checkout', '--ours', '--', f], { quiet: true, ok: true }); run('git', ['add', '--', f], { quiet: true }); }
+    console.log(`[OK] Kept GitHub's copy of ${clash.length} picture(s)`);
+    r = spawnSync('git', ['-c', 'core.editor=true', 'rebase', '--continue'], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+    // Nothing left of this commit once those are GitHub's: skip it.
+    if (r.status !== 0 && /nothing to commit|no changes/i.test(`${r.stdout}${r.stderr}`)) r = spawnSync('git', ['rebase', '--skip'], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+  }
+  if (r.status !== 0) {
+    run('git', ['rebase', '--abort'], { quiet: true, ok: true });
+    throw new Error(`GitHub has changes that clash with yours (the same lines edited in both). Nothing was pushed or released. Run "git pull --rebase origin ${branch}" here and sort out the files it lists, then build.bat release again.\n${(r.stderr || r.stdout || '').trim()}`);
+  }
+  console.log(`[OK] Brought in ${behind.stdout.trim()} change(s) from GitHub first`);
+  return branch;
+}
+
 function main() {
+  // build.bat release runs this first with --sync: GitHub's changes in before the installer is built.
+  if (process.argv.includes('--sync')) {
+    const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+    if (!fs.existsSync(path.join(ROOT, '.git'))) return;
+    syncWithGitHub(version);
+    return;
+  }
   const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   const tag = `v${version}`;
   console.log(`[..] Releasing Nabbit ${version} on GitHub…`);
@@ -53,24 +95,7 @@ function main() {
   const files = assetsFor(fs.existsSync(dist) ? fs.readdirSync(dist).map((f) => path.join(dist, f)) : [], version);
 
   // The code: committed and pushed, so the release's tag is this code.
-  run('git', ['add', '-A'], { quiet: true });
-  if (run('git', ['diff', '--cached', '--quiet'], { quiet: true, ok: true }).status !== 0) {
-    run('git', ['commit', '-m', `Nabbit ${version}`], { quiet: true });
-    console.log(`[OK] Committed the changes as "Nabbit ${version}"`);
-  }
-  const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim() || 'main';
-  // Changes made on GitHub since (an edited README, say): brought in first, with yours on top. Nothing is
-  // ever overwritten there; if the two clash, it stops and says so.
-  run('git', ['fetch', 'origin'], { quiet: true, ok: true });
-  const behind = run('git', ['rev-list', '--count', `HEAD..origin/${branch}`], { quiet: true, ok: true });
-  if (behind.status === 0 && Number(behind.stdout.trim()) > 0) {
-    const r = run('git', ['pull', '--rebase', 'origin', branch], { quiet: true, ok: true });
-    if (r.status !== 0) {
-      run('git', ['rebase', '--abort'], { quiet: true, ok: true });
-      throw new Error(`GitHub has changes that clash with yours (the same lines edited in both). Nothing was pushed or released. Run "git pull --rebase origin ${branch}" here and sort out the files it lists, then build.bat release again.\n${(r.stderr || r.stdout || '').trim()}`);
-    }
-    console.log(`[OK] Brought in ${behind.stdout.trim()} change(s) from GitHub first`);
-  }
+  const branch = syncWithGitHub(version);
   run('git', ['push', '-u', 'origin', branch], { quiet: true });
   console.log(`[OK] Pushed ${branch}`);
 

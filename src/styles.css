@@ -3261,6 +3261,8 @@ body.side-off #lp-fold-l svg .fill, .lp.now-off ~ * #lp-fold-r svg .fill, body.n
 .fsl-open svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; }
 #lp-lyr-src { margin-left: 0; }
 .fsl { position: fixed; inset: 0; z-index: 3000; display: flex; flex-direction: column; background: var(--bg); color: var(--text); overflow: hidden; animation: fsl-in .25s ease-out; }
+/* Player mode's play bar, moved in while full-screen lyrics are open: along the bottom, see-through. */
+.fsl > .lp-bar.in-fsl { position: relative; left: auto; right: auto; bottom: auto; z-index: 2; flex: none; background: color-mix(in srgb, var(--panel) 72%, transparent); backdrop-filter: blur(14px); border-top-color: color-mix(in srgb, var(--text) 30%, transparent); }
 @keyframes fsl-in { from { opacity: 0; } to { opacity: 1; } }
 .fsl-bg { position: absolute; inset: -60px; background: center / cover no-repeat; filter: blur(calc(var(--fsl-blur, 6px) * 3 + 12px)) saturate(1.2); pointer-events: none; }
 .fsl-top { position: relative; display: flex; align-items: flex-start; gap: 16px; padding: 22px 28px 0; }
@@ -3376,3 +3378,5 @@ body.side-off #lp-fold-l svg .fill, .lp.now-off ~ * #lp-fold-r svg .fill, body.n
 .fsl[data-side=off] .fsl-side { display: none; }
 .fsl-top, .fsl-bar, .fsl-set { z-index: 2; }
 .lite-fx .fsl-side video { transition: none; }
+/* The music batch panel and its button: the Music Downloader only (any source). */
+#download:not(.music) #slsk-batch, #download:not(.music) #slsk-batch-btn { display: none !important; }

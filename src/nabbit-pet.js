@@ -459,7 +459,7 @@
   // Moved to another screen or zoomed: drawn again for the new pixel size.
   let dprWas = window.devicePixelRatio;
   addEventListener('resize', () => { if (window.devicePixelRatio !== dprWas) { dprWas = window.devicePixelRatio; paintLogos(); } });
-  let painted = '';
+  let painted = '', paintN = 0; // paintN: each time his pictures are made again (pixel clothes loading in too)
   function paint() {
     const [a] = accent();
     const key = `${a}|${JSON.stringify(look)}`;
@@ -480,6 +480,7 @@
       F[`singNod_${m}`] = frame({ hd: 1.6, hy: -0.4, mouth: m });
       F[`talk_${m}`] = frame({ mouth: m }); // talking: standing, just the mouth
     }
+    paintN++;
     el.style.filter = ''; // flat: no glow
     lastFrame = '';
     paintLogos();
@@ -599,7 +600,8 @@
     get look() { return { ...look }; }, setLook,
     // His pictures as he looks now (the mini player draws him): { stand, blink, nod, crouch, air } data URLs.
     frames() { paint(); return F.stand ? { stand: F.stand.url, blink: F.blink.url, nod: F.nod.url, crouch: F.crouch.url, air: F.air.url, sing: F.sing_open.url } : null; },
-    get lookKey() { return painted; },
+    // Changes whenever his pictures do (the mini player and the paw cursor fetch them again then).
+    get lookKey() { return `${painted}#${paintN}`; },
   };
   // Settings → Appearance sets the accent on the page's root (and the theme can change it).
   new MutationObserver(() => paint()).observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });

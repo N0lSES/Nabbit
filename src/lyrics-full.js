@@ -74,7 +74,6 @@
   }
   function karaoke() {
     kRaf = requestAnimationFrame(karaoke);
-    if (bar && box && opts.player) bar._paint();
     if (!box || at < 0 || !lines) return;
     const l = lines.children[at];
     if (!l || l.dataset.t == null) return;
@@ -167,6 +166,7 @@
     box.dataset.bg = opts.bg; box.dataset.align = 'left'; box.dataset.font = opts.font; box.dataset.fill = opts.fill; box.dataset.side = opts.side;
     box.classList.toggle('no-karaoke', !opts.karaoke);
     box.classList.toggle('no-player', !opts.player);
+    placeBar();
   }
   let panel = null;
   function settings(btn) {
@@ -209,36 +209,20 @@
     addEventListener('pointerdown', off, true);
   }
 
-  // ---------- The player along the bottom ----------
-  let bar = null;
-  const clock = (s) => { s = Math.max(0, Math.floor(Number(s) || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-  const ICON = { prev: '<path d="M18 6l-8 6 8 6zM6 6v12"/>', next: '<path d="M6 6l8 6-8 6zM18 6v12"/>', play: '<path class="fill" d="M7 4.5v15l12-7.5z"/>', pause: '<path d="M8 5v14M16 5v14"/>' };
-  function playerBar() {
-    bar = h('div', 'fsl-bar');
-    const b = (name, label, fn) => { const x = h('button', `fsl-b fsl-${name}`); x.type = 'button'; x.title = label; x.setAttribute('aria-label', label); x.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`; x.onclick = fn; return x; };
-    const click = (id) => () => { const n = $(id); if (n) n.click(); };
-    const pp = b('play', 'Play / pause (Space)', click('lp-play'));
-    const track = h('div', 'fsl-track'), fill = h('i'), knob = h('b');
-    track.append(fill, knob);
-    track.setAttribute('role', 'slider'); track.setAttribute('aria-label', 'Position'); track.tabIndex = 0;
-    const seekAt = (x) => { const P = window.Player, r = track.getBoundingClientRect(); if (P && P.duration) P.seek(((x - r.left) / r.width) * P.duration); };
-    let drag = false;
-    track.addEventListener('pointerdown', (e) => { drag = true; track.setPointerCapture(e.pointerId); seekAt(e.clientX); });
-    track.addEventListener('pointermove', (e) => { if (drag) seekAt(e.clientX); });
-    track.addEventListener('pointerup', () => { drag = false; });
-    track.addEventListener('keydown', (e) => { const P = window.Player; if (!P) return; if (e.key === 'ArrowRight') P.seek(P.playTime + 5); else if (e.key === 'ArrowLeft') P.seek(Math.max(0, P.playTime - 5)); });
-    const t0 = h('span', 'fsl-time', '0:00'), t1 = h('span', 'fsl-time', '0:00');
-    bar.append(b('prev', 'Previous', click('lp-prev')), pp, b('next', 'Next', click('lp-next')), t0, track, t1);
-    bar._paint = () => {
-      const P = window.Player;
-      if (!P) return;
-      const d = P.duration || 0, p = Math.min(d || Infinity, P.playTime || 0), k = d ? (p / d) * 100 : 0;
-      fill.style.width = `${k}%`; knob.style.left = `${k}%`;
-      t0.textContent = clock(p); t1.textContent = d ? clock(d) : '';
-      const playing = !!P.isPlaying;
-      if (pp.dataset.p !== String(playing)) { pp.dataset.p = String(playing); pp.querySelector('svg').innerHTML = playing ? ICON.pause : ICON.play; }
-    };
-    return bar;
+  // ---------- The player along the bottom: Player mode's own play bar ----------
+  // Moved into the full-screen view while it's open (and the Player setting shows it), then put back
+  // where it was: the same bar, every control (heart, shuffle, repeat, volume, queue, effects …).
+  let barHome = null;
+  function placeBar() {
+    const lb = $('lp-bar');
+    if (!lb) return;
+    if (box && opts.player) {
+      if (lb.parentElement !== box) { barHome = { parent: lb.parentElement, next: lb.nextSibling }; box.append(lb); lb.classList.add('in-fsl'); }
+    } else if (barHome && lb.parentElement !== barHome.parent) {
+      barHome.parent.insertBefore(lb, barHome.next && barHome.next.parentNode === barHome.parent ? barHome.next : null);
+      lb.classList.remove('in-fsl');
+      barHome = null;
+    }
   }
 
   function open() {
@@ -268,13 +252,14 @@
     sideFrom = null;
     const mid = h('div', 'fsl-mid');
     mid.append(lines, side);
-    box.append(bg, mirror, canvas, h('div', 'fsl-dim'), top, mid, playerBar());
+    box.append(bg, mirror, canvas, h('div', 'fsl-dim'), top, mid);
     style();
     from = null; fromKey = ''; sideKey = ''; lastDraw = 0;
     follow(); watch = setInterval(follow, 500);
     kRaf = requestAnimationFrame(karaoke);
     document.body.append(box);
     document.body.classList.add('fsl-on');
+    placeBar();
     rebuild();
     // The whole screen, as a video goes full screen (Esc leaves it).
     if (!document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
@@ -285,8 +270,11 @@
     if (mirror) mirror.srcObject = null;
     if (sideVid) sideVid.srcObject = null;
     side = sideVid = sideFrom = null; sideKey = ''; fromKey = '';
-    box.remove();
-    box = lines = title = artist = bg = canvas = mirror = from = bar = panel = null;
+    const was = box;
+    box = null;
+    placeBar(); // the play bar back where it lives
+    was.remove();
+    box = lines = title = artist = bg = canvas = mirror = from = panel = null;
     document.body.classList.remove('fsl-on');
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
   }

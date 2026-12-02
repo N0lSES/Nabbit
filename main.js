@@ -1291,7 +1291,7 @@ async function applyPost(job, downloaded, post, tmpTag, span) {
 }
 
 // ---------- Music extras: cover art + lyrics ----------
-const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.3.7'} (desktop media toolbox)`;
+const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.3.8'} (desktop media toolbox)`;
 
 // yt-dlp args to save each track's thumbnail (as JPEG) into a temporary folder, plus cleanup.
 function musicExtras(o) {
@@ -4346,6 +4346,7 @@ async function slskConnect() {
     slsk.on('results', (res) => {
       const sess = slskByToken.get(res.token);
       if (!sess) return;
+      sess.heard = (sess.heard || 0) + 1; // (answers at all: see slskQuiet)
       // One user may answer each fallback query: keep their files together, without repeats.
       const prev = sess.answers.get(res.user);
       if (prev) {
@@ -4381,7 +4382,19 @@ ipcMain.handle('slsk-status', () => ({ configured: !!(readSettings().slskUser &&
 // Searches. One search is a session: the query (or a song / album's details), then fallback queries while
 // too little matches (see slsk-search.js), with every answer collected, filtered, ranked and grouped, and
 // the view sent to the window a few times a second.
-const slskLimiter = new slskSearch.RateLimiter();
+// Soulseek's server penalises clients that search too often. Kept well under it: 30 searches per 220 s
+// (sockseek's default is 34), and the times are kept across restarts, so quitting and starting Nabbit
+// again can't make a burst.
+const slskLimiter = new slskSearch.RateLimiter(30, 220000);
+const slskLimitFile = () => path.join(app.getPath('userData'), 'slsk-searches.json');
+try { slskLimiter.times = (JSON.parse(fs.readFileSync(slskLimitFile(), 'utf8')) || []).filter((t) => typeof t === 'number' && Date.now() - t < 220000); } catch { /* none yet */ }
+{
+  const wait = slskLimiter.wait.bind(slskLimiter);
+  slskLimiter.wait = async (onWait) => { await wait(onWait); fs.promises.writeFile(slskLimitFile(), JSON.stringify(slskLimiter.times)).catch(() => {}); };
+}
+// Searches in a row that nobody answered: a sign the server is holding searches back. After 6, a
+// 3-minute break before the next (said in the status).
+let slskQuiet = 0;
 const slskFails = new Map();      // user → failed downloads this run (downranked at 1, hidden at 2)
 const slskSessions = new Map();   // id → session (the last few, so their downloads can still find sources)
 const slskByToken = new Map();    // search token → session
@@ -4425,10 +4438,17 @@ async function slskRunSession(sess) {
       await slskLimiter.wait((ms) => status(`Waiting ${Math.ceil(ms / 1000)} s: Soulseek limits how often you can search…`));
       if (sess.stopped) return;
       status(i ? `Few matches; also searching “${q}” (${i + 1}/${sess.queries.length})…` : `Searching “${q}”…`);
+      if (slskQuiet >= 6) {
+        for (let left = 180; left > 0 && !sess.stopped; left--) { if (left % 5 === 0) status(`Soulseek's gone quiet: a ${Math.ceil(left / 60)}-minute break so it doesn't hold back searches…`); await new Promise((r) => setTimeout(r, 1000)); }
+        slskQuiet = 0;
+        if (sess.stopped) return;
+      }
+      const before = sess.heard || 0;
       const token = await c.search(q);
       sess.tokens.add(token);
       slskByToken.set(token, sess);
       await new Promise((r) => setTimeout(r, i ? 5000 : 7000));
+      slskQuiet = (sess.heard || 0) > before ? 0 : slskQuiet + 1;
       const good = slskBuildView(sess).filter((g) => g.matches).length;
       if (good >= (sess.enough || (sess.mode === 'albums' ? 3 : 5))) break;
     }
@@ -4545,7 +4565,7 @@ async function slskLinkDownload(job, link, report) {
 async function slskFindOne(item, onStatus) {
   const prefs = { ...slskPrefs(), ...(item.prefs || {}) };
   const sess = { id: ++slskSessionN, silent: true, enough: item.enough || 1, mode: item.mode, target: item.target, prefs: item.prefs || null,
-    queries: slskSearch.buildQueries(item.target, item.mode, prefs.fallbackLevel), answers: new Map(), tokens: new Set(), view: null, status: '', done: false, stopped: false, onStatus };
+    queries: slskSearch.buildQueries(item.target, item.mode, prefs.fallbackLevel).slice(0, item.maxQueries || 8), answers: new Map(), tokens: new Set(), view: null, status: '', done: false, stopped: false, onStatus };
   if (!sess.queries.length) throw new Error('Nothing to search for.');
   try {
     await slskRunSession(sess);
@@ -4562,45 +4582,209 @@ const cleanItem = (it) => {
   const prefs = it && it.prefs && typeof it.prefs === 'object' ? it.prefs : {};
   return { mode: link ? 'link' : it && it.mode === 'songs' ? 'songs' : 'albums', target, link, prefs, label: str(it && it.label) || [target.artist, target.title || target.album].filter(Boolean).join(' - ') };
 };
-async function slskBatch(job, o) {
-  const items = (Array.isArray(o.items) ? o.items : []).slice(0, 5000).map(cleanItem);
-  if (!items.length) throw new Error('Nothing to find.');
-  await slskConnect();
-  const outs = [];
-  const missed = [];
+// Batch with YouTube Music / SoundCloud chosen: each song found (YouTube Music, then YouTube and
+// SoundCloud) and saved as its original stream; albums whole from YouTube Music. Songs you have: skipped.
+async function ytmBatch(job, o) {
+  const all = (Array.isArray(o.items) ? o.items : []).slice(0, 10000).map(cleanItem);
+  if (!all.length) throw new Error('Nothing to find.');
+  const seen = new Set();
+  const items = all.filter((it) => { const k = `${it.mode}|${slskKey(it.target.artist, it.target.title || it.target.album)}|${JSON.stringify(it.link || '')}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  const n = items.length, outs = [], missed = [];
+  let have = 0;
   job.tracks(items.map((it, i) => ({ key: `b${i}`, name: it.label })));
+  const keys = o.skipHave !== false ? slskHaveKeys() : new Set();
   for (const [i, it] of items.entries()) {
     if (job.cancelled) throw new Error('Cancelled');
-    const report = (f, text) => {
-      if (text) job.status(`${i + 1}/${items.length} · ${it.label} · ${text}`);
-      if (f != null) job.progress(((i + f) / items.length) * 100);
-      if (f != null && f > 0) job.track(`b${i}`, { state: 'downloading', pct: f * 100 });
-      else if (text) job.track(`b${i}`, { state: /^Search/.test(text) ? 'searching' : 'waiting', note: text.slice(0, 60) });
-    };
+    if (it.mode === 'songs' && keys.has(slskKey(it.target.artist, it.target.title))) { have++; job.track(`b${i}`, { state: 'done', note: 'already in Local Files' }); continue; }
+    job.status(`${i + 1}/${n} · ${it.label} · Looking…`);
+    job.track(`b${i}`, { state: 'searching', note: 'looking' });
+    try {
+      let got = null;
+      if (it.mode === 'link') throw new Error('slsk:// links need Soulseek chosen');
+      if (it.mode === 'albums') got = await ytmAlbumItem(job, it, i, n);
+      else { job.track(`b${i}`, { state: 'downloading', note: '' }); got = await slskYtmFallback(job, it, i, n); }
+      if (got && got.length) { outs.push(...got); job.track(`b${i}`, { state: 'done' }); continue; }
+      missed.push(it.label); job.log(`Not found: ${it.label}`); job.track(`b${i}`, { state: 'failed', note: 'not found' });
+    } catch (e) {
+      if (job.cancelled || /^Cancelled$/.test(e.message)) throw new Error('Cancelled');
+      missed.push(it.label); job.log(`${it.label}: ${e.message}`); job.track(`b${i}`, { state: 'failed', note: String(e.message).slice(0, 60) });
+    }
+    job.progress(((i + 1) / n) * 100);
+  }
+  job.progress(100);
+  job.status(`Done · ${n - missed.length} of ${n}${have ? ` · ${have} already yours` : ''}${missed.length ? ' (the log lists the rest)' : ''}`);
+  if (!outs.length && !have) throw new Error('Nothing was found or downloaded (see the log).');
+  return outs;
+}
+// A batch (a playlist, a list …): fewer searches, and something good for every song.
+//  1. Songs you already have (Local Files: same artist and title) are skipped.
+//  2. Songs from the same album: one album search, and just those songs taken from its folder.
+//  3. Each song left: one search (at most 3 queries), the quality you chose; if no copy is that good,
+//     a lossy one of 256 kbps or more from the same answers (no new search); if Soulseek has none,
+//     YouTube Music's original stream (remuxed, not re-encoded).
+// A title without "(feat. …)", brackets, or a " - Remastered 2003" / " - Radio Edit" tail.
+const slskTitle = (t) => slskSearch.norm(slskSearch.removeBrackets(slskSearch.removeFeat(String(t || '').replace(/\s+-\s+(?:[^-]*\b(?:remaster(?:ed)?|version|edit|mix|live|mono|stereo|single|deluxe|bonus)\b[^-]*)$/i, ''))));
+const slskKey = (artist, title) => `${slskSearch.norm(slskSearch.splitArtists(artist || '')[0] || artist || '')}|${slskTitle(title)}`;
+function slskHaveKeys() {
+  const keys = new Set();
+  try { for (const t of Object.values(libLoad().tracks || {})) if (t.title) keys.add(slskKey(t.artist || t.albumArtist, t.title)); } catch { /* no library */ }
+  return keys;
+}
+// An album folder's file for a song: same title (brackets, "feat." and track numbers aside).
+function slskFileFor(files, title) {
+  const want = slskTitle(title);
+  if (!want) return null;
+  return files.find((f) => { const n = slskTitle(slskSearch.trackName(f.name)); return n === want || n.endsWith(` ${want}`); }) || null;
+}
+async function slskYtmFallback(job, it, i, n) {
+  const row = await findSong({ kind: 'track', title: it.target.title, artist: it.target.artist, duration: it.target.length || null }).catch(() => null);
+  if (!row || !row.url) return null;
+  const sub = Object.create(job);
+  sub.progress = (p) => job.progress(((i + Math.max(0, Math.min(100, p)) / 100) / n) * 100);
+  sub.status = (t) => job.status(`${i + 1}/${n} · ${it.label} · YouTube Music · ${t}`);
+  sub.tracks = () => {}; sub.track = () => {};
+  for (const format of ['remux:ogg', 'orig:m4a']) {
+    try {
+      const out = await tools.download(sub, { url: row.url, music: true, format, cover: true, lyrics: true, outDir: musicDownloadDir() });
+      const song = (out || []).filter((f) => typeof f === 'string' && isFile(f));
+      if (song.length) return song;
+    } catch (e) {
+      if (job.cancelled) throw e;
+      if (!/Requested format is not available|format.*not available/i.test(e.message)) return null;
+    }
+  }
+  return null;
+}
+// A batch with YouTube Music / SoundCloud chosen instead: an album from YouTube Music, whole.
+async function ytmAlbumItem(job, it, i, n) {
+  const t = it.target;
+  const row = await findOnYtm({ kind: 'album', title: t.album || t.title, artist: t.artist, count: t.tracks || null }).catch(() => null);
+  if (!row || !row.url) return null;
+  const info = await muInfo(row.url).catch(() => null);
+  const count = (info && info.album && (info.album.count || (info.album.entries || []).length)) || 0;
+  if (!count) return null;
+  const sub = Object.create(job);
+  sub.progress = (p) => job.progress(((i + Math.max(0, Math.min(100, p)) / 100) / n) * 100);
+  sub.status = (s2) => job.status(`${i + 1}/${n} · ${it.label} · ${s2}`);
+  sub.tracks = () => {}; sub.track = () => {};
+  const a = info.album;
+  return tools.album(sub, { url: row.url, outDir: musicDownloadDir(), folderName: [a.artist || t.artist, a.title || t.album || t.title].filter(Boolean).join(' - '),
+    items: Array.from({ length: count }, (_, k) => k + 1), titles: (a.entries || []).map((e) => e.title || ''), cover: true, lyrics: true });
+}
+async function slskBatch(job, o) {
+  if (o.source === 'ytm') return ytmBatch(job, o);
+  const all = (Array.isArray(o.items) ? o.items : []).slice(0, 10000).map(cleanItem);
+  if (!all.length) throw new Error('Nothing to find.');
+  // The same song twice in the list: once.
+  const seenLabels = new Set();
+  const items = all.filter((it) => { const k = it.mode === 'link' ? JSON.stringify(it.link) : `${it.mode}|${slskKey(it.target.artist, it.target.title || it.target.album)}`; if (seenLabels.has(k)) return false; seenLabels.add(k); return true; });
+  await slskConnect();
+  const n = items.length;
+  const outs = [], missed = [];
+  let have = 0, fromAlbums = 0, fromYtm = 0, lossy = 0;
+  job.tracks(items.map((it, i) => ({ key: `b${i}`, name: it.label })));
+  const done = new Set();
+  const reporter = (i, it) => (f, text) => {
+    if (text) job.status(`${i + 1}/${n} · ${it.label} · ${text}`);
+    if (f != null) job.progress(((i + f) / n) * 100);
+    if (f != null && f > 0) job.track(`b${i}`, { state: 'downloading', pct: f * 100 });
+    else if (text) job.track(`b${i}`, { state: /^Search|Few matches|Looking/.test(text) ? 'searching' : 'waiting', note: text.slice(0, 60) });
+  };
+  const cancelled = (e) => job.cancelled || /^Cancelled$/.test(e && e.message);
+
+  // 1. Already yours.
+  if (o.skipHave !== false) {
+    const keys = slskHaveKeys();
+    for (const [i, it] of items.entries()) {
+      if (it.mode === 'songs' && keys.has(slskKey(it.target.artist, it.target.title))) { done.add(i); have++; job.track(`b${i}`, { state: 'done', note: 'already in Local Files' }); }
+    }
+    if (have) job.log(`${have} song${have === 1 ? '' : 's'} already in Local Files: skipped`);
+  }
+
+  // 2. Albums: two or more songs from one album → one album search.
+  const groups = new Map();
+  for (const [i, it] of items.entries()) {
+    if (done.has(i) || it.mode !== 'songs' || !it.target.album || !it.target.artist) continue;
+    const k = `${slskSearch.norm(slskSearch.splitArtists(it.target.artist)[0] || it.target.artist)}|${slskSearch.norm(slskSearch.removeBrackets(it.target.album))}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(i);
+  }
+  for (const idx of [...groups.values()].filter((g) => g.length >= 2).sort((a, b) => b.length - a.length)) {
+    if (job.cancelled) throw new Error('Cancelled');
+    const first = items[idx[0]];
+    const report = reporter(idx[0], { label: `${first.target.artist} - ${first.target.album} (${idx.length} songs)` });
+    for (const i of idx) job.track(`b${i}`, { state: 'searching', note: 'looking for the album' });
+    try {
+      const { sess, g } = await slskFindOne({ mode: 'albums', target: { artist: first.target.artist, title: first.target.album, album: first.target.album }, prefs: first.prefs }, (t) => t && report(null, t));
+      if (!g || !g.sources[0] || !g.sources[0].files) { for (const i of idx) job.track(`b${i}`, { state: 'waiting', note: 'album not found: on its own' }); continue; }
+      const files = [], got = [];
+      for (const i of idx) { const f = slskFileFor(g.sources[0].files, items[i].target.title); if (f && !files.includes(f.file)) { files.push(f.file); got.push(i); } }
+      if (!files.length) { for (const i of idx) job.track(`b${i}`, { state: 'waiting', note: 'not in that album: on its own' }); continue; }
+      job.log(`${first.target.artist} - ${first.target.album}: ${got.length} of ${idx.length} songs from ${g.sources[0].user} · ${g.quality}`);
+      for (const i of got) job.track(`b${i}`, { state: 'downloading', note: 'from the album' });
+      const res = await slskDownloadGroup(job, sess, g, { files, maxSources: 6 }, report);
+      outs.push(...res);
+      for (const i of got) { done.add(i); job.track(`b${i}`, { state: 'done', note: (g.quality.split(' · ')[0] || '') + ' · album' }); }
+      fromAlbums += got.length;
+    } catch (e) {
+      if (cancelled(e)) throw new Error('Cancelled');
+      job.log(`${first.target.artist} - ${first.target.album}: ${e.message} (its songs are searched on their own)`);
+    }
+  }
+
+  // 3. Each song (or album, or link) left.
+  for (const [i, it] of items.entries()) {
+    if (done.has(i)) continue;
+    if (job.cancelled) throw new Error('Cancelled');
+    const report = reporter(i, it);
     report(0, it.mode === 'link' ? 'Connecting…' : 'Searching…');
     try {
       if (it.mode === 'link') { outs.push(...(await slskLinkDownload(job, it.link, report))); job.track(`b${i}`, { state: 'done' }); continue; }
-      const { sess, g } = await slskFindOne(it, (text) => text && report(null, text));
+      let r = await slskFindOne({ ...it, maxQueries: 3 }, (text) => text && report(null, text));
       if (job.cancelled) throw new Error('Cancelled');
-      if (!g) { missed.push(it.label); job.log(`Not found: ${it.label}`); job.track(`b${i}`, { state: 'failed', note: 'not found' }); continue; }
-      job.log(`${it.label} → ${g.name} · ${g.quality} · from ${g.sources[0].user}${g.users > 1 ? ` (+${g.users - 1} more)` : ''}`);
-      outs.push(...(await slskDownloadGroup(job, sess, g, {}, report)));
-      job.track(`b${i}`, { state: 'done', note: g.quality.split(' · ')[0] || '' });
+      let g = r.g, note = '';
+      // Nothing as good as you asked: the best lossy copy of 256 kbps or more among the same answers.
+      if (!g && r.sess && r.sess.answers.size) {
+        r.sess.prefs = { ...(r.sess.prefs || {}), formats: slskSearch.AUDIO, minBitrate: 256 };
+        g = (slskBuildView(r.sess) || []).find((x) => x.matches) || null;
+        if (g) { note = ' (best there was)'; lossy++; }
+      }
+      if (g) {
+        job.log(`${it.label} → ${g.name} · ${g.quality}${note} · from ${g.sources[0].user}${g.users > 1 ? ` (+${g.users - 1} more)` : ''}`);
+        try {
+          outs.push(...(await slskDownloadGroup(job, r.sess, g, { maxSources: 6 }, report)));
+          job.track(`b${i}`, { state: 'done', note: (g.quality.split(' · ')[0] || '') + note });
+          continue;
+        } catch (e) {
+          if (cancelled(e)) throw new Error('Cancelled');
+          job.log(`${it.label}: ${e.message}`);
+        }
+      }
+      // Not on Soulseek (or nobody would send it): YouTube Music's original stream.
+      if (it.mode === 'songs' && o.ytmFallback !== false) {
+        job.track(`b${i}`, { state: 'fallback', note: 'from YouTube Music' });
+        const got = await slskYtmFallback(job, it, i, n);
+        if (got) { outs.push(...got); fromYtm++; job.track(`b${i}`, { state: 'done', note: 'YouTube Music' }); job.log(`${it.label} → YouTube Music (not on Soulseek)`); continue; }
+      }
+      missed.push(it.label); job.log(`Not found: ${it.label}`); job.track(`b${i}`, { state: 'failed', note: 'not found' });
     } catch (e) {
-      if (job.cancelled || /^Cancelled$/.test(e.message)) throw new Error('Cancelled');
+      if (cancelled(e)) throw new Error('Cancelled');
       missed.push(it.label);
       job.log(`${it.label}: ${e.message}`);
       job.track(`b${i}`, { state: 'failed', note: String(e.message).slice(0, 60) });
     }
   }
   job.progress(100);
-  job.status(`Done · ${items.length - missed.length} of ${items.length} found${missed.length ? ' (the log lists the rest)' : ''}`);
-  if (!outs.length) throw new Error('Nothing was found or downloaded (see the log).');
+  const parts = [`${n - missed.length} of ${n}`, have && `${have} already yours`, fromAlbums && `${fromAlbums} from albums`, lossy && `${lossy} lossy`, fromYtm && `${fromYtm} from YouTube Music`].filter(Boolean);
+  job.status(`Done · ${parts.join(' · ')}${missed.length ? ' (the log lists the rest)' : ''}`);
+  if (!outs.length && !have) throw new Error('Nothing was found or downloaded (see the log).');
   return outs;
 }
 // Pasted / dropped inputs → items to preview before a batch starts.
 let mbLast = 0;
 const slskInputDeps = {
+  // Spotify lists in full (and your Liked Songs), the way the Spotify tab reads them.
+  spotifyTracks: async (url) => (await spTracks(url)).map((t) => ({ title: t.title, artist: t.artist, album: t.album || '', duration: t.duration || null })),
   readFile: async (p) => {
     const st = await fs.promises.stat(p).catch(() => null);
     if (!st || !st.isFile()) throw new Error(`File not found: ${p}`);

@@ -2,6 +2,26 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.3.8
+
+### 🎵 Batch downloads
+- **Batch works with every source:** with YouTube Music or SoundCloud chosen, each song is found and saved as its original stream, and albums come down whole
+- **Soulseek batch:**
+  - **Spotify playlists in full**, not just the first 100 songs, and your **Liked Songs** too
+  - **Albums grabbed at once:** songs from the same album share one search
+  - **Songs you already have are skipped** (Local Files), and repeats in the list are searched once
+  - **High-quality fallbacks:** your chosen quality (FLAC) first, then MP3/AAC at 256 kbps or more, then YouTube Music's original stream
+  - **Safer from search bans:** fewer searches per minute, the limit kept across restarts, at most 3 searches a song, and a short break if Soulseek stops answering
+  - The panel shows how many searches it'll take, and how long
+
+### ✨ New
+- **voidsignal.exe light mode:** all 10 presets get a pastel version when Nabbit is set to Light (thanks, Kairyafoxxo!)
+- **Full-screen lyrics use the real play bar**, with every control (heart, rating, shuffle, repeat, queue, effects, volume)
+
+### 🐛 Fixes
+- The mini player now shows Nabbit's new clothes
+- Merged pull requests now make it into the installer of the next release
+
 ## 0.3.7
 
 ### 🐰 Nabbit's wardrobe

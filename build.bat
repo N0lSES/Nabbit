@@ -37,6 +37,17 @@ if defined CLEAN (
   if exist bin\deno.exe del /q bin\deno.exe
 )
 
+rem ---- Release: bring in GitHub's changes first, so the installer has them ----
+if defined RELEASE (
+  echo.
+  echo [..] Bringing in changes from GitHub...
+  call node scripts\release.js --sync
+  if errorlevel 1 (
+    echo [X] Couldn't bring in GitHub's changes. Scroll up for why.
+    goto :fail
+  )
+)
+
 rem ---- 2. Install dependencies ----
 echo.
 echo [..] Installing dependencies (npm install)...

@@ -242,7 +242,7 @@
     const entries = json.entries ? json.entries.filter(Boolean) : [json];
     return entries.filter((e) => e.title && !/^\[(deleted|private) video\]$/i.test(e.title)).map((e) => {
       const t = e.track && (e.artist || e.creator) ? { artist: String(e.artist || e.creator).split(/,\s*/)[0], title: e.track } : artistTitle(e.title, e.channel || e.uploader);
-      return { mode: 'songs', target: { ...t, length: e.duration ? Math.round(e.duration) : null }, label: `${t.artist ? `${t.artist} - ` : ''}${t.title}` };
+      return { mode: 'songs', target: { ...t, ...(e.album ? { album: e.album } : {}), length: e.duration ? Math.round(e.duration) : null }, label: `${t.artist ? `${t.artist} - ` : ''}${t.title}` };
     });
   }
 
@@ -275,7 +275,7 @@
     for (const [i, line] of lines.entries()) {
       onProgress(i, lines.length, line);
       try { items.push(...(await resolveOne(line, defaultMode, deps))); } catch (e) { errors.push({ input: line, message: e.message }); }
-      if (items.length > 5000) { errors.push({ input: line, message: 'Stopped at 5000 items.' }); break; }
+      if (items.length > 10000) { errors.push({ input: line, message: 'Stopped at 10,000 items.' }); break; }
     }
     return { items, errors };
   }
@@ -314,7 +314,22 @@
       case 'youtube': case 'soundcloud': return withConds(parseYtDlp(await deps.ytJson(input)));
       case 'spotify': {
         const m = /spotify\.com\/(?:intl-\w+\/)?(?:embed\/)?(playlist|album|track)\/([A-Za-z0-9]+)/.exec(input);
-        if (!m) throw new Error('Use a Spotify playlist, album or track link (liked songs: export them to CSV with Exportify).');
+        // Playlists and your Liked Songs in full (the embed page stops at 100), with each song's album:
+        // read the way the Spotify tab reads them (deps.spotifyTracks, the app's own reader).
+        const liked = /spotify\.com\/collection\/tracks/.test(input);
+        if ((liked || (m && m[1] === 'playlist')) && deps.spotifyTracks) {
+          try {
+            const all = await deps.spotifyTracks(input);
+            if (all && all.length) {
+              return withConds(all.filter((t) => t && t.title).map((t) => {
+                const artist = String(t.artist || '').split(/,\s*/)[0];
+                return { mode: 'songs', target: { artist, title: t.title, album: t.album || '', length: t.duration || null }, label: `${artist ? `${artist} - ` : ''}${t.title}` };
+              }));
+            }
+          } catch (e) { if (liked) throw e; }
+        }
+        if (liked) throw new Error('Sign in to Spotify in the Spotify tab to use your Liked Songs.');
+        if (!m) throw new Error('Use a Spotify playlist, album or track link, or your Liked Songs.');
         return withConds(parseSpotifyEmbed(await deps.fetchText(`https://open.spotify.com/embed/${m[1]}/${m[2]}`), m[1]));
       }
       case 'bandcamp': {
