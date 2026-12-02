@@ -78,7 +78,7 @@
   const words = (s) => (s.text = s.text || `${s.title} ${ABOUT[s.title] || ''} ${s.body.textContent}`.toLowerCase().replace(/\s+/g, ' '));
 
   // ----- The layout: the rail (search + categories) beside the sections -----
-  const wrap = h('div', 'st-layout');
+  const wrap = h('div', 'st-shell');
   const rail = h('nav', 'st-rail');
   rail.setAttribute('aria-label', 'Settings categories');
   const findL = h('label', 'st-rail-l', '■ Find a setting');

@@ -43,7 +43,8 @@
   const eyesAt = (hc) => [[16.67, hc + 1.89], [25.56, hc + 0.78]];
   const PAPER = [244, 241, 234]; // his fill: flat, no gradient
   const OW = 1.15, PIX = 1; // the outline's width and the size of his pixels, in units
-  function art({ hd = 0, hy = 0, hyL = 0, by = 0, legs = 'apart', blink = false, headOnly = false, mono = false, hollow = false, pix = PIX, mouth = '' } = {}, px = 4, col = COL, wear = null) {
+  function art(opts = {}, px = 4, col = COL, wear = null) {
+    const { hd = 0, hy = 0, hyL = 0, by = 0, legs = 'apart', blink = false, headOnly = false, mono = false, hollow = false, pix = PIX, mouth = '', itemsOnly = false } = opts;
     const N = 40, S = Math.round(N * px);
     const hc = 15.6 + hd, bc = 31.3 + by, lx = legs === 'apart' ? 2.5 : 1.5;
     // Shrunk a little towards his feet, so the ears have room above him when he jumps.
@@ -117,9 +118,18 @@
       sg.putImageData(img, 0, 0);
       return sm;
     }
-    const W = wear && !headOnly ? clothes(wear, hc, bc, hy, hyL) : { back: [], front: [] };
-    // What he wears behind him (a cape), outlined in his line like he is.
-    for (const it of W.back) outlineOf(g, it, rgb(col.line));
+    // A pixel outfit (the hoodie, catalog ones) goes on after the drawing: then the neck, glasses and hat
+    // are drawn after it (withCosmetics), so they sit on top of it.
+    const pxBody = !!(wear && !headOnly && !itemsOnly && pix === PIX && pixelItem(wear.body));
+    const W = wear && !headOnly ? clothes(pxBody ? { ...wear, neck: '', eyes: '', hat: '' } : wear, hc, bc, hy, hyL) : { back: [], front: [] };
+    if (itemsOnly) {
+      // Just what he wears in front (no him): laid over a pixel outfit.
+      for (const it of W.front) {
+        if (it.clip) { g.save(); g.beginPath(); g.ellipse(20, bc - 0.9, 4.3, 4.2, 0, 0, Math.PI * 2); g.rect(20 - 6, bc + 0.4, 12, 8); g.clip(); fillOf(g, it); g.restore(); continue; }
+        fillOf(g, it);
+      }
+      return pixelate();
+    }
     // The outline.
     g.fillStyle = g.strokeStyle = rgb(col.line);
     shape(g, OW);
@@ -153,7 +163,6 @@
     // What he wears in front: an outfit (kept to his body), then the neck, the glasses and the hat.
     for (const it of W.front) {
       if (it.clip) { g.save(); g.beginPath(); g.ellipse(20, bc - 0.9, 4.3, 4.2, 0, 0, Math.PI * 2); g.rect(20 - 6, bc + 0.4, 12, 8); g.clip(); fillOf(g, it); g.restore(); continue; }
-      if (it.outline) outlineOf(g, it, rgb(col.line));
       fillOf(g, it);
     }
     const o = pixelate();
@@ -168,17 +177,162 @@
           : [[0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [2, 0], [0, 1], [1, 1]];
       for (const [dx, dy] of dots) og.fillRect(cx + dx - 1, cy + dy, 1, 1);
     }
-    return o;
+    if (!wear || pix !== PIX) return o;
+    const over = pxBody ? () => art({ ...opts, itemsOnly: true }, px, col, { ...wear, body: '' }) : null;
+    return withCosmetics(o, wear, Math.round(hd * k), Math.round(by * k), over);
+  }
+  // ---------- Cosmetics: the catalog ----------
+  // Approved items that come with Nabbit (cosmetics/, read by main.js), worn once unlocked. Each is a
+  // 40 × 40 PNG, the size of his sprite: the item alone, drawn where it sits on him standing. Its slot
+  // (hat, eyes, neck, body) comes from its .json, else from where it sits. Grey pixels take his clothes colour (Settings → Nabbit): the most common grey
+  // is the colour itself, darker greys its shade, lighter its highlights. Any other colour stays as drawn.
+  // Hats and glasses move with his head, the rest with his body. Worn as "c:<id>" in his look.
+  const COSM = new Map(); // id → { name, slot, layer, dye, author, px: ImageData, base }
+  // Built-in clothes drawn as pixels (src/assets/clothes): worn like the rest, free for everyone. id → the same as above.
+  const PIXEL_ITEMS = { hoodie: 'assets/clothes/hoodie.png', beanie: 'assets/clothes/beanie.png', cap: 'assets/clothes/cap.png', capback: 'assets/clothes/cap-backwards.png', glasses: 'assets/clothes/glasses.png' };
+  const BUILT = new Map();
+  const dyedCache = new Map();
+  function slotOf(d) {
+    let y0 = 40, y1 = -1;
+    for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) if (d.data[(y * 40 + x) * 4 + 3] > 40) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    if (y1 < 0) return 'hat';
+    const mid = (y0 + y1) / 2;
+    if (y1 <= 15 || mid < 15) return 'hat'; // above his face
+    if (mid < 24) return 'eyes';
+    if (y1 - y0 <= 5 && mid < 30) return 'neck';
+    return 'body';
+  }
+  const isGrey = (r, g, b) => Math.max(r, g, b) - Math.min(r, g, b) <= 12;
+  function baseGrey(d) {
+    const n = new Map();
+    for (let i = 0; i < d.data.length; i += 4) if (d.data[i + 3] > 40 && isGrey(d.data[i], d.data[i + 1], d.data[i + 2])) { const v = Math.round((d.data[i] + d.data[i + 1] + d.data[i + 2]) / 3 / 8); n.set(v, (n.get(v) || 0) + 1); }
+    let best = -1, bv = 16;
+    for (const [v, c] of n) if (c > best) { best = c; bv = v; }
+    return bv * 8 + 4;
+  }
+  // The item in his clothes colour (c: [r, g, b]) → a 40 × 40 canvas. Kept per colour.
+  function dyed(id, it, c) {
+    const key = `${id}|${it.dye ? c.join(',') : ''}`;
+    if (dyedCache.has(key)) return dyedCache.get(key);
+    const out = document.createElement('canvas');
+    out.width = out.height = 40;
+    const g = out.getContext('2d'), img = g.createImageData(40, 40), src = it.px.data, dst = img.data, base = it.base;
+    for (let i = 0; i < src.length; i += 4) {
+      const r = src[i], gg = src[i + 1], b = src[i + 2];
+      dst[i + 3] = src[i + 3];
+      if (!it.dye || !isGrey(r, gg, b)) { dst[i] = r; dst[i + 1] = gg; dst[i + 2] = b; continue; }
+      const v = (r + gg + b) / 3;
+      const t = v >= base ? (v - base) / Math.max(1, 255 - base) * 0.9 : Math.max(-0.75, (v - base) / Math.max(base, 64));
+      for (let k = 0; k < 3; k++) dst[i + k] = Math.round(t < 0 ? c[k] * (1 + t) : c[k] + (255 - c[k]) * t);
+    }
+    g.putImageData(img, 0, 0);
+    if (dyedCache.size > 300) dyedCache.clear();
+    dyedCache.set(key, out);
+    return out;
+  }
+  // His drawing with the cosmetics he wears put on: back ones behind him, the rest in front.
+  // dHead / dBody: how many pixels his head / body sit lower than standing in this pose.
+  // over: draws the neck, glasses and hat that aren't pixels, to lay over a pixel outfit (→ a canvas).
+  function withCosmetics(o, w, dHead, dBody, over) {
+    const on = ['body', 'neck', 'eyes', 'hat'].map((k) => [k, w[k], pixelItem(w[k])]).filter(([, , it]) => it);
+    if (!on.length) return o;
+    const c = w.clothRgb || [43, 42, 58];
+    const out = document.createElement('canvas');
+    out.width = o.width; out.height = o.height;
+    const g = out.getContext('2d');
+    const put = (layer) => { for (const [k, v, it] of on) if (it.layer === layer) g.drawImage(dyed(v, it, c), 0, k === 'hat' || k === 'eyes' ? dHead : dBody); };
+    put('back');
+    g.drawImage(o, 0, 0);
+    // In front, from the body up: the outfit, then the neck, glasses and hat over it.
+    for (const [k, v, it] of on) if (k === 'body' && it.layer !== 'back') g.drawImage(dyed(v, it, c), 0, dBody);
+    if (over) g.drawImage(over(), 0, 0);
+    for (const [k, v, it] of on) if (k !== 'body' && it.layer !== 'back') g.drawImage(dyed(v, it, c), 0, k === 'hat' || k === 'eyes' ? dHead : dBody);
+    return out;
+  }
+  // The pixel item for a slot's value: a built-in pixel one, or an unlocked one from the catalog ("c:<id>").
+  function pixelItem(v) {
+    if (typeof v !== 'string' || !v) return null;
+    if (v.startsWith('c:')) { const it = COSM.get(v.slice(2)); return it && it.unlocked ? it : null; }
+    return BUILT.get(v) || null;
+  }
+  async function loadBuilt() {
+    for (const [id, url] of Object.entries(PIXEL_ITEMS)) {
+      try {
+        const im = new Image();
+        im.src = url;
+        await im.decode();
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = 40;
+        const g = cv.getContext('2d');
+        g.drawImage(im, 0, 0, 40, 40);
+        const px = g.getImageData(0, 0, 40, 40);
+        BUILT.set(id, { name: id, slot: slotOf(px), layer: 'front', dye: true, unlocked: true, px, base: baseGrey(px) });
+      } catch { /* not drawn */ }
+    }
+    dyedCache.clear();
+    painted = '';
+    paint();
+  }
+  // The catalog and which are unlocked (at start, and when Nabbit's settings are opened).
+  async function loadCosmetics() {
+    if (!window.api || !window.api.cosmeticsList) return;
+    let list = [];
+    try { list = await window.api.cosmeticsList(); } catch { return; }
+    if (!Array.isArray(list)) list = [];
+    const next = new Map();
+    for (const c of list) {
+      try {
+        const im = new Image();
+        im.src = c.png;
+        await im.decode();
+        if (im.naturalWidth !== 40 || im.naturalHeight !== 40) { console.warn(`Nabbit cosmetic ${c.name}: ${im.naturalWidth} × ${im.naturalHeight}, needs 40 × 40`); continue; }
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = 40;
+        const g = cv.getContext('2d');
+        g.drawImage(im, 0, 0);
+        const px = g.getImageData(0, 0, 40, 40);
+        next.set(c.id, { ...c, slot: c.slot || slotOf(px), px, base: baseGrey(px) });
+      } catch { /* not a picture */ }
+    }
+    const same = next.size === COSM.size && [...next.keys()].every((k) => COSM.has(k) && COSM.get(k).png === next.get(k).png && COSM.get(k).unlocked === next.get(k).unlocked);
+    if (same) return;
+    COSM.clear();
+    for (const [k, v] of next) COSM.set(k, v);
+    dyedCache.clear();
+    cosmeticOptions();
+    painted = '';
+    paint();
+  }
+  // Settings → Nabbit: the catalog in each slot's list, under "Unlockables": locked ones shown, not wearable.
+  function cosmeticOptions() {
+    for (const k of ['hat', 'eyes', 'neck', 'body']) {
+      const sel = document.getElementById(`nb-${k}`);
+      if (!sel) continue;
+      sel.querySelector('optgroup.nb-cosm')?.remove();
+      const mine = [...COSM.entries()].filter(([, c]) => c.slot === k).sort((a, b) => a[1].name.localeCompare(b[1].name));
+      if (mine.length) {
+        const grp = document.createElement('optgroup');
+        grp.className = 'nb-cosm'; grp.label = 'Unlockables';
+        for (const [id, c] of mine) {
+          const o = new Option(`${c.unlocked ? '' : '🔒 '}${c.name}${c.author ? ` · by ${c.author}` : ''}`, `c:${id}`);
+          o.disabled = !c.unlocked;
+          grp.append(o);
+        }
+        sel.append(grp);
+      }
+      const v = look[k] || '';
+      sel.value = v.startsWith('c:') && !(COSM.get(v.slice(2)) || {}).unlocked ? '' : v;
+    }
   }
   // ---------- Clothes ----------
   // Each piece: { path (Path2D, in the drawing's units), fill, edge?, outline? (his line round it, for
   // what sticks out past him), clip? (kept to his body) }. c: the clothes colour [r, g, b].
   const DARK = '#1b1820', GOLD = '#ffcc33', GOLD_D = '#c98d12';
   const ITEMS = {
-    hat: [['', 'None'], ['beanie', 'Beanie'], ['cap', 'Cap'], ['tophat', 'Top hat'], ['crown', 'Crown'], ['party', 'Party hat'], ['bow', 'Bow'], ['flower', 'Flower'], ['phones', 'Headphones']],
-    eyes: [['', 'None'], ['shades', 'Shades'], ['hearts', 'Heart glasses'], ['visor', 'Visor'], ['monocle', 'Monocle']],
-    neck: [['', 'None'], ['scarf', 'Scarf'], ['bowtie', 'Bow tie'], ['chain', 'Chain'], ['bell', 'Bell collar']],
-    body: [['', 'None'], ['shirt', 'T-shirt'], ['overalls', 'Overalls'], ['cape', 'Cape'], ['hoodie', 'Hoodie']],
+    hat: [['', 'None'], ['beanie', 'Beanie'], ['cap', 'Cap'], ['capback', 'Backwards cap'], ['tophat', 'Top hat'], ['crown', 'Crown'], ['bow', 'Bow'], ['phones', 'Headphones']],
+    eyes: [['', 'None'], ['glasses', 'Glasses'], ['shades', 'Shades'], ['monocle', 'Monocle']],
+    neck: [['', 'None'], ['scarf', 'Scarf'], ['bowtie', 'Bow tie'], ['chain', 'Chain']],
+    body: [['', 'None'], ['shirt', 'T-shirt'], ['cape', 'Cape'], ['hoodie', 'Hoodie']],
   };
   const hex = (c) => `#${c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`;
   const shade = (c, t) => hex(c.map((v) => (t < 0 ? v * (1 + t) : v + (255 - v) * t)));
@@ -201,16 +355,7 @@
     const nb = bc - 5.1; // the top of his body (his neck)
     // ---- outfit ----
     if (w.body === 'cape') back.push({ path: P((p) => { p.moveTo(16.2, nb + 0.6); p.lineTo(23.8, nb + 0.6); p.quadraticCurveTo(27.5, bc + 2, 26.8, bc + 4.6); p.quadraticCurveTo(20, bc + 6, 13.2, bc + 4.6); p.quadraticCurveTo(12.5, bc + 2, 16.2, nb + 0.6); }), fill: C, edge: Cd, outline: true });
-    if (w.body === 'shirt' || w.body === 'hoodie') front.push({ path: P((p) => p.rect(14, nb - 1, 12, bc + 0.5 - nb + 1)), fill: C, clip: true });
-    if (w.body === 'hoodie') {
-      front.push({ path: P((p) => { p.moveTo(17.4, nb + 0.4); p.quadraticCurveTo(20, nb + 2.6, 22.6, nb + 0.4); }), fill: Cd, stroke: 0.7 });
-      front.push({ path: P((p) => p.rect(17.6, bc - 1.6, 4.8, 1.9)), fill: Cd, clip: true }); // the pocket
-    }
-    if (w.body === 'overalls') {
-      front.push({ path: P((p) => p.rect(14, bc - 2.2, 12, 9)), fill: C, clip: true });
-      front.push({ path: P((p) => { p.moveTo(17.4, bc - 2); p.lineTo(17.2, nb + 0.2); p.moveTo(22.6, bc - 2); p.lineTo(22.8, nb + 0.2); }), fill: C, stroke: 1 });
-      front.push({ path: P((p) => { p.arc(17.4, bc - 1.6, 0.55, 0, 7); p.moveTo(23.15, bc - 1.6); p.arc(22.6, bc - 1.6, 0.55, 0, 7); }), fill: GOLD });
-    }
+    if (w.body === 'shirt') front.push({ path: P((p) => p.rect(14, nb - 1, 12, bc + 0.5 - nb + 1)), fill: C, clip: true });
     // ---- neck ----
     if (w.neck === 'scarf') {
       front.push({ path: P((p) => { p.roundRect(14.8, nb - 0.7, 10.4, 2.4, 1.1); }), fill: C, edge: Cd, outline: true });
@@ -221,10 +366,6 @@
       front.push({ path: P((p) => { p.moveTo(16.4, nb + 0.4); p.quadraticCurveTo(20, nb + 4.2, 23.6, nb + 0.4); }), fill: GOLD, stroke: 0.75 });
       front.push({ path: P((p) => p.arc(20, nb + 2.9, 1.15, 0, 7)), fill: GOLD, edge: GOLD_D });
     }
-    if (w.neck === 'bell') {
-      front.push({ path: P((p) => p.roundRect(15.4, nb - 0.2, 9.2, 1.5, 0.7)), fill: C, edge: Cd });
-      front.push({ path: P((p) => { p.moveTo(18.6, nb + 3.1); p.quadraticCurveTo(18.6, nb + 0.8, 20, nb + 0.8); p.quadraticCurveTo(21.4, nb + 0.8, 21.4, nb + 3.1); p.closePath(); }), fill: GOLD, edge: GOLD_D });
-    }
     // ---- glasses ----
     const E = eyesAt(hc);
     if (w.eyes === 'shades') {
@@ -232,30 +373,11 @@
       front.push({ path: P((p) => { p.moveTo(20.4, hc + 0.9); p.lineTo(22.6, hc + 0.5); }), fill: DARK, stroke: 0.9 });
       front.push({ path: P((p) => { for (const [x, y] of E) { p.moveTo(x - 2.2, y - 0.8); p.lineTo(x - 0.8, y - 1.6); } }), fill: 'rgba(255,255,255,.55)', stroke: 0.6 });
     }
-    if (w.eyes === 'hearts') {
-      const heart = (p, x, y, r) => { p.moveTo(x, y + r * 1.05); p.bezierCurveTo(x - r * 1.9, y - r * 0.1, x - r * 1.1, y - r * 1.6, x, y - r * 0.55); p.bezierCurveTo(x + r * 1.1, y - r * 1.6, x + r * 1.9, y - r * 0.1, x, y + r * 1.05); p.closePath(); };
-      front.push({ path: P((p) => { for (const [x, y] of E) heart(p, x, y + 0.2, 2.3); }), fill: C, edge: Cd, outline: true });
-      front.push({ path: P((p) => { p.moveTo(20.2, hc + 1); p.lineTo(22.8, hc + 0.6); }), fill: Cd, stroke: 0.8 });
-    }
-    if (w.eyes === 'visor') {
-      front.push({ path: P((p) => p.roundRect(12.4, hc - 0.6, 17.4, 3.6, 1.6)), fill: C, edge: Cd, outline: true });
-      front.push({ path: P((p) => { p.moveTo(14.2, hc + 0.3); p.lineTo(27.8, hc + 0.3); }), fill: 'rgba(255,255,255,.5)', stroke: 0.6 });
-    }
     if (w.eyes === 'monocle') {
       front.push({ path: P((p) => p.arc(E[1][0], E[1][1], 3.1, 0, 7)), fill: GOLD, stroke: 0.8 });
       front.push({ path: P((p) => { p.moveTo(E[1][0] + 1.6, E[1][1] + 2.7); p.quadraticCurveTo(E[1][0] + 2.6, hc + 6.5, E[1][0] + 0.6, hc + 7.6); }), fill: GOLD, stroke: 0.45 });
     }
     // ---- hats ----
-    if (w.hat === 'beanie') {
-      front.push({ path: P((p) => { p.ellipse(20, top + 3, 8.2, 5.2, 0, Math.PI, 0); p.closePath(); }), fill: C, outline: true });
-      front.push({ path: P((p) => p.roundRect(11.6, top + 1.6, 16.8, 2.6, 1.1)), fill: Cd, outline: true });
-      front.push({ path: P((p) => p.arc(20, top - 2.6, 1.6, 0, 7)), fill: Cl, outline: true });
-    }
-    if (w.hat === 'cap') {
-      front.push({ path: P((p) => { p.ellipse(20, top + 3.2, 7.6, 5, 0, Math.PI, 0); p.closePath(); }), fill: C, outline: true });
-      front.push({ path: P((p) => p.ellipse(28.4, top + 3, 5.2, 1.2, -0.08, 0, Math.PI * 2)), fill: Cd, outline: true });
-      front.push({ path: P((p) => p.arc(20, top - 1.8, 0.8, 0, 7)), fill: Cd });
-    }
     if (w.hat === 'tophat') {
       front.push({ path: P((p) => p.rect(16.6, top - 6.4, 6.6, 7.8)), fill: DARK, outline: true });
       front.push({ path: P((p) => p.ellipse(19.9, top + 1.4, 5.8, 1.3, 0, 0, Math.PI * 2)), fill: DARK, outline: true });
@@ -263,20 +385,10 @@
     }
     if (w.hat === 'crown') front.push({ path: P((p) => { const y = top + 1.6; p.moveTo(15.6, y); p.lineTo(15.4, y - 4.4); p.lineTo(17.6, y - 2.4); p.lineTo(19.9, y - 5.4); p.lineTo(22.2, y - 2.4); p.lineTo(24.4, y - 4.4); p.lineTo(24.2, y); p.closePath(); }), fill: GOLD, edge: GOLD_D, outline: true });
     if (w.hat === 'crown') front.push({ path: P((p) => p.arc(19.9, top + 0.2, 0.75, 0, 7)), fill: C });
-    if (w.hat === 'party') {
-      front.push({ path: P((p) => { p.moveTo(16.8, top + 1.8); p.lineTo(23, top + 1.8); p.lineTo(20.4, top - 6.8); p.closePath(); }), fill: C, edge: Cd, outline: true });
-      front.push({ path: P((p) => { p.moveTo(18, top - 0.8); p.lineTo(22.3, top - 1.6); p.moveTo(19, top - 3.8); p.lineTo(21.6, top - 4.3); }), fill: Cl, stroke: 0.8 });
-      front.push({ path: P((p) => p.arc(20.4, top - 7, 1.2, 0, 7)), fill: GOLD, outline: true });
-    }
     if (w.hat === 'bow') {
       const x = 13.4, y = hc - 8.6;
       front.push({ path: P((p) => { p.moveTo(x, y); p.lineTo(x - 3.6, y - 2.2); p.lineTo(x - 3.4, y + 2); p.closePath(); p.moveTo(x, y); p.lineTo(x + 3.4, y - 2.6); p.lineTo(x + 3.6, y + 1.6); p.closePath(); }), fill: C, edge: Cd, outline: true });
       front.push({ path: P((p) => p.arc(x, y, 1.05, 0, 7)), fill: Cd });
-    }
-    if (w.hat === 'flower') {
-      const x = 26.4, y = hc - 6.2;
-      front.push({ path: P((p) => { for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2 - Math.PI / 2; p.moveTo(x + Math.cos(a) * 1.7 + 1.25, y + Math.sin(a) * 1.7); p.arc(x + Math.cos(a) * 1.7, y + Math.sin(a) * 1.7, 1.25, 0, 7); } }), fill: C, edge: Cd, outline: true });
-      front.push({ path: P((p) => p.arc(x, y, 1.05, 0, 7)), fill: GOLD });
     }
     if (w.hat === 'phones') {
       front.push({ path: P((p) => { p.moveTo(9.9, hc - 0.5); p.bezierCurveTo(9.6, top - 5.4, 30.4, top - 5.4, 30.1, hc - 0.5); }), fill: DARK, stroke: 1.3 });
@@ -301,8 +413,9 @@
     return [...lo.slice(0, -1), ...hi.slice(0, -1)].map(([x, y]) => [(x - S / 2) * scale, (y - S / 2) * scale]);
   }
   // ---------- His look (Settings → Nabbit), kept ----------
-  // colour: '' follows the accent, else #rrggbb; cloth: the clothes colour; hat, eyes, neck, body: what he wears.
-  const LOOK0 = { colour: '', cloth: '#2b2a3a', hat: '', eyes: '', neck: '', body: '' };
+  // colour: '' follows the accent, else #rrggbb; fur: his fill ('' his own paper white); cloth: the clothes colour;
+  // hat, eyes, neck, body: what he wears.
+  const LOOK0 = { colour: '', fur: '', cloth: '#2b2a3a', hat: '', eyes: '', neck: '', body: '' };
   let look = { ...LOOK0 };
   try { look = { ...LOOK0, ...JSON.parse(localStorage.getItem('nabbit.look') || '{}') }; } catch { /* the default */ }
   const isHex = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
@@ -353,6 +466,7 @@
     if (key === painted) return;
     painted = key;
     COL = colours(isHex(look.colour) ? look.colour : a);
+    if (isHex(look.fur)) COL.fill = rgbOf(look.fur); // his fur colour (Settings → Nabbit)
     F = {
       stand: frame(), blink: frame({ blink: true }),
       crouch: frame({ hd: 2, hy: 1.2, by: 0.5, legs: 'together' }), // squashed, ready to spring
@@ -406,6 +520,8 @@
   // ---------- Settings → Nabbit ----------
   const PALETTE = [['#ff2a1f', 'Red'], ['#ff7a1a', 'Orange'], ['#ffc21a', 'Amber'], ['#2ee66b', 'Green'], ['#1ad9c4', 'Teal'], ['#3d8bff', 'Blue'], ['#9b5cff', 'Violet'], ['#ff3fa4', 'Pink']];
   const CLOTH = [['#2b2a3a', 'Charcoal'], ['#f4f1ea', 'White'], ...PALETTE];
+  // Fur: his own white first (''), then bunny colours and soft pastels.
+  const FUR = [['#f1dfc0', 'Cream'], ['#c9a27c', 'Tan'], ['#8a5a3c', 'Brown'], ['#b8b5ae', 'Grey'], ['#4a4652', 'Dark grey'], ['#f6c6d4', 'Pink'], ['#c6dcf6', 'Blue'], ['#d8c8f4', 'Lavender'], ['#c8f0dc', 'Mint'], ['#f6eaa8', 'Yellow']];
   const $id = (i) => document.getElementById(i);
   function setLook(o) {
     look = { ...look, ...o };
@@ -441,30 +557,44 @@
     const mark = (box, v) => { for (const b of $id(box).children) { const on = b.dataset.v === (v || ''); b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); } };
     mark('nb-colours', isHex(look.colour) ? look.colour.toLowerCase() : '');
     mark('nb-cloth-colours', (look.cloth || '').toLowerCase());
+    if ($id('nb-fur-colours')) mark('nb-fur-colours', isHex(look.fur) ? look.fur.toLowerCase() : '');
+    if ($id('nb-fur') && document.activeElement !== $id('nb-fur')) $id('nb-fur').value = isHex(look.fur) ? look.fur : '#f4f1ea';
     if (document.activeElement !== $id('nb-colour')) $id('nb-colour').value = isHex(look.colour) ? look.colour : accent()[0];
     if (document.activeElement !== $id('nb-cloth')) $id('nb-cloth').value = isHex(look.cloth) ? look.cloth : LOOK0.cloth;
-    for (const k of ['hat', 'eyes', 'neck', 'body']) $id(`nb-${k}`).value = look[k] || '';
+    for (const k of ['hat', 'eyes', 'neck', 'body']) { const v = look[k] || ''; $id(`nb-${k}`).value = v.startsWith('c:') && !(COSM.get(v.slice(2)) || {}).unlocked ? '' : v; } // (a locked one isn't worn)
   }
   if ($id('st-nabbit')) {
     swatches($id('nb-colours'), PALETTE, look.colour, (v) => setLook({ colour: v }), true);
     swatches($id('nb-cloth-colours'), CLOTH, look.cloth, (v) => setLook({ cloth: v }));
+    if ($id('nb-fur-colours')) {
+      swatches($id('nb-fur-colours'), FUR, look.fur, (v) => setLook({ fur: v }), true);
+      const auto = $id('nb-fur-colours').querySelector('.nb-sw-auto');
+      if (auto) { auto.title = 'His own white'; auto.setAttribute('aria-label', 'His own white'); auto.classList.add('nb-sw-fur0'); }
+    }
     // Dragging in the colour picker sends many changes a frame: only the latest is drawn, once a frame
     // (redrawing him for each one made the picker lag).
     const latest = (key) => { let v = null, f = 0; return (e) => { v = e.target.value; if (!f) f = requestAnimationFrame(() => { f = 0; setLook({ [key]: v }); }); }; };
     $id('nb-colour').addEventListener('input', latest('colour'));
     $id('nb-cloth').addEventListener('input', latest('cloth'));
+    if ($id('nb-fur')) $id('nb-fur').addEventListener('input', latest('fur'));
     for (const k of ['hat', 'eyes', 'neck', 'body']) {
       const sel = $id(`nb-${k}`);
       for (const [v, n] of ITEMS[k]) { const o = document.createElement('option'); o.value = v; o.textContent = n; sel.append(o); }
       sel.addEventListener('change', () => setLook({ [k]: sel.value }));
     }
     const any = (list) => list[Math.floor(Math.random() * list.length)][0];
+    // (Unlocked cosmetics are in the draw too.)
+    const pool = (k) => [...ITEMS[k], ...[...COSM.entries()].filter(([, c]) => c.slot === k && c.unlocked).map(([id, c]) => [`c:${id}`, c.name])];
     $id('nb-random').addEventListener('click', () => setLook({
-      colour: Math.random() < 0.25 ? '' : any(PALETTE), cloth: any(CLOTH),
-      hat: any(ITEMS.hat), eyes: Math.random() < 0.5 ? '' : any(ITEMS.eyes), neck: Math.random() < 0.4 ? '' : any(ITEMS.neck), body: Math.random() < 0.4 ? '' : any(ITEMS.body),
+      colour: Math.random() < 0.25 ? '' : any(PALETTE), fur: Math.random() < 0.5 ? '' : any(FUR), cloth: any(CLOTH),
+      hat: any(pool('hat')), eyes: Math.random() < 0.5 ? '' : any(pool('eyes')), neck: Math.random() < 0.4 ? '' : any(pool('neck')), body: Math.random() < 0.4 ? '' : any(pool('body')),
     }));
     $id('nb-reset').addEventListener('click', () => setLook({ ...LOOK0 }));
+    // Unlocked something meanwhile: the lists catch up when you come back.
+    addEventListener('focus', () => { if ($id('st-nabbit') && $id('st-nabbit').offsetParent) loadCosmetics(); });
   }
+  loadBuilt(); // the pixel clothes
+  loadCosmetics(); // the catalog, once at start
   window.NabbitPet = {
     get look() { return { ...look }; }, setLook,
     // His pictures as he looks now (the mini player draws him): { stand, blink, nod, crouch, air } data URLs.

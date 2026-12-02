@@ -52,7 +52,7 @@
     <button type="button" class="upd-chip hidden" id="upd-chip"></button>
     <div class="side-foot">
       <button type="button" class="tab settings-tab" data-tool="settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M12.78 6.52 L14.70 6.85 L14.70 9.15 L12.78 9.48 L12.42 10.33 L13.55 11.93 L11.93 13.55 L10.33 12.42 L9.48 12.78 L9.15 14.70 L6.85 14.70 L6.52 12.78 L5.67 12.42 L4.07 13.55 L2.45 11.93 L3.58 10.33 L3.22 9.48 L1.30 9.15 L1.30 6.85 L3.22 6.52 L3.58 5.67 L2.45 4.07 L4.07 2.45 L5.67 3.58 L6.52 3.22 L6.85 1.30 L9.15 1.30 L9.48 3.22 L10.33 3.58 L11.93 2.45 L13.55 4.07 L12.42 5.67 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
-      <div class="version" id="app-version">v0.3.6</div>
+      <div class="version" id="app-version">v0.3.7</div>
       <div id="theme-switch" class="theme-switch" role="radiogroup" aria-label="Theme">
         <button type="button" data-theme="system" role="radio" title="System theme" aria-label="System theme">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 14h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -742,13 +742,14 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <h2>Plug-ins &amp; themes</h2>
         <p class="hint small">Themes recolour Nabbit; plug-ins add commands and pages. Each lives in a folder of its own: drop one into the folder, then Reload. Plug-ins run walled off from your files and from Nabbit itself, and only do what you allow when you turn them on.</p>
         <div class="st-px-pick">
-          <label>Theme
+          <label><span>Theme <span class="st-ai-tag hidden" id="st-px-ai" title="Made with AI (it says so in its theme.json)">✦ AI-made</span></span>
             <select id="st-px-theme"><option value="">Nabbit (built in)</option></select>
           </label>
           <label class="hidden" id="st-px-preset-l" title="This theme's colour presets">Color preset
             <select id="st-px-preset"></select>
           </label>
         </div>
+        <p class="st-ai-note hidden" id="st-px-ai-note"><b>✦ AI-made</b> This theme's art was made with AI.</p>
         <div class="row st-ext-btns">
           <button type="button" class="ghost small" id="st-px-edit" title="Change this theme's colours, fonts and background, and see it as you go">Edit</button>
           <button type="button" class="ghost small" id="st-px-share" title="Save this theme as one file to send to a friend">Share…</button>
@@ -774,6 +775,11 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
               <span class="st-accent-l">Colour</span>
               <span class="st-swatches" id="nb-colours" role="radiogroup" aria-label="Nabbit's colour"></span>
               <label class="st-pick" title="Any colour"><input type="color" id="nb-colour" aria-label="Pick any colour for Nabbit" /></label>
+            </div>
+            <div class="st-accent">
+              <span class="st-accent-l">Fur colour</span>
+              <span class="st-swatches" id="nb-fur-colours" role="radiogroup" aria-label="Fur colour"></span>
+              <label class="st-pick" title="Any colour"><input type="color" id="nb-fur" aria-label="Pick any colour for his fur" /></label>
             </div>
             <div class="st-accent">
               <span class="st-accent-l">Clothes colour</span>

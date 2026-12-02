@@ -2,6 +2,30 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.3.7
+
+### 🐰 Nabbit's wardrobe
+- **Fur colour:** a new row in Settings → Nabbit (cream, tan, brown, greys, pastels, or any colour)
+- New pixel-art clothes: **hoodie, cap, backwards cap, beanie and glasses**, all in your clothes colour
+- Clothes no longer have a coloured outline, and neck pieces sit over his outfit
+- Removed: party hat, flower, heart glasses, visor, bell collar and overalls
+- Ready for **unlockable cosmetics**: a catalog of approved items, worn once unlocked
+- Your Discord picture follows all of it
+
+### ✨ New
+- **Download your Spotify Liked Songs:** Download… on Liked Songs now works (each song is found on YouTube Music or Soulseek)
+- **One Nabbit folder** is added to Local Files automatically, and follows the folder you choose
+- Errors now say **"Dagnabbit!"**
+- Themes made with AI say so: an **✦ AI-made** tag and note (voidsignal.exe has it)
+
+### 🐛 Fixes
+- **Compressor and File Converter failing on some PCs:**
+  - Errors now show the real reason instead of "Conversion failed!"
+  - If the converter's ffmpeg is blocked or can't run, Nabbit tries its own ffmpeg instead
+  - "Fit to a size" works with user names in other languages
+- Option boxes in Settings (Discord, Where results go …) no longer stretch across the page
+- Oneko now credits Kenji Gotoh's original Neko art
+
 ## 0.3.6
 
 ### ✨ New

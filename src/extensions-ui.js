@@ -191,6 +191,7 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     const sel = $('st-px-theme'), ps = $('st-px-preset'), row = $('st-px-preset-l');
     if (!sel || !ps || !row) return;
     const o = sel.selectedOptions[0], fam = o && o.dataset.family && families.get(o.dataset.family);
+    for (const id of ['st-px-ai', 'st-px-ai-note']) if ($(id)) $(id).classList.toggle('hidden', !(o && o.dataset.ai)); // made with AI: says so
     row.classList.toggle('hidden', !fam || fam.length < 2);
     ps.textContent = '';
     if (!fam) return;
@@ -216,12 +217,14 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
         if (shown.has(t.family)) continue;
         shown.add(t.family);
         const pick = fam.find((x) => x.id === list.activeTheme) || fam.find((x) => x.id === presetMemo(t.family)) || fam[0];
-        const o = new Option(`${t.family}${t.author ? ` · ${t.author}` : ''}`, pick.id);
+        const o = new Option(`${t.family}${t.author ? ` · ${t.author}` : ''}${t.ai ? ' [AI]' : ''}`, pick.id);
+        if (t.ai) o.dataset.ai = '1';
         o.dataset.family = t.family;
         sel.append(o);
         continue;
       }
-      const o = new Option(t.error ? `${t.name} (can't be used: ${t.error})` : `${t.name}${t.author ? ` · ${t.author}` : ''}${t.builtin ? ' (built in)' : ''}`, t.id);
+      const o = new Option(t.error ? `${t.name} (can't be used: ${t.error})` : `${t.name}${t.author ? ` · ${t.author}` : ''}${t.ai ? ' [AI]' : ''}${t.builtin ? ' (built in)' : ''}`, t.id);
+      if (t.ai) o.dataset.ai = '1';
       o.disabled = !!t.error;
       sel.append(o);
     }

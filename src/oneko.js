@@ -1,6 +1,6 @@
 // Oneko, a built-in plug-in (Settings → Plug-ins & themes): the little cat from Neko / oneko.js that chases
 // your cursor around the window, sits when it catches up, scratches, yawns and falls asleep when you leave
-// it be. The sprite sheet is adryd325's oneko.gif (oneko.js, MIT licence), fetched once by main.js; the
+// it be. The art is Kenji Gotoh's (Neko, 1989); the sprite sheet is adryd325's oneko.gif (oneko.js, MIT licence), fetched once by main.js; the
 // chasing here is Nabbit's own. Off by default. It stays away while Reduce effects or Performance mode is on.
 (() => {
   const api = window.api;
@@ -132,7 +132,7 @@
     lab.append(on, b, v);
     const p = document.createElement('p');
     p.className = 'hint small';
-    p.textContent = 'A little cat that chases your cursor around the window, then naps when you leave it be. Art from oneko.js by adryd325 (fetched once).';
+    p.textContent = 'oneko (REAL). The cat from Neko: art by Kenji Gotoh (Neko for the Mac, 1989), the sprite sheet from oneko.js by adryd325 (fetched once).';
     row.append(lab, p);
     box.prepend(row);
   }

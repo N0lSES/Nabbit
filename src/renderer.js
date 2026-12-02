@@ -401,6 +401,7 @@ function dlState(kind, text) {
   el.className = 'dl-state' + (kind === 'error' ? ' error' : '') + (kind ? '' : ' hidden');
   el.innerHTML = '';
   if (kind === 'loading') el.append(Object.assign(document.createElement('span'), { className: 'spinner' }));
+  if (kind === 'error' && text && !/^dagnabbit/i.test(text)) text = `Dagnabbit! ${text}`; // (errors from main.js already have it)
   if (text) el.append(document.createTextNode(text));
 }
 

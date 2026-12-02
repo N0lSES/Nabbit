@@ -64,7 +64,7 @@ function themeManifest(json, folder) {
   const b = typeof json.background === 'string' ? { image: json.background } : json.background && typeof json.background === 'object' ? json.background : null;
   const img = b && assetFile(b.image);
   const background = img && !/\.(woff2?|ttf|otf)$/i.test(img) ? { image: img, dim: Math.max(0, Math.min(1, Number.isFinite(+b.dim) ? +b.dim : 0.6)), blur: Math.max(0, Math.min(40, Number(b.blur) || 0)) } : null;
-  return { id, name: str(json.name, 60) || id, author: str(json.author, 60), description: str(json.description, 300), version: str(json.version, 20) || '1.0', base: ['dark', 'light'].includes(json.base) ? json.base : 'any', vars, fonts, background, css: str(json.css, 100) || 'theme.css', family: str(json.family, 60), preset: str(json.preset, 40) };
+  return { id, name: str(json.name, 60) || id, author: str(json.author, 60), description: str(json.description, 300), version: str(json.version, 20) || '1.0', base: ['dark', 'light'].includes(json.base) ? json.base : 'any', vars, fonts, background, css: str(json.css, 100) || 'theme.css', family: str(json.family, 60), preset: str(json.preset, 40), ai: json.ai === true };
 }
 /** A theme's own CSS, made safe to add: no @import (it can't fetch more), only data: and its own files in url(). */
 function cleanCss(css, id) {

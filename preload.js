@@ -150,6 +150,7 @@ contextBridge.exposeInMainWorld('api', {
   extThemeGet: () => ipcRenderer.invoke('ext-theme-get'),
   extThemeSet: (id) => ipcRenderer.invoke('ext-theme-set', id),
   extOpenFolder: (kind) => ipcRenderer.invoke('ext-open-folder', kind),
+  cosmeticsList: () => ipcRenderer.invoke('cosmetics-list'),
   extMakeExample: (kind, vars) => ipcRenderer.invoke('ext-make-example', kind, vars),
   onExtTheme: (cb) => ipcRenderer.on('ext-theme', (_e, t) => cb(t)),
   extThemeRead: (id) => ipcRenderer.invoke('ext-theme-read', id),

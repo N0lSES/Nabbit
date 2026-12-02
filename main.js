@@ -148,6 +148,19 @@ function toggleFill() {
   setTimeout(() => { ownResize = false; }, 300);
   win.webContents.send('win-state', { filled: !!fillBack });
 }
+// "Dagnabbit!" in front of every error Nabbit shows you: thrown by anything the window asks for (here,
+// once for all of them) and a failed job's message. Only sentences: one-word codes the window checks
+// for ("cancelled", "signed-out") stay as they are.
+const dagnabbit = (m) => (typeof m === 'string' && /\s/.test(m.trim()) && !/^dagnabbit/i.test(m) ? `Dagnabbit! ${m}` : m);
+{
+  const handle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, fn) => handle(channel, async (...a) => {
+    try { return await fn(...a); } catch (e) {
+      if (e && typeof e.message === 'string') e.message = dagnabbit(e.message);
+      throw e;
+    }
+  });
+}
 ipcMain.handle('win-control', (_e, action) => {
   if (!win || win.isDestroyed()) return null;
   if (action === 'min') win.minimize();
@@ -606,7 +619,7 @@ ipcMain.handle('settings-set', async (_e, patch = {}) => {
     applyLoginItem();
   }
   if ('closeToTray' in p) writeSettings({ closeToTray: !!p.closeToTray });
-  if ('saveLayout' in p && folders.LAYOUTS.includes(p.saveLayout)) { writeSettings({ saveLayout: p.saveLayout }); libAddMusicFolder(); }
+  if ('saveLayout' in p && folders.LAYOUTS.includes(p.saveLayout)) { writeSettings({ saveLayout: p.saveLayout }); libAddMusicFolder(); libSyncNabbitFolder(); }
   if ('discordMode' in p && ['off', 'songs', 'tools'].includes(p.discordMode)) writeSettings({ discordMode: p.discordMode });
   if ('discordPicture' in p && ['mine', 'preset'].includes(p.discordPicture)) writeSettings({ discordPicture: p.discordPicture });
   if ('discordAppId' in p && (p.discordAppId === '' || /^\d{15,25}$/.test(String(p.discordAppId)))) writeSettings({ discordAppId: String(p.discordAppId) });
@@ -879,6 +892,7 @@ ipcMain.handle('save-root-pick', async () => {
   const pick = path.basename(r.filePaths[0]).toLowerCase() === 'nabbit' ? path.dirname(r.filePaths[0]) : r.filePaths[0];
   writeSettings({ saveRoot: pick, saveLayout: 'folder' });
   libAddMusicFolder();
+  libSyncNabbitFolder();
   settingsChanged();
   return settingsView();
 });
@@ -1069,10 +1083,21 @@ class Job {
   // Runs a process. opts.duration enables ffmpeg progress, opts.range maps it into part of the bar,
   // opts.percent is a parser returning a percentage, opts.errors maps exit codes to messages,
   // opts.onLine sees every output line (e.g. to read a score).
-  exec(bin, args, { duration = 0, range = [0, 100], percent, errors = {}, onLine } = {}) {
+  exec(bin, args, opts = {}) {
+    // The converter's ffmpeg (vendor/engines) can fail on some PCs (blocked by antivirus, or a build this
+    // PC can't run): then the same command once more with the ffmpeg that comes with Nabbit.
+    const alt = bin !== FFMPEG && bin === converterFfmpeg() ? FFMPEG : null;
+    if (!alt) return this.execOnce(bin, args, opts);
+    return this.execOnce(bin, args, opts).catch((e) => {
+      if (this.cancelled || /^Cancelled$/.test(e.message) || INPUT_FAULT.test(e.message)) throw e;
+      this.log(`ffmpeg (converter engine) failed: ${e.message}. Trying Nabbit's own ffmpeg.`);
+      return this.execOnce(alt, args, opts);
+    });
+  }
+  execOnce(bin, args, { duration = 0, range = [0, 100], percent, errors = {}, onLine, cwd } = {}) {
     if (this.cancelled) return Promise.reject(new Error('Cancelled'));
     return new Promise((resolve, reject) => {
-      const child = spawn(bin, args, { windowsHide: true });
+      const child = spawn(bin, args, { windowsHide: true, ...(cwd ? { cwd } : {}) });
       this.children.add(child);
       this.log(`> ${path.basename(bin)} ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`);
       const tail = [];
@@ -1099,12 +1124,21 @@ class Job {
         this.children.delete(child);
         if (this.cancelled) return reject(new Error('Cancelled'));
         if (code === 0) return resolve();
-        const reason = errors[code] || [...tail].reverse().find((l) => /error|invalid|unsupported|no such|not found|failed/i.test(l)) || tail[tail.length - 1];
+        // ffmpeg ends with a general "Conversion failed!" / "Error opening output files": an earlier line says why
+        // (the first complaint is usually the cause, the rest follow from it).
+        const useful = tail.filter((l) => !FF_GENERIC.test(l));
+        const reason = errors[code] || useful.find((l) => /error|invalid|unsupported|no such|not found|failed|denied|cannot|can't|could not|unable/i.test(l))
+          || useful[useful.length - 1] || tail[tail.length - 1];
         reject(new Error(reason || `${path.basename(bin)} exited with code ${code}`));
       });
     });
   }
 }
+
+// ffmpeg's closing lines that only say it failed, not why.
+const FF_GENERIC = /^(conversion failed!?|error opening output files?: .*|error while filtering: .*|exiting normally.*|error closing file.*)$|non[- ]monoton|past duration|deprecated|guessed channel layout/i; // (and warnings that don't stop it)
+// Faults in the file itself: another ffmpeg won't do better.
+const INPUT_FAULT = /invalid data found|no such file|moov atom not found|does not contain any stream|input file not found/i;
 
 // Conversions run a few at a time so a big batch doesn't start dozens of ffmpeg processes at once.
 const CONVERT_SLOTS = Math.max(1, Math.min(4, Math.floor(os.cpus().length / 4)));
@@ -1257,7 +1291,7 @@ async function applyPost(job, downloaded, post, tmpTag, span) {
 }
 
 // ---------- Music extras: cover art + lyrics ----------
-const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.3.6'} (desktop media toolbox)`;
+const LRCLIB_UA = `Nabbit/${app.getVersion ? app.getVersion() : '0.3.7'} (desktop media toolbox)`;
 
 // yt-dlp args to save each track's thumbnail (as JPEG) into a temporary folder, plus cleanup.
 function musicExtras(o) {
@@ -1892,11 +1926,13 @@ const tools = {
             });
             if (picked !== undefined) vinfo.forceHeight = picked;
           }
-          const plan = compressor.videoPlan(o.input, out, settings, vinfo, (e) => names.has(e), path.join(tmp, 'pass'), isWin ? 'NUL' : '/dev/null');
+          // Two-pass stats: named relative to the temp folder (ffmpeg runs in it), as x264 / x265 open that file
+          // themselves and can't with some paths (letters outside English in a Windows user name, the drive's ':').
+          const plan = compressor.videoPlan(o.input, out, settings, vinfo, (e) => names.has(e), 'pass', isWin ? 'NUL' : '/dev/null');
           job.status(`Compressing video · ${plan.encoder}${plan.kbps ? ` · ${plan.kbps} kbps` : ''}${plan.height ? ` · ${plan.height}p` : ''}${plan.fps ? ` · ${plan.fps} fps` : ''}${plan.denoise ? ' · denoise' : ''}${plan.runs.length > 1 ? ' · 2 passes' : ''}${t ? ` · try ${t + 1}` : ''}`);
           for (let i = 0; i < plan.runs.length; i++) {
             const span = [(i / plan.runs.length) * 100, ((i + 1) / plan.runs.length) * 100];
-            await job.exec(ffmpeg, plan.runs[i], { duration: info.duration, range: span });
+            await job.exec(ffmpeg, plan.runs[i], { duration: info.duration, range: span, cwd: tmp });
           }
         };
         let use = s;
@@ -1997,7 +2033,7 @@ function startJob(type, opts, title, { fromBrowser = false } = {}) {
       try { if (lib && (outputs || []).some((f) => typeof f === 'string' && libCovers(lib.folders, f))) libWatchSoon(); } catch { /* later */ }
       send('job-done', { id: job.id, ok: true, output: outputs[0], outputs });
     })
-    .catch((err) => send('job-done', { id: job.id, ok: false, error: err.message }))
+    .catch((err) => send('job-done', { id: job.id, ok: false, error: err.message === 'Cancelled' ? err.message : dagnabbit(err.message) }))
     .finally(() => { jobs.delete(job.id); updateTray(); dcUpdate(); });
   dcUpdate();
   return job.id;
@@ -2194,6 +2230,34 @@ function libAddMusicFolder() {
     if (!libCovers(L.folders, dir)) { L.folders.push(dir); libSave(); libScan(); if (libWatchers.size) libWatch(); } else libSave();
   } catch { /* the library loads later */ }
 }
+// "One Nabbit folder" (Where results go): its music (<your folder>\Nabbit\Music: downloads, converted,
+// stems, masters…) is a Local Files folder while that's where results go, kept in step: choose another
+// folder and it moves with it; go back to the Nabbit folders or next to the original and it goes.
+// Removed by you in Local Files: it stays removed (until you pick another folder).
+function libSyncNabbitFolder() {
+  try {
+    const L = libLoad();
+    const want = saveLayout() === 'folder' && saveRoot() ? path.join(saveRoot(), 'Nabbit', 'Music') : '';
+    let changed = false;
+    if (L.autoOne && L.autoOne !== want) {
+      L.folders = L.folders.filter((d) => d !== L.autoOne);
+      L.off = (L.off || []).filter((d) => d !== L.autoOne);
+      L.autoOne = '';
+      changed = true;
+    }
+    // (Already in one of your folders, say the folder you chose itself: nothing to add.)
+    if (want && L.autoOneRemoved !== want && !libCovers(L.folders, want)) {
+      try { fs.mkdirSync(want, { recursive: true }); } catch { /* made when something's saved there */ }
+      // Its Downloads folder, added on its own before: now part of this one.
+      L.folders = L.folders.filter((d) => !(d === L.autoMusic && d !== want && libCovers([want], d)));
+      L.folders.push(want);
+      L.autoOne = want;
+      changed = true;
+    }
+    if (changed) { libSave(); libScan(); if (libWatchers.size) libWatch(); send('lib-changed'); }
+  } catch { /* the library loads later */ }
+}
+app.whenReady().then(() => setTimeout(libSyncNabbitFolder, 3000));
 ipcMain.handle('lib-scan', () => { libScan(); return true; });
 ipcMain.handle('lib-add-folder', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Add a music folder', properties: ['openDirectory'] });
@@ -2217,6 +2281,7 @@ ipcMain.handle('lib-folder-on', (_e, dir, on) => {
 ipcMain.handle('lib-remove-folder', (_e, dir) => {
   const L = libLoad();
   L.folders = L.folders.filter((d) => d !== dir);
+  if (dir === L.autoOne) { L.autoOneRemoved = dir; L.autoOne = ''; } // you took it out: it stays out
   libSave(); libScan(); libWatch();
   return L.folders;
 });
@@ -5758,7 +5823,7 @@ ipcMain.handle('ext-theme-set', (_e, id) => {
   if (win && !win.isDestroyed()) win.webContents.send('ext-theme', t);
   return t;
 });
-// Built-in plug-in, Oneko (src/oneko.js): a cat that chases your cursor. Its sprite sheet is adryd325's
+// Built-in plug-in, Oneko (src/oneko.js): a cat that chases your cursor. Art by Kenji Gotoh (Neko, 1989); the sprite sheet is adryd325's
 // oneko.gif (oneko.js, MIT licence: github.com/adryd325/oneko.js), fetched once and kept in Nabbit's folder.
 const ONEKO_URL = 'https://raw.githubusercontent.com/adryd325/oneko.js/main/oneko.gif';
 ipcMain.handle('oneko-sprite', async () => {
@@ -5777,6 +5842,43 @@ ipcMain.handle('oneko-sprite', async () => {
   return `data:image/gif;base64,${buf.toString('base64')}`;
 });
 ipcMain.handle('ext-open-folder', (_e, kind) => { const d = extDir(kind); fs.mkdirSync(d, { recursive: true }); return shell.openPath(d); });
+
+// ---------- Cosmetics (Settings → Nabbit) ----------
+// Nabbit's cosmetics catalog: approved items only, shipped with the app in cosmetics/ (no files of your
+// own). Each a 40 × 40 PNG (his sprite's size, the item alone, drawn where it sits on him) with a
+// <name>.json beside it: { name, slot: hat | eyes | neck | body, layer: front | back, dye, author }.
+// Grey pixels take his clothes colour (see nabbit-pet.js). All locked until unlocked (settings
+// cosmeticsUnlocked: their ids), which XP / loot crates will do: nothing in the window can unlock one.
+const COSMETICS_DIR = path.join(__dirname, 'cosmetics');
+let cosmeticsCache = null;
+ipcMain.handle('cosmetics-list', async () => {
+  if (!cosmeticsCache) {
+    let names = [];
+    try { names = (await fs.promises.readdir(COSMETICS_DIR)).filter((n) => /\.png$/i.test(n)).slice(0, 2000); } catch { names = []; }
+    const out = [];
+    for (const n of names) {
+      try {
+        const file = path.join(COSMETICS_DIR, n);
+        const base = n.replace(/\.png$/i, '');
+        let meta = {};
+        try { meta = JSON.parse(await fs.promises.readFile(path.join(COSMETICS_DIR, `${base}.json`), 'utf8')) || {}; } catch { /* worked out from the picture */ }
+        const str = (v, k) => (typeof v === 'string' ? v.trim().slice(0, k) : '');
+        out.push({
+          id: base.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 60),
+          name: str(meta.name, 40) || base.replace(/[-_]+/g, ' ').slice(0, 40),
+          slot: ['hat', 'eyes', 'neck', 'body'].includes(meta.slot) ? meta.slot : '',
+          layer: meta.layer === 'back' ? 'back' : 'front',
+          dye: meta.dye !== false,
+          author: str(meta.author, 40),
+          png: `data:image/png;base64,${(await fs.promises.readFile(file)).toString('base64')}`,
+        });
+      } catch { /* skipped */ }
+    }
+    cosmeticsCache = out;
+  }
+  const unlocked = new Set(Array.isArray(readSettings().cosmeticsUnlocked) ? readSettings().cosmeticsUnlocked : []);
+  return cosmeticsCache.map((c) => ({ ...c, unlocked: unlocked.has(c.id) }));
+});
 // ---------- The theme editor and sharing (theme-pack.js) ----------
 const themePack = require('./theme-pack');
 const themeById = (id) => { const t = extScan('themes').find((x) => x.id === id); if (!t) throw new Error('That theme isn’t in your themes folder any more.'); return t; };
@@ -6348,6 +6450,14 @@ async function drmMeta(url) {
   const kind = drm.kindFromUrl(url);
   const site = drm.siteName(url);
   if (site === 'Spotify') {
+    // Your Liked Songs: only you can see them, so they're read the way the Spotify tab reads them (your sign-in).
+    const ref = spotify.parseRef(url);
+    if (ref && ref.type === 'liked') {
+      let all = [];
+      try { all = await spTracks(url); } catch (e) { throw new Error(e.message === 'signed-out' ? 'sign in to Spotify in the Spotify tab to download your Liked Songs' : e.message); }
+      if (!all.length) throw new Error('no Liked Songs came back: sign in to Spotify in the Spotify tab, then try again');
+      return { kind: 'playlist', title: 'Liked Songs', artist: '', thumbnail: null, tracks: all.map((t) => ({ title: t.title, artist: String(t.artist || '').split(/,\s*/)[0], artists: t.artist || '', duration: t.duration || null })) };
+    }
     const m = /spotify\.com\/(?:intl-\w+\/)?(?:embed\/)?(track|album|playlist)\/([A-Za-z0-9]+)/.exec(url);
     if (!m) throw new Error('Use a Spotify song, album or playlist link.');
     const meta = drm.parseSpotify(await slskInputDeps.fetchText(`https://open.spotify.com/embed/${m[1]}/${m[2]}`), m[1]);
