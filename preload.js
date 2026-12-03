@@ -297,6 +297,7 @@ contextBridge.exposeInMainWorld('api', {
   onPopup: (cb) => { ipcRenderer.on('popup-show', (_e, st) => cb('show', st)); ipcRenderer.on('popup-hide', () => cb('hide')); },
   onWindowBlur: (cb) => ipcRenderer.on('window-blur', (_e, on) => cb(on)),
   winControl: (action) => ipcRenderer.invoke('win-control', action),
+  winFullscreen: (on) => ipcRenderer.invoke('win-fullscreen', !!on),
   onWinState: (cb) => ipcRenderer.on('win-state', (_e, st) => cb(st)),
   // Tray menu: open a tool
   onNav: (cb) => ipcRenderer.on('nav', (_e, d) => cb(d)),

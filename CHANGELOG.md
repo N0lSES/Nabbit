@@ -2,6 +2,25 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.3.10
+
+### 🎚 DJ mode, rebuilt
+- **Simpler, and all on Speed:** each song plays at its own Speed (−7 to +5 semitones) like a turntable, so a mix wanders through pitches. Every change shows on the Speed slider
+- **Beats held:** before each crossfade the playing song's Speed glides (up to 8 %) until its beats meet the next song's, then the next one comes in on the beat
+- **Keeps the keys fitting** (optional), with small shifts more often than big ones
+- Still skips long intros and outros, and plays next what goes best when shuffling
+- **No more conflicts:** DJ mode no longer uses the pitch shifter, the Effects time shaper or lyrics lookups, and doesn't reshuffle your queue. Move Speed yourself at any time; the next mix starts from there
+
+### 🌌 Visualizers
+- **Built-in Nation Style presets:** Hype, Monsternab and Lined
+- **Copy presets** (Tuning): all your saved presets as text
+- Nation Style: **Reflection** now works on the Flat shape, and Style has **Round bar** and **Square bar**
+- **Full screen** works (it did nothing with window blur on), for full-screen lyrics too
+- Nabbit and his pet stay out of the visualizer, and the play bar no longer leaves a black strip when it hides
+
+### 🐛 Fixes
+- Scrolling on the speed slider in the visualizer or full-screen lyrics no longer changes the volume too
+
 ## 0.3.9
 
 ### 🌌 Visualizers

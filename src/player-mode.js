@@ -1489,8 +1489,6 @@
 
   async function start(i) {
     cancelMix();
-    stretch = 1;
-    clearInterval(stretchGlide);
     while (i < queue.length && !queue[i].playable) i++;
     if (i >= queue.length) { stop(); return; }
     // The next song already loaded on the other player: switch to it (quicker, and no gap).
@@ -1639,25 +1637,31 @@
   onMedia('seeked', () => { lf.last = audio.currentTime; });
 
   // ---------- DJ mode ----------
-  // Songs blend into each other over a long crossfade: the next one starts on its first beat while the
-  // playing one is on a bar line near its end, sped up or slowed down (pitch kept) to the same tempo and
-  // held on the beat, then eased back to its own tempo once the old one has gone. When shuffling it can
-  // pick the next song that goes best (tempo, and key on the Camelot wheel). Tempo, first beat, key and
-  // where the sound starts and stops come from main.js (the Audio Tools' analyzer), once per song.
+  // Songs blend into each other over a long crossfade, the beats held together, everything done with
+  // Speed (a resample: tempo and pitch together, like a turntable), shown on the Speed slider:
+  //   · Each song plays at a Speed of its own, a whole number of semitones (−7 … +5) from 100 %: a mix
+  //     that wanders through pitches. Which: one whose key fits what's playing (with Match the key),
+  //     smaller shifts more often, picked at random among the good ones (within 2.5 of the best).
+  //   · Before the crossfade the playing song's Speed glides (its last 16 bars, 30 s at most, ±8 % at
+  //     most) to where its beats meet the next song's at that song's Speed; the next one comes in on its
+  //     beat, held there through the crossfade with tiny nudges.
+  //   · Pressed Next (no time for the glide): the next one comes in at the playing song's tempo instead,
+  //     then glides to its own Speed.
+  // It can also skip long intros and outros, and when shuffling play next what goes best. Tempo, first
+  // beat, key and where the sound starts and stops come from main.js (the Audio Tools' analyzer).
+  // Speed stays yours to move too: the next mix starts from wherever it is. No pitch shifter, no
+  // effects, Audio Tools' pitch and tempo left alone (a song with those isn't shifted).
   const DJ_KEY = 'nabbit.lpDj';
-  const dj = { on: false, fade: 12, match: true, pick: true, cut: true, cutBy: 'vocals', shift: false, lock: false, engine: 'auto', fx: 'auto' };
-  // DJ mode's (and Speed's) key-shift engine, its own (Audio Tools' choice doesn't carry over): Auto is
-  // WSOLA (punchy drums, natural voices: what works best in a mix).
-  const DJ_ENGINES = [['auto', 'Auto (WSOLA)', 'WSOLA'], ['pro', 'Pro', 'Formants kept: voices stay natural (93 ms)'], ['wsola', 'WSOLA', 'Punchy drums, natural voices; dense mixes can double a little (93 ms)'], ['pv', 'Phase vocoder', 'Smooth, best on held notes (46 ms)']];
-  const djEngine = () => (dj.engine === 'auto' || !DJ_ENGINES.some((x) => x[0] === dj.engine) ? 'wsola' : dj.engine);
-  // A key shift is a sample-rate change, so it goes on the Speed slider (which then shows it).
-  const semisOf = (f) => 12 * Math.log2(f);
-  // The pitch shifter (pitch.js, in the effects worklet): key shifts with the tempo stretched separately.
-  const shifterOK = () => !!(window.PlayerFx && window.PlayerFx.canPitch && window.PlayerFx.canPitch());
-  const pitchLag = (el) => (window.PlayerFx && window.PlayerFx.pitchLatency ? window.PlayerFx.pitchLatency(el) : 0);
-  try { Object.assign(dj, JSON.parse(localStorage.getItem(DJ_KEY) || '{}')); } catch { /* defaults */ }
-  if (dj.fx === 'half' || dj.fx === 'triplet') dj.fx = 'auto'; // no longer offered
+  const dj = { on: false, fade: 12, match: true, key: true, pick: true, cut: true };
+  try {
+    const was = JSON.parse(localStorage.getItem(DJ_KEY) || '{}');
+    for (const k of Object.keys(dj)) if (was[k] !== undefined) dj[k] = k === 'fade' ? Math.max(2, Math.min(32, Number(was[k]) || 12)) : !!was[k];
+  } catch { /* defaults */ }
   const djSave = () => { try { localStorage.setItem(DJ_KEY, JSON.stringify(dj)); } catch { /* none */ } };
+  const semisOf = (f) => 12 * Math.log2(f);
+  const SHIFTS = [-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5]; // semitones from the song's own pitch
+  const GLIDE_MAX = 0.08; // how far the playing song's Speed glides to meet the next one's beats
+  const pitchLag = (el) => (window.PlayerFx && window.PlayerFx.pitchLatency ? window.PlayerFx.pitchLatency(el) : 0);
   const djInfo = new Map(); // path → analysis, a Promise while it's worked out, or false
   // Songs from the Music Downloader are analysed once they're whole on this PC (downloaded first, or
   // cached), by their stream key: the playing one's, or the next one's from fetching it ahead.
@@ -1692,84 +1696,83 @@
     }
     return streamFetching.get(t.url);
   }
-  const speedOn = () => $('lp-speed-on').checked;
+  // How b follows a, at a's Speed now (aSpeed): { speed (b's Speed), k (b's semitones; null: it keeps
+  // the Speed there is), glide (a's Speed by the crossfade, so the beats meet), matched, kd (Camelot steps
+  // between the keys as heard then), rel (b's song time per a's), mult (b's beats halved / doubled) }.
+  function fitAt(a, b, aSpeed, speed, k) {
+    let tm = null;
+    if (dj.match && a && b && a.bpm > 0 && b.bpm > 0) {
+      for (const m of [0.5, 1, 2]) {
+        const g = (b.bpm * m * speed) / a.bpm; // a's Speed with its beats on b's
+        if (!tm || Math.abs(Math.log(g / aSpeed)) < Math.abs(Math.log(tm.glide / aSpeed))) tm = { glide: g, mult: m, rel: a.bpm / (b.bpm * m) };
+      }
+      if (Math.abs(tm.glide / aSpeed - 1) > GLIDE_MAX) tm = null;
+    }
+    const aHeard = tm ? tm.glide : aSpeed; // a's pitch as the two meet
+    const stA = Math.round(semisOf(aHeard));
+    const camA = a && a.camelot ? PC.shiftCamelot(a.camelot, stA) : null;
+    const camB = b && b.camelot ? PC.shiftCamelot(b.camelot, k || 0) : null;
+    return { speed, k, glide: tm ? tm.glide : aSpeed, matched: !!tm, kd: camA && camB ? PC.camelotDist(camA, camB) : null, rel: tm ? tm.rel : speed / aSpeed, mult: tm ? tm.mult : 1 };
+  }
+  // How good a fit is (lower is better): the beats held, a small glide (2 % ≈ 1), keys that fit, and a
+  // small shift (±1–3 cost a little each; ±4 and more a lot more).
+  function fitScore(f) {
+    if (!f) return 999;
+    const k = Math.abs(f.k || 0);
+    return (f.matched ? Math.abs(Math.log(f.glide / speedRate())) * 50 : 30) + (!dj.key || f.kd == null ? 0 : f.kd === 0 ? 0 : f.kd === 1 ? 1.5 : 8) + (k <= 3 ? k * 0.6 : 4 + k * 1.5);
+  }
+  // The fit for b: every shift scored, then one of the good ones at random (within 2.5 of the best: the
+  // mix explores), kept for that pair so it doesn't change its mind. With Audio Tools' pitch on b, or
+  // no tempo / key to go by: b at its own Speed (100 %).
+  const fitMemo = new Map(); // `${a id}>${b id}` → k
+  function djFit(a, b, t) {
+    const aSpeed = speedRate();
+    if (!a || !b || !t || ptFor(t)) return fitAt(a, b, aSpeed, 1, 0);
+    const opts = SHIFTS.map((k) => fitAt(a, b, aSpeed, 2 ** (k / 12), k)).filter((f) => !dj.key || f.kd == null || f.kd <= 1);
+    if (!opts.length) return fitAt(a, b, aSpeed, 1, 0);
+    const memoKey = `${djId(current)}>${djId(t)}`;
+    const was = fitMemo.get(memoKey);
+    const held = was != null && opts.find((f) => f.k === was);
+    if (held) return held;
+    opts.sort((x, y) => fitScore(x) - fitScore(y));
+    const good = opts.filter((f) => fitScore(f) <= fitScore(opts[0]) + 2.5);
+    const pick = good[Math.floor(Math.random() * good.length)];
+    fitMemo.set(memoKey, pick.k);
+    if (fitMemo.size > 200) fitMemo.delete(fitMemo.keys().next().value);
+    return pick;
+  }
   // When shuffling: move the best of the next few songs up to play next. 'wait' while they're still
   // being analysed (and there's time).
   const PICK_N = 20;
   function djPickNext() {
     if (!dj.pick || !shuffle || !current || qi + 2 >= queue.length) return null;
     const a = djGet(current);
-    // Time left before the mix (its main part's end when cutting), less the crossfade and a margin.
     const act = a && dj.cut ? (a.action !== undefined ? a.action : (a.action = PC.actionSpan(a))) : null;
     const endAt = (act && act.end) || (a && a.end) || audio.duration || current.duration || 0;
     const time = endAt - audio.currentTime > dj.fade + 15;
     if (!a) return djPending(current) && time ? 'wait' : null;
     const cands = queue.slice(qi + 1, qi + 1 + PICK_N);
-    const infos = cands.map((t) => djGet(t)); // streamed songs count once they've been fetched and analysed
+    const infos = cands.map((t) => djGet(t));
     if (time && infos.some((x, k) => !x && djPending(cands[k]))) return 'wait';
-    // Same key first (after its shift, with Shift into key on), then what fits best.
-    const fitOf = (x, c) => PC.keyFit(x, semisOf(speedRate()), c, { shifter: !dj.lock || shifterOK(), stretch: stretchMax(), tempo: speedRate() * stretch });
-    const best = dj.shift
-      ? PC.pickNext(a, infos, (x, c) => { const f = fitOf(x, c); return f ? f.score : 99; }, (x, c) => { const f = fitOf(x, c); return f ? f.kd : null; })
-      : PC.pickNext(a, infos);
+    // The best song (at its best shift): the lowest score of any of its shifts.
+    let best = -1, bs = Infinity;
+    infos.forEach((x, k) => {
+      if (!x) return;
+      const sc = Math.min(...SHIFTS.map((n) => fitAt(a, x, speedRate(), 2 ** (n / 12), n)).filter((f) => !dj.key || f.kd == null || f.kd <= 1).map(fitScore), 999);
+      if (sc < bs - 1e-9) { bs = sc; best = k; }
+    });
     if (best > 0) { const [t] = queue.splice(qi + 1 + best, 1); queue.splice(qi + 1, 0, t); paintUpNext(); }
     return null;
   }
-  // Reroll: the songs still to come, shuffled again (the ones played stay where they were). The song
-  // loaded ahead is let go, so the pick is made again from the new next 20.
-  function djReroll() {
-    if (!current || qi + 1 >= queue.length) return;
-    if (!shuffle) { shuffle = true; paintShuffle(); }
-    const rest = queue.slice(qi + 1);
-    for (let k = rest.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [rest[k], rest[j]] = [rest[j], rest[k]]; }
-    queue = [...queue.slice(0, qi + 1), ...rest];
-    if (!mix) dropPre();
-    paintUpNext();
-    djPaint(); // starts analysing the new candidates
-    preloadSoon();
-  }
-  // The mix playing now: { old (the player fading out), el, a, b, plan, t0, hist, noSync, timer }.
+  // The mix playing now: { old (the player fading out), el, a, b, plan, t0, hist, noSync, timer, rate (b's
+  // rate through the mix), target (b's own Speed after) }.
   let mix = null, glide = 0;
-  // Cut to the action, from the lyrics: the first vocals or the first chorus (synced lyrics, from the
-  // same places the lyrics panel looks), else where it gets loud. Lyrics for the next song are fetched
-  // while it's loaded.
-  const djLyrics = new Map(); // id → [{ t, text }] | false | Promise
-  function djLyricsOf(t) {
-    if (!t) return null;
-    if (t === current && lrc) return lrc;
-    const id = djId(t), v = djLyrics.get(id);
-    if (v === undefined) {
-      const saver = (window.NabbitLite && window.NabbitLite.dataSaver);
-      const ask = t.stream
-        ? (saver ? Promise.resolve('') : window.api.streamLyrics({ title: t.title, artist: t.artist, album: t.album, duration: t.duration }).then((f) => (f && f.synced) || ''))
-        : window.api.libLyrics(t.path, { online: lyricsOnline() && !saver }).then((r) => (r && r.text) || '');
-      djLyrics.set(id, ask.then((text) => { const L = text ? Core.parseLrc(text) : null; djLyrics.set(id, L || false); if (djPop) paintDjPop(); return L; })
-        .catch(() => { djLyrics.set(id, false); }));
-      return null;
-    }
-    return Array.isArray(v) ? v : null;
-  }
-  // x with its action worked out (x.action: { start, end, by: 'lyrics' | 'loud' } or null).
-  function withAction(t, x) {
-    if (!x || !dj.cut) return x;
-    const loud = PC.actionSpan(x);
-    let ly = null;
-    if (dj.cutBy !== 'loud') { const L = djLyricsOf(t); if (L) ly = PC.lyricsSpan(L, x, dj.cutBy); }
-    const start = ly && ly.start != null ? ly.start : loud ? loud.start : null;
-    const end = ly && ly.end != null ? ly.end : loud ? loud.end : null;
-    return { ...x, action: start == null && end == null ? null : { start, end, by: ly ? 'lyrics' : 'loud' } };
-  }
-  function planFor() {
-    const a = withAction(current, djGet(current)) || { duration: audio.duration }, b = withAction(pre.t, djGet(pre.t)) || {};
+  const planWith = (a, b, fit) => ({ ...PC.mixPlan(a, b, { fade: dj.fade, match: dj.match, cut: dj.cut, fit }), fit });
+  const planFor = () => {
+    const a = djGet(current) || { duration: audio.duration }, b = djGet(pre.t) || {};
     if (!a.duration) a.duration = audio.duration;
-    const fit = dj.shift && a.camelot && b.camelot ? PC.keyFit(a, semisOf(speedRate()), b, { shifter: !dj.lock || shifterOK(), stretch: stretchMax(), tempo: speedRate() * stretch }) : null;
-    // The next song in its own key, its tempo matched with the pitch kept (whatever Speed is at): keyFit's
-    // ratio (the songs' tempos) on top of the speed the outgoing one plays at.
-    if (fit && fit.stretch) return { ...PC.mixPlan(a, b, { fade: dj.fade, match: true, cut: dj.cut, fit }), stretch: true };
-    // Shifted for the key, its tempo matched on Stretch (within ±3 %, or ±8 % with Key lock).
-    const plan = PC.mixPlan(a, b, { fade: dj.fade, match: dj.match, cut: dj.cut, fit, max: stretchMax() });
-    return fit && fit.shifter ? { ...plan, shifter: true } : plan;
-  }
+    return planWith(a, b, djFit(djGet(current), djGet(pre.t), pre.t));
+  };
   // Called while a song plays with the next one loaded: true when DJ mode takes care of the change.
   function checkMix() {
     if (mix || repeat === 'one' || !window.PlayerFx || !window.PlayerFx.fade || !window.PlayerFx.routed() || !Number.isFinite(audio.duration)) return false;
@@ -1777,106 +1780,67 @@
     if (plan.len < 1.5) return false; // too short to mix: the usual gapless change
     // Where the next song starts: set on its player ahead of time (so it's loaded from there).
     if (pre.el.readyState >= 1 && pre.at !== plan.inAt) { pre.at = plan.inAt; try { pre.el.currentTime = plan.inAt; } catch { pre.at = null; } }
-    if (audio.currentTime < plan.outAt) return true;
+    if (audio.currentTime < plan.outAt) { glideToNext(plan); return true; }
     if (pre.el.readyState < 3 || pre.at !== plan.inAt) return audio.duration - audio.currentTime > 0.2; // not ready yet; at the very end, just change
     startMix(plan);
     return true;
   }
-  // ---------- Speed × Stretch ----------
-  // Speed (the play bar) is a sample-rate change: tempo and pitch together. Stretch (the DJ pop-up) is
-  // tempo only, pitch kept. A song plays at Speed × Stretch, at Speed's pitch: with only one of them
-  // away from 100 % the player does it alone; with both, it stretches (pitch kept) and the pitch shifter
-  // (pitch.js) moves the pitch by Speed. Without the shifter, both together play like a record.
-  // DJ mode puts a key shift on Speed and its tempo matching on Stretch, then eases Stretch back to 100 %.
-  let stretch = 1; // the playing song's
+  // ---------- Speed on the slider: set, and glided ----------
+  // DJ mode moves the Speed slider itself (its value is what plays): set at once, or glided over secs.
+  let speedGlide = 0;
+  function showSpeed(rate) {
+    const r = Math.max(0.5, Math.min(4, rate));
+    $('lp-speed-on').checked = away(r) || $('lp-speed-on').checked;
+    $('lp-speed').value = String(Math.round((r - 1) * 1000) / 10);
+    paintSpeed();
+  }
+  function glideSpeedTo(rate, secs) {
+    cancelAnimationFrame(speedGlide);
+    const from = speedRate(), t0 = performance.now();
+    const step = (now) => {
+      const x = Math.min(1, (now - t0) / (secs * 1000)), e = x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2;
+      showSpeed(from + (rate - from) * e);
+      if (!mix) applySpeed();
+      if (x < 1) speedGlide = requestAnimationFrame(step); else { speedGlide = 0; saveSpeed(); }
+    };
+    speedGlide = requestAnimationFrame(step);
+  }
+  // Before the crossfade: the playing song's Speed glides to where its beats meet the next song's
+  // (fit.glide), along its last 16 bars (30 s at most), on the slider.
+  function glideToNext(plan) {
+    const f = plan.fit;
+    if (!f || !plan.matched || audio.paused || ptFor(current)) return;
+    const a = djGet(current);
+    const len = a && a.bpm > 0 ? Math.min(30, (16 * 4 * 60) / a.bpm) : 20;
+    const from = plan.outAt - len, t = audio.currentTime;
+    if (t < from) { pre.glideFrom = null; return; }
+    if (pre.glideFrom == null) { cancelAnimationFrame(speedGlide); pre.glideFrom = { s: speedRate(), t }; }
+    const x = Math.min(1, (t - pre.glideFrom.t) / Math.max(0.5, plan.outAt - pre.glideFrom.t));
+    const want = pre.glideFrom.s + (f.glide - pre.glideFrom.s) * x;
+    if (Math.abs(want - speedRate()) > 0.0004) { showSpeed(want); applySpeed(); }
+  }
+  // A player's rate: Speed (a resample; nothing else). A pitch shifter left on (Audio Tools) goes.
   const away = (x) => Math.abs(x - 1) > 1e-4;
-  // Stretch is like a turntable's pitch fader (a plain rate change: pitch follows, the same clean sound as
-  // normal playback) unless Key lock is on (tempo only, pitch kept: the browser's time-stretch, and the
-  // pitch shifter when Speed is away from 100 % too).
-  const stretchMax = () => (dj.lock ? 0.08 : 0.03);
-  const elRate = new Map(); // player → [speed, stretch] last set
-  function setRate(el, speed, str) {
-    elRate.set(el, [speed, str]);
-    if (window.PlayerFx && window.PlayerFx.useAlgo) window.PlayerFx.useAlgo(el, djEngine());
-    if (!dj.lock) {
-      if (window.PlayerFx && window.PlayerFx.pitchOn && window.PlayerFx.pitchOn(el)) window.PlayerFx.pitch(el, null, { dip: !el.paused && !mix });
-      el.preservesPitch = false;
-      el.playbackRate = speed * str;
-      return;
-    }
-    const useShifter = away(speed) && away(str) && shifterOK();
-    const on = !!(window.PlayerFx && window.PlayerFx.pitchOn && window.PlayerFx.pitchOn(el));
-    // The shifter's delay comes or goes with it: a short dip if it can be heard (not during a mix's fades).
-    if (useShifter !== on) window.PlayerFx.pitch(el, useShifter ? speed : null, { dip: !el.paused && !mix });
-    else if (useShifter) window.PlayerFx.pitch(el, speed);
-    el.preservesPitch = away(str) && (!away(speed) || useShifter);
-    el.playbackRate = speed * str;
-  }
-  function paintStretch() {
-    if (!djPop) return;
-    const sl = djPop.querySelector('.lp-dj-str');
-    if (sl && document.activeElement !== sl) sl.value = String(Math.round((stretch - 1) * 1000) / 10);
-    const v = djPop.querySelector('.lp-dj-strv');
-    if (v) v.textContent = `${Math.round(stretch * 1000) / 10} %`;
-  }
-  // Stretch by hand (the DJ pop-up), or back to 100 % after a mix.
-  let stretchGlide = 0;
-  function setStretch(v) {
-    stretch = Math.max(0.5, Math.min(2, v));
-    if (mix && mix.el === audio) { mix.toStretch = stretch; setRate(audio, mix.toSpeed, stretch); } else setRate(audio, speedRate(), stretch);
-    paintStretch();
-    djPaint();
-  }
-  // DJ mode's transition effects (the time shaper on the outgoing song, pitch.js SHAPES):
-  const DJ_FX = [['auto', 'Auto', 'A brake when the beats can\'t be held, else a plain crossfade'], ['off', 'None', 'A plain crossfade'], ['brake', 'Brake', 'A tape stop over the last bar, then gone'],
-    ['stutter', 'Stutter', 'A beat roll on the outgoing song from the bar past halfway']];
-  const FX_SHAPE = { brake: 'tapestop', stutter: 'stutter' };
-  // The effect for this mix: { kind, rt: { shape, bpm, offset, from, once }, len (s of the song) }, or null.
-  // From the song's own grid (Audio Tools → Beat grid) when you set one, else the analysis.
-  function djFxPlan(plan, t, a, t0) {
-    let kind = dj.fx;
-    if (kind === 'auto') kind = plan.matched ? 'off' : 'brake';
-    const P = window.NabbitPitch;
-    if (!FX_SHAPE[kind] || !P || !P.SHAPES || !t) return null;
-    const own = !t.stream && t.path ? gridOf(t.path) : null;
-    const g = own ? { bpm: own.bpm, offset: own.offset || 0 } : a && a.bpm > 0 ? { bpm: a.bpm, offset: a.offset || 0 } : null;
-    if (!g) return null;
-    const beat = 60 / g.bpm, bar = 4 * beat, end = t0 + plan.len;
-    const onGrid = (x, step, up) => g.offset + (up ? Math.ceil((x - g.offset) / step - 1e-6) : Math.floor((x - g.offset) / step + 1e-6)) * step;
-    const shape = JSON.parse(JSON.stringify(P.SHAPES[FX_SHAPE[kind]]));
-    if (kind === 'brake') {
-      // The last bar (or as many beats as the mix has), stopping as the mix ends.
-      const beats = Math.max(1, Math.min(4, Math.floor(plan.len / beat)));
-      shape.cycle = beats;
-      let from = onGrid(end - beats * beat, beat, false);
-      if (from < t0) from = onGrid(t0, beat, true);
-      return { kind, len: beats * beat, rt: { shape, bpm: g.bpm, offset: g.offset, from, once: true } };
-    }
-    // From the first bar line past halfway (or the first one at all when the mix is short).
-    let from = onGrid(t0 + plan.len / 2, bar, true);
-    if (from + bar > end) from = onGrid(t0, beat, true);
-    if (from >= end) return null;
-    return { kind, len: end - from, rt: { shape, bpm: g.bpm, offset: g.offset, from, once: false } };
+  const elRate = new Map(); // player → [speed, 1] last set
+  function setRate(el, speed) {
+    elRate.set(el, [speed, 1]);
+    if (window.PlayerFx && window.PlayerFx.pitchOn && window.PlayerFx.pitchOn(el)) window.PlayerFx.pitch(el, null, { dip: !el.paused && !mix });
+    el.preservesPitch = false;
+    el.playbackRate = speed;
   }
   function startMix(plan) {
     const old = audio, el = pre.el, a = djGet(current), b = djGet(pre.t);
     clearInterval(glide);
-    clearInterval(stretchGlide);
-    const aRate = speedRate() * stretch; // the outgoing song's tempo factor (it stays there)
+    cancelAnimationFrame(speedGlide);
+    const aRate = old.playbackRate || speedRate(); // the outgoing song stays there
     window.PlayerFx.level(el, 0);
     const real = plan.len / aRate; // the plan is in the songs' own time
     window.PlayerFx.fade(el, 'in', real);
-    // A transition effect on the outgoing song (on its beat grid): a brake plays out at full level, then
-    // goes; the others come in halfway through the crossfade.
-    const fxp = djFxPlan(plan, current, a, old.currentTime);
-    if (fxp && window.PlayerFx.timeShape && window.PlayerFx.timeShape(old, fxp.rt)) {
-      if (fxp.kind === 'brake') window.PlayerFx.fade(old, 'out', Math.max(0.05, fxp.len / aRate), Math.max(0, (fxp.rt.from - old.currentTime) / aRate));
-      else window.PlayerFx.fade(old, 'out', real);
-    } else window.PlayerFx.fade(old, 'out', real);
-    // The new song: Speed at its key shift (or where Speed is), Stretch for the rest of the tempo.
-    const toSpeed = plan.fitted ? 2 ** (plan.shift / 12) : speedRate();
-    const tempo = plan.matched ? aRate * plan.rate : toSpeed; // held on the beat, or at its own speed
-    mix = { old, el, a, b, plan, t0: old.currentTime, hist: [], noSync: false, timer: 0, aRate, toSpeed, toStretch: tempo / toSpeed };
+    window.PlayerFx.fade(old, 'out', real);
+    const target = plan.fit ? plan.fit.speed : speedRate();
+    // Held on the beat (at the outgoing song's tempo: its own Speed if the glide got there), or at its own Speed.
+    const rate = plan.matched ? aRate * plan.rate : target;
+    mix = { old, el, a, b, plan, t0: old.currentTime, hist: [], noSync: false, timer: 0, aRate, rate, target };
     handover(plan);
     mix.timer = setInterval(mixTick, 100);
     djPaint();
@@ -1889,49 +1853,34 @@
     if (old.paused || el.paused || !plan.matched || !a || !b || mix.noSync) return;
     // Hold the beats together with small speed changes (from the last three readings): firm while the
     // new song is still quiet (it starts a little late), gentle after.
-    // Where each is heard (a shifter's delay taken off).
     const err = PC.beatPhaseError(a, old.currentTime - pitchLag(old) * old.playbackRate, b, el.currentTime - pitchLag(el) * el.playbackRate, plan.mult); // in beats; + = ahead
-    const hist = mix.hist || (mix.hist = []);
+    const hist = mix.hist;
     hist.push(err);
     if (hist.length > 3) hist.shift();
     const e = hist.reduce((x, y) => x + y, 0) / hist.length;
-    const beatB = 60 / (b.bpm * plan.mult); // seconds of the new song per beat
+    const beatB = 60 / (b.bpm * plan.mult);
     const early = old.currentTime - mix.t0 < 3, lim = early ? 0.08 : 0.02, gain = early ? 1.2 : 0.6;
     const adj = Math.abs(e) < 0.02 ? 0 : Math.max(-lim, Math.min(lim, -e * beatB * gain));
-    const r = mix.toSpeed * mix.toStretch * (1 + adj);
+    const r = mix.rate * (1 + adj);
     if (Math.abs(el.playbackRate - r) > 0.0005) el.playbackRate = r;
   }
   const letGo = (m) => { if (m && m.heldKey && window.api.streamHold) window.api.streamHold(m.heldKey, false).catch(() => {}); };
+  const stopOld = (old) => { old.pause(); old.removeAttribute('src'); old.load(); };
   function endMix() {
     if (!mix) return;
-    const { old, el } = mix;
+    const { old, el, rate, target } = mix;
     letGo(mix);
     clearInterval(mix.timer);
     mix = null;
-    if (window.PlayerFx && window.PlayerFx.timeShape) window.PlayerFx.timeShape(old, null);
-    old.pause();
-    old.removeAttribute('src');
-    old.load();
+    stopOld(old);
     window.PlayerFx.level(old, 1);
     if (el === audio) {
       window.PlayerFx.level(el, 1);
-      // Stretch back to 100 % (the song at its own tempo, at the Speed setting), gently: a quarter of a
-      // percent every tenth of a second.
-      easeStretch(el);
+      // At the mix's tempo (the slider shows it): glides to its own Speed, else just the nudges go.
+      if (Math.abs(rate - target) > 0.002) glideSpeedTo(target, 6); else applySpeed();
     }
     djPaint();
     preloadSoon();
-  }
-  function easeStretch(el) {
-    clearInterval(stretchGlide);
-    if (!away(stretch)) { applySpeed(); return; }
-    stretchGlide = setInterval(() => {
-      if (el !== audio || mix) { clearInterval(stretchGlide); return; }
-      if (el.paused) return;
-      const step = 0.0025;
-      if (Math.abs(stretch - 1) <= step) { clearInterval(stretchGlide); setStretch(1); return; }
-      setStretch(stretch + (stretch < 1 ? step : -step));
-    }, 100);
   }
   // Stopped part-way (another song chosen, the player closed, DJ mode off): the old one stops now.
   function cancelMix() {
@@ -1941,8 +1890,7 @@
     letGo(mix);
     clearInterval(mix.timer);
     mix = null;
-    if (old !== audio && window.PlayerFx && window.PlayerFx.timeShape) window.PlayerFx.timeShape(old, null);
-    if (old !== audio) { old.pause(); old.removeAttribute('src'); old.load(); }
+    if (old !== audio) stopOld(old);
     if (window.PlayerFx && window.PlayerFx.level) { window.PlayerFx.level(old, 1); window.PlayerFx.level(el, 1); }
     if (el === audio) applySpeed();
   }
@@ -1961,7 +1909,6 @@
       if (plan.len < 1.5) { next(); return; }
       if (audio.currentTime < plan.outAt - 0.05) seekTo(plan.outAt - 0.05);
       if (audio.paused) audio.play().catch(() => {});
-      // If the next song isn't loaded in a few seconds, change the usual way.
       clearTimeout(skipping);
       skipping = setTimeout(() => { if (seq === loadSeq && !mix && current && audio.currentTime >= plan.outAt - 0.1) next(); }, 4000);
     };
@@ -1981,9 +1928,8 @@
     djPaint();
     toast(dj.on ? `DJ mode on · ${dj.fade} s crossfades` : 'DJ mode off');
   }
-  // "128 BPM · 8A · A minor"; at another speed (rate), the tempo you hear with the song's own in
-  // brackets, and on a whole semitone the key you hear and the semitones.
-  const djTag = (x, rate = speedRate() * stretch, pitchRate = dj.lock ? speedRate() : speedRate() * stretch) => {
+  // "128 BPM · 8A · A minor", as heard at rate (tempo) and pitchRate (Speed: it moves the key, on whole semitones).
+  const djTag = (x, rate = speedRate(), pitchRate = rate) => {
     if (!x) return '';
     const bpm = x.bpm ? Math.round(x.bpm * rate * 10) / 10 : 0, sm = semisOf(pitchRate);
     const st = Math.abs(sm - Math.round(sm)) < 0.03 ? Math.round(sm) : 0;
@@ -1991,108 +1937,54 @@
     const key = cam ? `${cam} · ${st ? PC.CAMELOT_KEYS[cam] || '' : x.key}` : '';
     return [bpm ? `${bpm} BPM${Math.abs(rate - 1) > 0.0005 ? ` (${Math.round(x.bpm * 10) / 10})` : ''}` : '', key, st ? `${st > 0 ? '+' : ''}${st} st` : ''].filter(Boolean).join(' · ');
   };
-  // The Speed slider glides to a key shift's speed (switched on for it; off again when a later shift
-  // brings it back to 100 % and DJ mode had switched it on).
-  let speedAnim = 0, djSpeedOn = false;
-  function glideSpeed(rate, ms = 900) {
-    cancelAnimationFrame(speedAnim);
-    const box = $('lp-speed-on'), sl = $('lp-speed');
-    const from = speedRate(), to = Math.max(0.5, Math.min(4, rate));
-    if (Math.abs(from - to) < 0.0005) return;
-    if (!box.checked) { box.checked = true; djSpeedOn = true; sl.value = '0'; }
-    const t0 = performance.now(), p0 = (from - 1) * 100, p1 = (to - 1) * 100;
-    const step = (t) => {
-      const x = Math.min(1, (t - t0) / ms), e = x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2;
-      sl.value = String(p0 + (p1 - p0) * e);
-      paintSpeed();
-      if (x < 1) { speedAnim = requestAnimationFrame(step); return; }
-      sl.value = String(p1);
-      if (Math.abs(p1) < 0.05 && djSpeedOn) { box.checked = false; djSpeedOn = false; }
-      paintSpeed();
-      saveSpeed();
-      if (!mix) applySpeed();
-      djPaint();
-    };
-    speedAnim = requestAnimationFrame(step);
-  }
   function djPaint() {
     const b = $('lp-dj');
     b.classList.toggle('on', dj.on);
     b.setAttribute('aria-pressed', String(dj.on));
-    // The playing song's tempo and key, DJ mode on or off (as it's heard: Speed and pitch included).
+    // The playing song's tempo and key, DJ mode on or off (as it's heard).
     const line = $('lp-np-dj');
     if (current) {
       const a = djGet(current);
-      // Mixing in: the tempo it's held at (stretched to the outgoing song's), and the key it's shifted to.
-      line.textContent = mix ? `Mixing in${a ? ` · ${djTag(a, mix.toSpeed * mix.toStretch, mix.toSpeed)}` : ''}`
+      line.textContent = mix ? `Mixing in${a ? ` · ${djTag(a, mix.rate)}` : ''}`
         : a ? djTag(a) : djPending(current) ? 'Finding the tempo and key…' : '';
       // DJ mode: the songs it may pick from are analysed ahead (main.js does one at a time).
       if (dj.on) for (const t of queue.slice(qi + 1, qi + 1 + (dj.pick && shuffle ? PICK_N : 1))) djGet(t);
     } else line.textContent = '';
-    line.title = line.textContent; // in full, when the version buttons beside it cut it short
+    line.title = line.textContent;
     line.classList.toggle('hidden', !line.textContent);
     if (djPop) paintDjPop();
   }
-  // The DJ button: a pop-up with on / off, the crossfade's length, matching and picking. D toggles.
+  // The DJ button: a pop-up with on / off, the crossfade's length and three options. D toggles.
   let djPop = null;
   function paintDjPop() {
     const p = djPop;
     p.querySelector('.lp-dj-on').checked = dj.on;
     p.querySelector('.lp-dj-len').value = String(dj.fade);
-    paintStretch();
     p.querySelector('.lp-dj-lenv').textContent = `${dj.fade} s`;
     p.querySelector('.lp-dj-match').checked = dj.match;
-    p.querySelector('.lp-dj-pick').checked = dj.pick;
+    p.querySelector('.lp-dj-key').checked = dj.key;
     p.querySelector('.lp-dj-cut').checked = dj.cut;
-    p.querySelector('.lp-dj-lock').checked = dj.lock;
-    p.querySelector('.lp-dj-cutby').value = dj.cutBy;
-    p.querySelector('.lp-dj-cutby').disabled = !dj.cut;
-    p.querySelector('.lp-dj-shift').checked = dj.shift;
-    p.querySelector('.lp-dj-fx').value = dj.fx;
-    p.querySelector('.lp-dj-eng').value = dj.engine;
+    p.querySelector('.lp-dj-pick').checked = dj.pick;
     const st = p.querySelector('.lp-dj-st');
     st.textContent = '';
-    // Label | value rows; a row without a label continues the one above.
     const row = (k, v, cls = '') => { st.append(el('span', 'k', k), el('span', `v${cls ? ` ${cls}` : ''}`, v)); };
-    const keyOf = (cam, name) => (cam ? `${cam} ${name || PC.CAMELOT_KEYS[cam] || ''}`.trim() : '');
-    const bpmOf = (x) => `${Math.round(x * 10) / 10} BPM`;
-    const sgn = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
-    // The tempo and key you hear (a shift on Speed included), else why there's none.
-    const heard = (t, x, rate, pitchRate = rate) => {
-      if (!x) return djPending(t) ? (t.stream ? 'Fetching and analysing…' : 'Analysing…') : t.stream ? 'Analysed once fetched' : '—';
-      const sm = semisOf(pitchRate), st1 = Math.abs(sm - Math.round(sm)) < 0.03 ? Math.round(sm) : 0;
-      const cam = st1 ? PC.shiftCamelot(x.camelot, st1) : x.camelot;
-      return [x.bpm ? bpmOf(x.bpm * rate) : '', keyOf(cam, st1 ? '' : x.key), st1 ? `${sgn(st1)} st` : ''].filter(Boolean).join(' · ');
-    };
+    const heard = (t, x, rate, pitchRate) => (x ? djTag(x, rate, pitchRate) : djPending(t) ? (t.stream ? 'Fetching and analysing…' : 'Analysing…') : t.stream ? 'Analysed once fetched' : '—');
     if (!dj.on) { row('', 'Off: songs change without a gap.', 'dim'); return; }
     if (!current) { row('', 'Play something to start mixing.', 'dim'); return; }
     const a = djGet(current), nx = queue[qi + 1], b = nx ? djGet(nx) : null;
-    row('Now', heard(current, a, speedRate() * stretch, dj.lock ? speedRate() : speedRate() * stretch));
+    row('Now', heard(current, a, speedRate(), speedRate()));
     if (!nx) return;
-    row('Next', heard(nx, b, 1)); // as recorded
+    row('Next', heard(nx, b, 1, 1)); // as recorded
     if (!a || !b) return;
-    const fit = dj.shift && a.camelot && b.camelot ? PC.keyFit(a, semisOf(speedRate()), b, { shifter: !dj.lock || shifterOK(), stretch: stretchMax(), tempo: speedRate() * stretch }) : null;
-    const aa = withAction(current, a), bb = withAction(nx, b);
-    const pl = PC.mixPlan(aa, bb, { fade: dj.fade, match: dj.match, cut: dj.cut, fit });
-    const keyWord = (kd) => (kd == null ? '' : kd === 0 ? 'same key' : kd === 1 ? 'keys fit' : 'keys clash');
-    if (fit) {
-      const r = 2 ** (fit.k / 12);
-      const tempo = fit.matched ? bpmOf(a.bpm * speedRate() * stretch) : bpmOf(b.bpm * r);
-      row('', fit.k ? `→ ${sgn(fit.k)} st: ${tempo} · ${keyOf(fit.camelot)}` : `→ its own key: ${keyOf(fit.camelot)}`, 'hi');
-      // The Stretch it'll take: its tempo (the playing song's) over its key shift's speed.
-      const str = fit.matched ? (fit.rel * speedRate() * stretch) / r : 1;
-      row('', [keyWord(fit.kd), fit.matched ? `beats held · Stretch ${Math.round(str * 1000) / 10} %` : 'tempos apart, so no beat match'].filter(Boolean).join(' · '), 'dim');
-    } else {
-      const tm = dj.match ? PC.tempoMatch(a, b, stretchMax()) : null;
-      const tempo = tm ? `tempo matched${Math.abs(tm.rate - 1) > 0.001 ? ` (${Math.round(tm.rate * 1000) / 10} %)` : ''}` : !dj.match ? 'crossfade only' : 'tempos too far apart to match';
-      row('', [tempo, keyWord(PC.camelotDist(a.camelot, b.camelot))].filter(Boolean).join(' · '), 'dim');
-    }
-    const fxk = dj.fx === 'auto' ? (pl.matched ? 'off' : 'brake') : dj.fx;
-    const fxName = { brake: 'brake', stutter: 'stutter' }[fxk];
-    row('Mix', `at ${fmtTime(pl.outAt)}${pl.cutOut ? ` · skips ${fmtTime(pl.cutOut)} of outro` : ''}${fxName ? ` · goes out ${fxName}` : ''}`);
-    const by = bb && bb.action && bb.action.by === 'lyrics' ? (dj.cutBy === 'chorus' ? 'the chorus' : 'the vocals') : 'the action';
-    row('', `next from ${fmtTime(pl.inAt)}${pl.cutIn ? ` · straight to ${by}` : dj.cut && !pl.matched ? ' · its intro (beats not matched)' : ''}`, 'dim');
-    if (dj.cut && dj.cutBy !== 'loud' && nx && !djLyricsOf(nx)) djLyricsOf(nx);
+    const fit = djFit(a, b, nx), pl = planWith(a, b, fit);
+    const sgn = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '±0');
+    const pct = (r) => `${Math.round(r * 1000) / 10} %`;
+    row('', `→ plays at ${pct(fit.speed)} (${sgn(fit.k || 0)} st): ${djTag(b, fit.speed)}`, 'hi');
+    const keyWord = fit.kd == null ? '' : fit.kd === 0 ? 'same key' : fit.kd === 1 ? 'keys fit' : 'keys clash';
+    const tempo = !dj.match ? 'crossfade only' : pl.matched ? `beats held${Math.abs(fit.glide - speedRate()) > 0.0005 ? ` · this one glides to ${pct(fit.glide)} first` : ''}` : 'tempos too far apart to match';
+    row('', [tempo, keyWord].filter(Boolean).join(' · '), 'dim');
+    row('Mix', `at ${fmtTime(pl.outAt)}${pl.cutOut ? ` · skips ${fmtTime(pl.cutOut)} of outro` : ''}`);
+    row('', `next from ${fmtTime(pl.inAt)}${pl.cutIn ? ' · past its intro' : ''}`, 'dim');
   }
   function toggleDjPop() {
     if (djPop) { closeDjPop(); return; }
@@ -2101,38 +1993,14 @@
     p.setAttribute('aria-label', 'DJ mode');
     p.innerHTML = `<label class="lp-dj-row head"><input type="checkbox" class="lp-dj-on"> <b>DJ mode</b><span class="k">D</span></label>
       <label class="lp-dj-row col"><span>Crossfade <em class="lp-dj-lenv"></em></span><input type="range" class="lp-dj-len" min="2" max="32" step="1" aria-label="Crossfade length"></label>
-      <label class="lp-dj-row col"><span>Stretch <em class="lp-dj-strv"></em></span><input type="range" class="lp-dj-str" min="-30" max="30" step="0.1" aria-label="Stretch: the playing song's tempo" title="The playing song's tempo, on top of Speed (Speed is left alone). DJ mode sets it to match a song's tempo. Double-click: 100 %"></label>
-      <label class="lp-dj-row"><input type="checkbox" class="lp-dj-lock"> Key lock: Stretch keeps the pitch (else it's like a turntable: cleanest sound, pitch follows; matches within ±3 %)</label>
-      <label class="lp-dj-row"><input type="checkbox" class="lp-dj-match"> Match the tempo and beats (on Stretch)</label>
-      <label class="lp-dj-row"><input type="checkbox" class="lp-dj-shift"> Shift the next song into key (−5 to +8 semitones, on Speed)</label>
-      <label class="lp-dj-row"><input type="checkbox" class="lp-dj-cut"> Cut to the action (skip long intros and outros)</label>
-      <label class="lp-dj-row sub">Go straight to <select class="lp-dj-cutby" aria-label="Cut to"><option value="vocals">the first vocals</option><option value="chorus">the first chorus</option><option value="loud">where it gets loud</option></select></label>
-      <label class="lp-dj-row sel">Transition <select class="lp-dj-fx" aria-label="Transition effect">${DJ_FX.map(([v, t, tip]) => `<option value="${v}" title="${tip}">${t}</option>`).join('')}</select></label>
-      <label class="lp-dj-row sel">Key shift <select class="lp-dj-eng" aria-label="Key-shift engine">${DJ_ENGINES.map(([v, t, tip]) => `<option value="${v}" title="${tip}">${t}</option>`).join('')}</select></label>
-      <label class="lp-dj-row"><input type="checkbox" class="lp-dj-pick"> When shuffling, play next what goes best (tempo and key)</label>
-      <button type="button" class="lp-dj-reroll" title="Shuffle the songs still to come (turns Shuffle on); with the option above on, the best of the new next 20 plays next.">⟳ Reroll the queue</button>
+      <label class="lp-dj-row"><input type="checkbox" class="lp-dj-match"> Match the beats (Speed glides before each mix)</label>
+      <label class="lp-dj-row"><input type="checkbox" class="lp-dj-key"> Keep the keys fitting (each song's Speed: −7 to +5 semitones)</label>
+      <label class="lp-dj-row"><input type="checkbox" class="lp-dj-cut"> Skip long intros and outros</label>
+      <label class="lp-dj-row"><input type="checkbox" class="lp-dj-pick"> When shuffling, play next what goes best</label>
       <div class="lp-dj-st"></div>`;
     p.querySelector('.lp-dj-on').addEventListener('change', (e) => setDj(e.target.checked));
     p.querySelector('.lp-dj-len').addEventListener('input', (e) => { dj.fade = Number(e.target.value); djSave(); paintDjPop(); });
-    const strSl = p.querySelector('.lp-dj-str');
-    strSl.addEventListener('input', () => { clearInterval(stretchGlide); setStretch(1 + Number(strSl.value) / 100); });
-    strSl.addEventListener('dblclick', () => { clearInterval(stretchGlide); strSl.value = '0'; setStretch(1); });
-    p.querySelector('.lp-dj-match').addEventListener('change', (e) => { dj.match = e.target.checked; djSave(); paintDjPop(); });
-    p.querySelector('.lp-dj-pick').addEventListener('change', (e) => { dj.pick = e.target.checked; djSave(); paintDjPop(); });
-    p.querySelector('.lp-dj-cut').addEventListener('change', (e) => { dj.cut = e.target.checked; djSave(); paintDjPop(); });
-    p.querySelector('.lp-dj-lock').addEventListener('change', (e) => {
-      dj.lock = e.target.checked;
-      djSave();
-      if (mix && mix.el === audio) setRate(audio, mix.toSpeed, mix.toStretch); else setRate(audio, speedRate(), stretch);
-      paintDjPop();
-      djPaint();
-    });
-    p.querySelector('.lp-dj-reroll').addEventListener('click', djReroll);
-    p.querySelector('.lp-dj-cutby').addEventListener('change', (e) => { dj.cutBy = ['vocals', 'chorus', 'loud'].includes(e.target.value) ? e.target.value : 'vocals'; djSave(); paintDjPop(); });
-    p.querySelector('.lp-dj-shift').addEventListener('change', (e) => { dj.shift = e.target.checked; djSave(); paintDjPop(); });
-    const reRate = () => { for (const [m, args] of elRate) if (m === audio || (mix && m === mix.el)) setRate(m, ...args); };
-    p.querySelector('.lp-dj-fx').addEventListener('change', (e) => { dj.fx = DJ_FX.some((x) => x[0] === e.target.value) ? e.target.value : 'auto'; djSave(); paintDjPop(); });
-    p.querySelector('.lp-dj-eng').addEventListener('change', (e) => { dj.engine = DJ_ENGINES.some((x) => x[0] === e.target.value) ? e.target.value : 'auto'; djSave(); reRate(); paintDjPop(); });
+    for (const k of ['match', 'key', 'cut', 'pick']) p.querySelector(`.lp-dj-${k}`).addEventListener('change', (e) => { dj[k] = e.target.checked; djSave(); paintDjPop(); });
     document.body.append(p);
     djPop = p;
     paintDjPop();
@@ -2186,7 +2054,7 @@
     el.load();
     if (window.PlayerFx && window.PlayerFx.level) { window.PlayerFx.level(el, 1); window.PlayerFx.pitch(el, null); }
     pre = { el, t, i, skey };
-    if (dj.on) { djGet(t); if (dj.cut && dj.cutBy !== 'loud') djLyricsOf(t); }
+    if (dj.on) djGet(t);
   }
   // A preloaded song that won't play is forgotten (it'll load the usual way).
   for (const m of mediaEls) m.addEventListener('error', () => { if (pre && pre.el === m && m !== audio) dropPre(); });
@@ -2198,7 +2066,7 @@
   }
   function handover(mixing = null) {
     const old = audio, { el, t, i, skey } = pre;
-    if (!mixing) { stretch = 1; clearInterval(stretchGlide); }
+    if (mixing) cancelAnimationFrame(speedGlide);
     const oldKey = current && current.stream && stream ? stream.key : null;
     pre = null;
     clearTimeout(preTimer);
@@ -2209,14 +2077,14 @@
     old.classList.remove('active');
     el.classList.add('active');
     if (window.PlayerFx && window.PlayerFx.setActive) window.PlayerFx.setActive(el);
-    // A plain change: at the Speed setting. In a DJ mix: Speed at its key shift, Stretch for its tempo.
+    // A plain change: at the Speed setting. In a DJ mix: Speed × its match to the outgoing tempo.
     if (!mixing || !mix) applySpeed();
     else {
       // Still silent: its rate (and the shifter, if it needs it) set; the sliders glide to show it.
-      stretch = mix.toStretch;
-      setRate(el, mix.toSpeed, mix.toStretch);
-      if (mix.plan.fitted) glideSpeed(mix.toSpeed);
-      paintStretch();
+      // Its rate through the mix, on the slider (its own Speed when the glide got there).
+      showSpeed(mix.rate);
+      saveSpeed();
+      setRate(el, mix.rate);
     }
     el.play().catch(() => {});
     // The old one stops a moment later (its last few milliseconds overlap rather than leave a gap);
@@ -2796,6 +2664,8 @@
   const guestVol = () => { if (guest && guest.volume) { const v = Number($('lp-vol').value) / 100; guest.volume(audio.muted ? 0 : v * v); } };
   // Scrolling on the play bar: volume (2 % a notch); on the position bar: 5 seconds back or forward.
   $('lp-bar').addEventListener('wheel', (e) => {
+    // (The speed slider, when it's on the bar in full-screen lyrics or the visualizer, scrolls itself.)
+    if (e.target.closest && e.target.closest('.lp-speed')) return;
     e.preventDefault();
     const up = e.deltaY < 0;
     if (e.target === $('lp-seek') || e.target.closest('.lp-time')) {
@@ -2812,8 +2682,9 @@
   // Speed: like changing the sample rate (faster is higher). 1 when off.
   function speedRate() { return $('lp-speed-on').checked ? Math.max(0.5, Math.min(4, 1 + Number($('lp-speed').value) / 100)) : 1; }
   // Audio Tools → Change pitch and tempo: its song plays at its own pitch (semitones) and tempo, each on
-  // its own: the tempo by the player (pitch kept), the pitch by the pitch shifter (DJ mode's). Without
+  // its own: the tempo by the player (pitch kept), the pitch by the pitch shifter (pitch.js). Without
   // the shifter, like a record (both together). Other songs play as usual.
+  const shifterOK = () => !!(window.PlayerFx && window.PlayerFx.canPitch && window.PlayerFx.canPitch());
   let pt = null; // { path, semis, tempo, record }
   const ptFor = (t) => (pt && t && !t.stream && t.path && t.path.toLowerCase() === pt.path.toLowerCase() ? pt : null);
   function applyPt(el, p) {
@@ -2835,9 +2706,8 @@
     if (p && !mix) { applyPt(audio, p); paintSpeed(); return; }
     if (window.PlayerFx && window.PlayerFx.timeShape) window.PlayerFx.timeShape(audio, null);
     if (window.PlayerFx && window.PlayerFx.slices) window.PlayerFx.slices(audio, null);
-    // In a DJ mix the mix sets the speeds (the song fading out follows Speed unless it's a key shift).
-    // During a mix, the new song follows (the old one stays where it was).
-    if (mix && mix.el === audio) { mix.toSpeed = speedRate(); setRate(audio, mix.toSpeed, mix.toStretch); } else setRate(audio, speedRate(), stretch);
+    // During a DJ mix the new song follows Speed (× its match); the old one stays where it was.
+    if (mix && mix.el === audio) { mix.rate = speedRate(); mix.target = speedRate(); setRate(audio, mix.rate); } else setRate(audio, speedRate());
     paintSpeed();
   }
   function paintSpeed() {
@@ -2848,7 +2718,7 @@
     $('lp-speed-v').textContent = `${on ? Math.round((100 + pct) * 10) / 10 : 100}%${st}`;
     $('lp-speed').disabled = !on;
   }
-  // Speed is kept between runs (on / off and the slider; a DJ key shift too, as it's on the slider).
+  // Speed is kept between runs (on / off and the slider).
   const SPEED_KEY = 'nabbit.lpSpeed';
   // Full-screen lyrics and the visualizer (the play bar moved into them, .in-fsl): the speed slider goes
   // onto the play bar, before its buttons (the Now playing panel it lives in isn't shown there), and back.
@@ -2864,16 +2734,17 @@
       new MutationObserver(place).observe(bar, { attributes: true, attributeFilter: ['class'] });
     }
   }
-  const saveSpeed = () => { try { localStorage.setItem(SPEED_KEY, JSON.stringify({ on: $('lp-speed-on').checked, v: Number($('lp-speed').value), dj: djSpeedOn })); } catch { /* none */ } };
+  const saveSpeed = () => { try { localStorage.setItem(SPEED_KEY, JSON.stringify({ on: $('lp-speed-on').checked, v: Number($('lp-speed').value) })); } catch { /* none */ } };
   try {
     const sv = JSON.parse(localStorage.getItem(SPEED_KEY) || 'null');
-    if (sv) { $('lp-speed-on').checked = !!sv.on; $('lp-speed').value = String(Number(sv.v) || 0); djSpeedOn = !!sv.dj; }
+    if (sv) { $('lp-speed-on').checked = !!sv.on; $('lp-speed').value = String(Number(sv.v) || 0); }
   } catch { /* defaults */ }
-  $('lp-speed-on').addEventListener('change', () => { djSpeedOn = false; cancelAnimationFrame(speedAnim); applySpeed(); });
+  // Moving Speed yourself stops a glide (and the next mix starts from where you left it).
+  for (const ev of ['change', 'input', 'dblclick']) for (const id of ['lp-speed-on', 'lp-speed']) $(id).addEventListener(ev, () => cancelAnimationFrame(speedGlide));
+  $('lp-speed-on').addEventListener('change', () => applySpeed());
   for (const ev of ['change', 'input']) for (const id of ['lp-speed-on', 'lp-speed']) $(id).addEventListener(ev, () => djPaint());
-  $('lp-speed').addEventListener('input', () => { djSpeedOn = false; cancelAnimationFrame(speedAnim); applySpeed(); });
+  $('lp-speed').addEventListener('input', () => applySpeed());
   $('lp-speed').addEventListener('dblclick', () => { $('lp-speed').value = '0'; applySpeed(); saveSpeed(); });
-  // Saved after the handlers above (which settle whether DJ mode still owns the setting).
   for (const ev of ['change', 'input']) for (const id of ['lp-speed-on', 'lp-speed']) $(id).addEventListener(ev, saveSpeed);
   // Scroll on the speed slider: one semitone (100 cents) up or down; switches speed on.
   const SEMI = 2 ** (1 / 12);
@@ -2886,8 +2757,7 @@
     const next = Math.max(0.5, Math.min(4, SEMI ** semis));
     $('lp-speed').value = String(Math.round((next - 1) * 1000) / 10);
     $('lp-speed-on').checked = true;
-    djSpeedOn = false;
-    cancelAnimationFrame(speedAnim);
+    cancelAnimationFrame(speedGlide);
     applySpeed();
     saveSpeed();
     djPaint();
@@ -3531,7 +3401,7 @@
     /** The beat of what's playing (Nabbit dances to it): your grid, else DJ mode's analysis, started
      *  for the playing song if it hasn't been, DJ mode on or off (the tempo and first beat; the key
      *  isn't shown unless DJ mode is on). { bpm, offset, time (s into the song, as heard), rate (the
-     *  playing speed: Speed, DJ stretches, pitch and tempo), camelot (the key, once analysed), shift
+     *  playing speed: Speed, a DJ mix's nudges, pitch and tempo), camelot (the key, once analysed), shift
      *  (semitones the pitch is moved by) }, or null until it's known. */
     get beat() {
       if (!current || audio.paused || guest) return null;
@@ -3564,7 +3434,7 @@
     },
     /** A hand on the vinyl (on) or off: the play bar keeps showing it as playing meanwhile. */
     vinylHolding(on) { vinylHold = !!on; paintBar(); },
-    /** The speed the song plays at now (Speed, DJ stretches: 1 = as recorded): the vinyl settles to it. */
+    /** The speed the song plays at now (Speed, a DJ mix's nudges: 1 = as recorded): the vinyl settles to it. */
     get playRate() { return current && audio.playbackRate > 0 ? audio.playbackRate : 1; },
     /** Picks the song up again at t, playing (the vinyl handing back to the player): resolves once it's
      *  actually playing (or after 2 s) with where it is. */

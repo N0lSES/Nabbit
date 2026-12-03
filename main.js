@@ -167,6 +167,31 @@ const dagnabbit = (m) => (typeof m === 'string' && /\s/.test(m.trim()) && !/^dag
     }
   });
 }
+// Full screen for the visualizer and full-screen lyrics (the page's own requestFullscreen did nothing
+// on a glass window: it can't maximize, and full screen goes the same way). A glass window covers the
+// whole screen instead (taskbar included), and goes back to where it was; others use real full screen.
+let fullBack = null;
+ipcMain.handle('win-fullscreen', (_e, on) => {
+  if (!win || win.isDestroyed()) return false;
+  if (!glassWin) { win.setFullScreen(!!on); return win.isFullScreen(); }
+  const { screen } = require('electron');
+  if (on && !fullBack) {
+    fullBack = { bounds: win.getBounds(), resizable: win.isResizable() };
+    ownResize = true;
+    win.setResizable(false);
+    win.setBounds(screen.getDisplayMatching(fullBack.bounds).bounds);
+    win.focus();
+    setTimeout(() => { ownResize = false; }, 300);
+  } else if (!on && fullBack) {
+    const b = fullBack;
+    fullBack = null;
+    ownResize = true;
+    win.setResizable(b.resizable);
+    win.setBounds(b.bounds);
+    setTimeout(() => { ownResize = false; }, 300);
+  }
+  return !!fullBack;
+});
 ipcMain.handle('win-control', (_e, action) => {
   if (!win || win.isDestroyed()) return null;
   if (action === 'min') win.minimize();

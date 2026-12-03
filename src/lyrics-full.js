@@ -285,7 +285,7 @@
     placeBar();
     rebuild();
     // The whole screen, as a video goes full screen (Esc leaves it).
-    if (!document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+    setFull(true);
   }
   function close() {
     if (!box) return;
@@ -300,7 +300,16 @@
     was.remove();
     box = lines = title = artist = bg = canvas = mirror = from = panel = null;
     document.body.classList.remove('fsl-on');
-    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    if (fullOn) setFull(false);
+  }
+  // Full screen through main.js ('win-fullscreen'): the page's own does nothing on a glass window.
+  let fullOn = false;
+  function setFull(on) {
+    const api = window.api;
+    fullOn = !!on;
+    if (api && api.winFullscreen) { api.winFullscreen(on).then((r) => { fullOn = !!r; }, () => {}); return; }
+    if (on && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+    else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
   const toggle = () => (box ? close() : open());
   // Leaving full screen (Esc, F11) closes it too.

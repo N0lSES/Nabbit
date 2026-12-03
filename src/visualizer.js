@@ -289,7 +289,7 @@
     respBtn.onclick = () => (respPanel ? closeResp() : openResp());
     const full = h('button', 'vis-b', 'Full screen');
     full.type = 'button';
-    full.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+    full.onclick = () => setFull(!fullOn);
     const x = h('button', 'fsl-x', '✕');
     x.type = 'button'; x.title = 'Close (Esc)'; x.setAttribute('aria-label', 'Close the visualizer');
     x.onclick = close;
@@ -298,7 +298,7 @@
     box.addEventListener('mousemove', wake);
     box.addEventListener('dblclick', (e) => { if (e.target === stage || e.target === canvas) full.click(); });
     document.body.append(box);
-    document.documentElement.classList.add('fsl-on'); // Nabbit comes along (styles.css)
+    // (Nabbit and his pet stay behind it: the visualizer is the whole window)
     document.body.classList.add('vis-on');
     $('lp-vis') && $('lp-vis').setAttribute('aria-pressed', 'true');
     placeBar();
@@ -324,10 +324,9 @@
     was.remove();
     stage = canvas = top = pick = empty = errBox = noteBox = tuneBtn = respBtn = presetSel = presetSave = presetDel = presetName = null;
     unlisten();
-    document.documentElement.classList.remove('fsl-on');
     document.body.classList.remove('vis-on', 'vis-idle');
     $('lp-vis') && $('lp-vis').setAttribute('aria-pressed', 'false');
-    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    if (fullOn) setFull(false);
   }
   const toggle = () => (box ? close() : open());
   // The controls hide when the mouse rests (and come back when it moves).
@@ -452,12 +451,25 @@
   }
 
   // ---------- The Parameters window ----------
+  // ---------- Full screen (main.js 'win-fullscreen': a glass window can't use the page's own) ----------
+  let fullOn = false;
+  function setFull(on) {
+    const api = window.api;
+    fullOn = !!on;
+    if (api && api.winFullscreen) return api.winFullscreen(on).then((r) => { fullOn = !!r; }, () => {});
+    return (on ? document.documentElement.requestFullscreen() : document.fullscreenElement ? document.exitFullscreen() : Promise.resolve()).catch(() => {});
+  }
+
   // ---------- Presets (the top bar's Preset menu): every setting of a visualizer under a name ----------
   // Its Parameters, Tuning, Audio & display and Response boxes, kept for each visualizer
-  // (saved.presets[id] = [{ name, data }]). "Default" is the visualizer as it comes.
+  // (saved.presets[id] = [{ name, data }]). "Default" is the visualizer as it comes; then its built-in
+  // ones (def.presets: [{ name, data }], the same shape: chosen as "b:<name>", can't be deleted, and
+  // saving one keeps your copy under that name); then yours.
   let presetSel = null, presetSave = null, presetDel = null, presetName = null;
   const presetsOf = (d = cur) => { saved.presets = saved.presets || {}; return d ? saved.presets[d.id] || (saved.presets[d.id] = []) : []; };
   const clone = (o) => JSON.parse(JSON.stringify(o));
+  const builtIns = (d = cur) => (d && Array.isArray(d.presets) ? d.presets : []);
+  const findPreset = (v) => (String(v).startsWith('b:') ? builtIns().find((p) => p.name === v.slice(2)) : presetsOf().find((p) => p.name === v));
   function presetData() {
     const params = {};
     for (const p of cur.params) if (!p.transient) params[p.key] = view ? view.params[p.key] : paramsOf(cur)[p.key];
@@ -499,22 +511,23 @@
     const list = presetsOf();
     presetSel.replaceChildren();
     const o0 = h('option', null, 'Default'); o0.value = ''; presetSel.append(o0);
+    for (const p of builtIns()) { const o = h('option', null, p.name); o.value = `b:${p.name}`; presetSel.append(o); }
     for (const p of list) { const o = h('option', null, p.name); o.value = p.name; presetSel.append(o); }
     saved.presetSel = saved.presetSel || {};
     const want = saved.presetSel[cur.id] || '';
-    presetSel.value = list.some((p) => p.name === want) ? want : '';
-    if (presetDel) presetDel.disabled = !presetSel.value;
+    presetSel.value = want && findPreset(want) ? want : '';
+    if (presetDel) presetDel.disabled = !presetSel.value || presetSel.value.startsWith('b:');
   }
   function presetUI() {
     presetSel = h('select', 'vis-pick vis-preset');
     presetSel.setAttribute('aria-label', 'Preset');
     presetSel.title = 'Every setting of this visualizer, saved under a name';
     presetSel.onchange = () => {
-      const name = presetSel.value, p = presetsOf().find((x) => x.name === name);
+      const name = presetSel.value, p = name ? findPreset(name) : null;
       saved.presetSel = saved.presetSel || {};
       saved.presetSel[cur.id] = name;
-      applyPreset(p ? p.data : null);
-      if (presetDel) presetDel.disabled = !name;
+      applyPreset(p ? clone(p.data) : null);
+      if (presetDel) presetDel.disabled = !name || name.startsWith('b:');
     };
     presetSave = h('button', 'vis-b', 'Save preset');
     presetSave.type = 'button';
@@ -534,7 +547,7 @@
     };
     presetSave.onclick = () => {
       if (!presetName.classList.contains('hidden')) { done(true); return; }
-      presetName.value = presetSel.value || '';
+      presetName.value = (presetSel.value || '').replace(/^b:/, '');
       presetName.classList.remove('hidden'); presetSave.textContent = 'Save';
       presetName.focus(); presetName.select();
     };
@@ -544,7 +557,7 @@
     presetDel.title = 'Delete this preset (the settings stay as they are)';
     presetDel.onclick = () => {
       const name = presetSel.value;
-      if (!name || !cur) return;
+      if (!name || !cur || name.startsWith('b:')) return;
       const list = presetsOf(), at = list.findIndex((p) => p.name === name);
       if (at >= 0) list.splice(at, 1);
       saved.presetSel[cur.id] = '';
@@ -1009,7 +1022,15 @@
       const text = JSON.stringify({ visualizer: cur.id, params, tuning: view ? view.tune : tuneOf(cur), common: common(), response: { adj: R.adj, ranges: R.ranges } }, null, 1);
       navigator.clipboard.writeText(text).then(() => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy all'; }, 1200); }, () => {});
     };
-    foot.append(reset, copy);
+    // Every preset you saved for this visualizer, as text (to build them in: def.presets).
+    const copyP = h('button', 'vis-b', 'Copy presets');
+    copyP.type = 'button';
+    copyP.title = 'Your saved presets of this visualizer, on the clipboard as text';
+    copyP.onclick = () => {
+      const text = JSON.stringify({ visualizer: cur.id, presets: presetsOf() }, null, 1);
+      navigator.clipboard.writeText(text).then(() => { copyP.textContent = `Copied ${presetsOf().length}`; setTimeout(() => { copyP.textContent = 'Copy presets'; }, 1500); }, () => {});
+    };
+    foot.append(reset, copy, copyP);
     tunePanel.append(foot);
   }
 

@@ -15,7 +15,7 @@
 
     { key: 'shape', label: 'Shape', type: 'select', group: 'Shape', default: 'circle', options: opt(['circle', 'Circle'], ['flat', 'Flat']) },
     { key: 'direction', label: 'Direction', type: 'select', group: 'Shape', default: 'out', options: opt(['in', 'Inward'], ['out', 'Outward']) },
-    { key: 'style', label: 'Style', type: 'select', group: 'Shape', default: 'solid', options: opt(['solid', 'Solid'], ['bar', 'Bar'], ['point', 'Point'], ['line', 'Line']) },
+    { key: 'style', label: 'Style', type: 'select', group: 'Shape', default: 'solid', options: opt(['solid', 'Solid'], ['bar', 'Round bar'], ['square', 'Square bar'], ['point', 'Point'], ['line', 'Line']) },
     { key: 'points', label: 'Point count', type: 'int', min: 16, max: 256, default: 100, group: 'Shape', hint: 'How many points make up each wave' },
     { key: 'reflect', label: 'Reflection', type: 'select', group: 'Shape', default: 'vertical', options: opt(['none', 'None'], ['vertical', 'Vertical'], ['across', 'Across'], ['3', '3-way'], ['4', '4-way']) },
     { key: 'mode', label: 'Layering', type: 'select', group: 'Shape', default: 'combo', hint: 'Web: each layer a moment behind the one in front. Stack: each one taller. Combo: both. Scale: each one bigger', options: opt(['web', 'Web'], ['stack', 'Stack'], ['combo', 'Combo'], ['scale', 'Scale']) },
@@ -147,8 +147,16 @@
     return '"Segoe UI", Roboto, Helvetica, Arial, sans-serif';
   }
 
+  // Built-in presets (the Preset menu, after Default): made in the app and copied out with Tuning → Copy presets.
+  const PRESETS = [
+    { name: "Hype", data: {"params":{"layers":2,"c1":"#ffffff","c2":"#9e1515","c3":"#d32f2f","c4":"#ff5252","c5":"#ffeb3b","c6":"#fbc02d","c7":"#ffffff","c8":"#7c4dff","shape":"circle","direction":"out","style":"line","points":100,"reflect":"across","mode":"combo","smooth":true,"invert":false,"hollow":false,"diameter":21,"x":0,"y":0,"height":509,"sep":20,"rotation":0,"spectrum":"bass","delay":true,"drift":false,"rumble":100,"shakeAmp":0,"shakeFreq":60,"shakeBlur":true,"shakeBlurLen":21,"bounce":100,"spin":false,"spinSpeed":20,"glow":true,"glowType":"inner","glowBlur":18,"glowScale":10,"logoGlow":true,"fire":false,"shadow":false,"logoMode":"image","logo":"","imageSize":100,"logoBg":"#ffffff","bgMode":"color","bgImage":"","bgColor":"#433737","bgReflect":"none","bgReflectRot":0,"bgRotate":0,"bgAdjust":false,"bgBright":100,"bgContrast":100,"bgSat":100,"bgBlur":0,"bgFilter":true,"bgFilterAmt":45,"bgMove":"zoom","bgIntensity":20,"motionBlur":20,"particles":true,"pDir":"flock","pReactive":true,"pCount":600,"pSize":0.6,"pSpeed":10,"pColor1":"#ffffff","pColor2":"#808080","text":"none","textY":84,"textSize":40,"textColor":"#ffffff","textFont":"sans","textShadow":true},"tuning":{"engine":"cava","cNoise":0,"cGravity":0,"cMonster":3,"cWaves":0,"cAuto":false,"cSens":5,"cBassCut":50,"lowHz":20,"bassHz":30,"wideHz":2000,"bands":50,"tilt":12,"floor":0,"gain":5,"curve":0.5,"contrast":0,"soft":0,"cap":0.5,"autoGain":false,"agFloor":0.05,"agTarget":1,"agFall":2,"blur":2,"attack":1,"release":1,"tension":0,"ampR":3,"delayF":4,"stepH":0.29,"stepR":0.2,"bassAttack":0.5,"bassRelease":0.12,"bounceMax":0.22,"glowAlpha":0.9},"common":{"gain":0.7,"smooth":0,"beat":1.05,"analyzer":"bank","bpo":"36","release":305,"dbFloor":30,"res":"1","fps":"0"},"response":{"adj":{"scale":1},"ranges":[{"on":true,"lo":30,"hi":336,"yLo":0.5083261069688223,"yHi":0.6061867746022725,"type":"avg","falloff":"instant","time":0.4,"outs":[{"on":true,"target":"bounce","mode":"add","min":-1,"max":200},{"on":true,"target":"shakeAmp","mode":"add","min":0,"max":40},{"on":true,"target":"bgFilterAmt","mode":"add","min":0,"max":25}],"color":"#4caf50"},{"on":true,"lo":20,"hi":118.249702904255,"yLo":0.5449511013432996,"yHi":0.8868502770392319,"type":"peak","falloff":"instant","time":0.39,"outs":[{"on":true,"target":"pSpeed","mode":"add","min":0,"max":150}],"color":"#ffb300"},{"on":true,"lo":20,"hi":100,"yLo":0.5,"yHi":0.6,"type":"peak","falloff":"instant","time":0.4,"outs":[{"on":true,"target":"shakeAmp","mode":"add","min":0,"max":10}],"color":"#29b6f6"}]}} },
+    { name: "Monsternab", data: {"params":{"layers":1,"c1":"#e01f1f","c2":"#9e1515","c3":"#d32f2f","c4":"#ff5252","c5":"#ffeb3b","c6":"#fbc02d","c7":"#ffffff","c8":"#7c4dff","shape":"flat","direction":"out","style":"square","points":50,"reflect":"none","mode":"web","smooth":true,"invert":false,"hollow":false,"diameter":30,"x":0,"y":-5,"height":192,"sep":0,"rotation":0,"spectrum":"bass","delay":true,"drift":false,"rumble":100,"shakeAmp":0,"shakeFreq":60,"shakeBlur":true,"shakeBlurLen":30,"bounce":100,"spin":false,"spinSpeed":20,"glow":true,"glowType":"inner","glowBlur":36,"glowScale":50,"logoGlow":true,"fire":false,"shadow":false,"logoMode":"none","logo":"","imageSize":100,"logoBg":"#ffffff","bgMode":"color","bgImage":"","bgColor":"#171717","bgReflect":"none","bgReflectRot":0,"bgRotate":0,"bgAdjust":false,"bgBright":100,"bgContrast":100,"bgSat":100,"bgBlur":0,"bgFilter":true,"bgFilterAmt":45,"bgMove":"zoom","bgIntensity":20,"motionBlur":20,"particles":true,"pDir":"right","pReactive":true,"pCount":600,"pSize":0.6,"pSpeed":5,"pColor1":"#ffffff","pColor2":"#999999","text":"both","textY":50,"textSize":50,"textColor":"#ffffff","textFont":"display","textShadow":true},"tuning":{"engine":"cava","cNoise":0,"cGravity":0,"cMonster":1,"cWaves":0,"cAuto":false,"cSens":0.3,"cBassCut":50,"lowHz":30,"bassHz":10000,"wideHz":22000,"bands":80,"tilt":12,"floor":0,"gain":5,"curve":0.5,"contrast":0,"soft":0,"cap":0.2,"autoGain":false,"agFloor":0.05,"agTarget":1,"agFall":2,"blur":0,"attack":1,"release":1,"tension":0,"ampR":3,"delayF":4,"stepH":0.29,"stepR":0.2,"bassAttack":0.5,"bassRelease":0.12,"bounceMax":0.22,"glowAlpha":0.9},"common":{"gain":0.5,"smooth":0,"beat":1.05,"analyzer":"bank","bpo":"36","release":0,"dbFloor":30,"res":"1","fps":"0"},"response":{"adj":{"scale":1},"ranges":[{"on":true,"lo":20,"hi":180.80285935886806,"yLo":0.4224797548253537,"yHi":0.7541729849781239,"type":"avg","falloff":"instant","time":0.39,"outs":[{"on":true,"target":"pSpeed","mode":"add","min":0,"max":10}],"color":"#ffb300"}]}} },
+    { name: "Lined", data: {"params":{"layers":8,"c1":"#ffffff","c2":"#9e1515","c3":"#d32f2f","c4":"#ff5252","c5":"#ffeb3b","c6":"#fbc02d","c7":"#ffffff","c8":"#7c4dff","shape":"flat","direction":"out","style":"line","points":100,"reflect":"none","mode":"combo","smooth":true,"invert":false,"hollow":false,"diameter":100,"x":0,"y":50,"height":42,"sep":100,"rotation":0,"spectrum":"bass","delay":true,"drift":false,"rumble":100,"shakeAmp":0,"shakeFreq":60,"shakeBlur":true,"shakeBlurLen":30,"bounce":100,"spin":false,"spinSpeed":20,"glow":true,"glowType":"outer","glowBlur":10,"glowScale":100,"logoGlow":true,"fire":false,"shadow":true,"logoMode":"image","logo":"","imageSize":100,"logoBg":"#ffffff","bgMode":"cover","bgImage":"","bgColor":"#292929","bgReflect":"none","bgReflectRot":0,"bgRotate":0,"bgAdjust":true,"bgBright":46,"bgContrast":106,"bgSat":10,"bgBlur":40,"bgFilter":true,"bgFilterAmt":50,"bgMove":"rumble","bgIntensity":20,"motionBlur":20,"particles":true,"pDir":"flock","pReactive":true,"pCount":600,"pSize":0.5,"pSpeed":10,"pColor1":"#ffffff","pColor2":"#787878","text":"none","textY":84,"textSize":40,"textColor":"#ffffff","textFont":"sans","textShadow":true},"tuning":{"engine":"cava","cNoise":0,"cGravity":0,"cMonster":3,"cWaves":0,"cAuto":false,"cSens":5,"cBassCut":1000,"lowHz":10,"bassHz":30,"wideHz":200,"bands":50,"tilt":0,"floor":0,"gain":5,"curve":0.5,"contrast":0,"soft":0,"cap":0.1,"autoGain":false,"agFloor":0.05,"agTarget":1,"agFall":2,"blur":5,"attack":1,"release":1,"tension":0,"ampR":3,"delayF":4,"stepH":0.29,"stepR":0.2,"bassAttack":0.5,"bassRelease":0.12,"bounceMax":0.22,"glowAlpha":0.9},"common":{"gain":0.7,"smooth":0,"beat":1.05,"analyzer":"bank","bpo":"36","release":305,"dbFloor":30,"res":"1","fps":"0"},"response":{"adj":{"scale":1},"ranges":[{"on":true,"lo":30,"hi":336,"yLo":0.5083261069688223,"yHi":0.6061867746022725,"type":"avg","falloff":"instant","time":0.4,"outs":[{"on":true,"target":"bgFilterAmt","mode":"add","min":0,"max":80},{"on":true,"target":"bgSat","mode":"add","min":0,"max":51}],"color":"#4caf50"},{"on":true,"lo":20,"hi":263.7066368008368,"yLo":0.5449511013432996,"yHi":0.8766443314960699,"type":"peak","falloff":"instant","time":0.39,"outs":[{"on":true,"target":"pSpeed","mode":"add","min":0,"max":150}],"color":"#ffb300"},{"on":true,"lo":20,"hi":100,"yLo":0.5,"yHi":0.6,"type":"peak","falloff":"instant","time":0.4,"outs":[{"on":true,"target":"shakeAmp","mode":"add","min":0,"max":5}],"color":"#29b6f6"}]}} },
+  ];
+
   window.Visualizer.register({
     id: 'nation',
+    presets: PRESETS,
     name: 'Nation Style',
     description: 'The round logo with wave layers bursting out of it, over a moving backdrop. Your song\'s cover is the logo and the backdrop unless you choose pictures.',
     context: '2d',
@@ -373,14 +381,17 @@
     }
     return out;
   }
-  // Flat: along a line through the centre, the bass in the middle.
+  // Flat: along a line through the centre, the spectrum laid along it by the reflection — None: once,
+  // the bass on the left; Vertical: mirrored, the bass in the middle; Across: twice side by side;
+  // 3-way / 4-way: that many, every other one mirrored.
   function flatPoints(sp, seg, p, W, cx, cy, amp) {
-    const n = sp.length, width = W * Math.min(0.95, 0.25 + p.diameter / 80), N = n * 2, out = new Array(N);
+    const n = sp.length, width = W * Math.min(0.95, 0.25 + p.diameter / 80), N = n * seg, out = new Array(N);
     const dir = p.direction === 'in' ? 1 : -1;
     for (let j = 0; j < N; j++) {
-      const i = j < n ? n - 1 - j : j - n;
-      const x = cx - width / 2 + (j / (N - 1)) * width;
-      out[j] = [x, cy + dir * sp[i] * amp, x, cy];
+      const sgi = Math.floor(j / n), i = j % n;
+      const mirror = p.reflect === 'vertical' ? sgi === 0 : seg >= 3 ? sgi % 2 === 0 : false;
+      const x = cx - width / 2 + (j / Math.max(1, N - 1)) * width;
+      out[j] = [x, cy + dir * sp[mirror ? n - 1 - i : i] * amp, x, cy];
     }
     return out;
   }
@@ -402,9 +413,9 @@
     else if (p.shadow && front) { ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 24 * u; ctx.shadowOffsetY = 10 * u; }
     ctx.fillStyle = color; ctx.strokeStyle = color;
     const N = pts.length;
-    if (p.style === 'bar') {
+    if (p.style === 'bar' || p.style === 'square') {
       ctx.lineWidth = Math.max(1, (flat ? (pts[N - 1][0] - pts[0][0]) / N : (TAU * r) / N) * 0.62);
-      ctx.lineCap = 'round';
+      ctx.lineCap = p.style === 'square' ? 'butt' : 'round';
       ctx.beginPath();
       for (const q of pts) { ctx.moveTo(q[2], q[3]); ctx.lineTo(q[0], q[1]); }
       ctx.stroke();
