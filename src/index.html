@@ -768,6 +768,22 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
 
       <div class="set-group" id="st-nabbit">
         <h2>Nabbit</h2>
+        <!-- Level, XP, loot crates and milestones (xp-ui.js) -->
+        <div class="xp-card" id="xp-card">
+          <div class="xp-lv"><span class="xp-lv-k">Level</span><b id="xp-level">1</b></div>
+          <div class="xp-mid">
+            <div class="xp-bar" role="progressbar" aria-label="XP to the next level" id="xp-bar" aria-valuemin="0"><i id="xp-fill"></i></div>
+            <div class="xp-line"><span id="xp-into">0 / 100 XP</span><span id="xp-streak"></span></div>
+            <div class="xp-line dim"><span id="xp-today"></span></div>
+          </div>
+          <div class="xp-crate">
+            <button type="button" class="xp-crate-b" id="xp-crate-b" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l9-4 9 4v9l-9 4-9-4z"/><path d="M3 8l9 4 9-4M12 12v9"/></svg><span id="xp-crates">No crates</span></button>
+          </div>
+        </div>
+        <details class="xp-more"><summary>Milestones and how XP works</summary>
+          <p class="hint">XP comes from listening (a minute of music, a song heard through), the Toolbox (each finished job), coming back each day (a streak) and milestones. Each new level brings a loot crate, which unlocks something you don't have yet from the approved catalog: clothes and pets. Nothing can be bought.</p>
+          <ol class="xp-ms" id="xp-ms"></ol>
+        </details>
         <div class="nb-wrap">
           <div class="nb-stage"><canvas id="nb-preview" width="120" height="120" aria-label="Nabbit, as he'll look"></canvas></div>
           <div class="nb-opts">
@@ -791,7 +807,9 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
               <label>Glasses <select id="nb-eyes"></select></label>
               <label>Neck <select id="nb-neck"></select></label>
               <label>Outfit <select id="nb-body"></select></label>
+              <label>Pet <select id="nb-pet"></select></label>
             </div>
+            <p class="st-ai-note"><b>✦ AI-made</b> The pets are AI-generated placeholders for now, until they're drawn by hand.</p>
             <label class="check"><input id="nb-sing" type="checkbox" /> Sings along sometimes (in the song's key, once it's analysed)</label>
             <label class="check"><input id="nb-talk" type="checkbox" /> Reads out comments now and then (the song's YouTube comments, in a speech bubble)</label>
             <label class="check"><input id="nb-drop" type="checkbox" /> Gets thrown by the first drop of a song (when the bass comes slamming back in)</label>
@@ -838,6 +856,17 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <div id="gm-picker" class="gm-picker hidden"></div>
       </div>
 
+      <div class="set-group" id="st-overlay">
+        <h2>In-game overlay</h2>
+        <p class="hint small">A shortcut brings the player up over your game: the song, play / pause, skip, love, the volume and the time, without alt-tabbing out. Esc, the shortcut again or a click back into the game puts it away. Works over games in a window or borderless full screen.</p>
+        <label class="check"><input id="ov-on" type="checkbox" /> In-game overlay</label>
+        <div class="ov-row" id="ov-row">
+          <label>Shortcut <input type="text" id="ov-key" readonly title="Click, then press the keys you want" /></label>
+          <button type="button" class="ghost small" id="ov-reset">Alt+Shift+N</button>
+        </div>
+        <p class="hint small" id="ov-status"></p>
+      </div>
+
       <div class="set-group" id="st-mini">
         <h2>Mini player &amp; song popup</h2>
         <label class="check" title="A small always-on-top player, with Nabbit on it. Also from the play bar's ▣ button and the tray icon"><input id="st-minimin" type="checkbox" /> Open the mini player when I minimize Nabbit</label>
@@ -866,6 +895,26 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
             <option value="low">Low · about 64 kbps (saves data)</option>
             <option value="normal">Normal · about 128 kbps</option>
             <option value="high">High · best available</option>
+          </select>
+        </label>
+        <label title="Songs from the Music Downloader later in the queue are downloaded ahead, so they start at once. Each is a whole song (4–10 MB): fewer saves data">Fetch songs ahead
+          <select id="st-ahead">
+            <option value="0">None (each song downloads when it starts)</option>
+            <option value="1">The next song</option>
+            <option value="2">The next 2 songs</option>
+            <option value="3">The next 3 songs</option>
+            <option value="5">The next 5 songs</option>
+            <option value="10">The next 10 songs</option>
+          </select>
+        </label>
+        <label title="Downloads Nabbit makes in the background (songs fetched ahead, the cover loops) are held to this speed, so they never take the whole connection. What you're playing now isn't limited">Background download speed
+          <select id="st-bglimit">
+            <option value="250">250 KB/s (2 Mbit/s)</option>
+            <option value="500">500 KB/s (4 Mbit/s)</option>
+            <option value="1000">1 MB/s (8 Mbit/s)</option>
+            <option value="2000">2 MB/s (16 Mbit/s)</option>
+            <option value="5000">5 MB/s (40 Mbit/s)</option>
+            <option value="0">No limit</option>
           </select>
         </label>
         <label title="The speakers or headphones Nabbit plays through (also: right-click the speaker button on the play bar)">Play through
@@ -974,6 +1023,24 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           </div>
           <div class="dc-prev"><span class="dc-prev-l">What Discord gets</span><canvas id="dc-preview" width="128" height="128" aria-label="Your Nabbit, as Discord shows him"></canvas></div>
         </div>
+      </div>
+
+      <div class="set-group" id="obs-group">
+        <h2>Stream widget</h2>
+        <p class="hint small">Your Nabbit for your stream: add it in OBS (or Streamlabs) as a Browser source. He dances to what you play in time with the beat, in his genre's dance, falls asleep when you pause, and wears what he wears here, pet included. On this PC only; nothing goes online.</p>
+        <label class="check"><input id="obs-on" type="checkbox" /> Stream widget</label>
+        <div class="obs-row" id="obs-row">
+          <input type="text" id="obs-url" readonly aria-label="The widget's address" />
+          <button type="button" class="ghost small" id="obs-copy">Copy</button>
+          <button type="button" class="ghost small" id="obs-open">Open</button>
+        </div>
+        <div class="obs-opts" id="obs-opts">
+          <label class="check"><input id="obs-song" type="checkbox" checked /> Song name beside him</label>
+          <label class="check"><input id="obs-pet" type="checkbox" checked /> His pet</label>
+          <label>Size <select id="obs-size"><option value="3">Small</option><option value="5" selected>Medium</option><option value="8">Large</option></select></label>
+          <label>Port <input type="number" id="obs-port" min="1024" max="65535" step="1" /></label>
+        </div>
+        <p class="hint small" id="obs-status"></p>
       </div>
 
       <div class="set-group" id="st-where">
@@ -1112,7 +1179,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
             <div class="lp-np-fmt" id="lp-np-fmt"></div>
             <div class="lp-np-plays" id="lp-np-plays"></div>
             <div class="lp-np-djrow"><div class="lp-np-dj hidden" id="lp-np-dj"></div><span class="lp-np-vers"><button type="button" class="lp-np-alt lp-np-orig hidden" id="lp-np-orig">Original<span class="lp-v"> version</span></button><button type="button" class="lp-np-alt hidden" id="lp-np-alt" aria-haspopup="menu" aria-expanded="false"></button></span></div>
-            <!-- Lyrics, Related (related-ui.js) and Comments (comments-ui.js): drop-downs, as in Audio Tools -->
+            <!-- Lyrics, Related (related-ui.js), Samples (samples-ui.js) and Comments (comments-ui.js): drop-downs, as in Audio Tools -->
             <div class="lp-secs" id="lp-secs">
               <details class="ed-tool lp-sec" id="lp-sec-lyrics" open>
                 <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Lyrics</span><span class="ak-sub" id="lp-lyr-src"></span></summary>
@@ -1121,6 +1188,10 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
               <details class="ed-tool lp-sec" id="lp-sec-related">
                 <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Related</span><span class="ak-sub" id="lp-rel-sub">From YouTube Music</span></summary>
                 <div class="lp-related" id="lp-related"></div>
+              </details>
+              <details class="ed-tool lp-sec" id="lp-sec-samples">
+                <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Samples</span><span class="ak-sub" id="lp-smp-sub">From MusicBrainz</span></summary>
+                <div class="lp-samples" id="lp-samples"></div>
               </details>
               <details class="ed-tool lp-sec" id="lp-sec-comments">
                 <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Comments</span><span class="ak-sub" id="lp-com-sub">SoundCloud · YouTube</span></summary>
@@ -1184,6 +1255,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
       <div class="lp-time"><span id="lp-t0">0:00</span><span class="lp-wave"><canvas id="lp-wave" aria-hidden="true"></canvas><input type="range" id="lp-seek" min="0" max="1000" value="0" aria-label="Position" /></span><span id="lp-t1">0:00</span></div>
     </div>
     <div class="lp-bar-right">
+      <button type="button" class="lp-ico" id="lp-vis" aria-label="Visualizer" aria-pressed="false" title="Visualizer (V)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z"/><path d="M6 16v-3M9 16V9M12 16v-5M15 16V7M18 16v-4"/></svg></button>
       <button type="button" class="lp-ico lp-dj" id="lp-dj" aria-label="DJ mode" aria-pressed="false" aria-expanded="false" title="DJ mode (D): long crossfades in time and in key"><span aria-hidden="true">DJ</span></button>
       <button type="button" class="lp-ico hidden" id="lp-plug" aria-label="Plug-ins" title="Plug-ins" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></svg></button>
       <button type="button" class="lp-ico" id="lp-lyr" aria-label="Full-screen lyrics" title="Full-screen lyrics (F)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 10h16M4 14h9M4 18h13"/></svg></button>
@@ -1258,6 +1330,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="player-mode.js"></script>
   <script src="discovery-ui.js"></script>
   <script src="genre-mix.js"></script>
+  <script src="upcoming-ui.js"></script>
   <script src="nabbit-home.js"></script>
   <script src="hopped-ui.js"></script>
   <script src="charts-ui.js"></script>
@@ -1272,6 +1345,8 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="oneko.js"></script>
   <script src="lyrics-full.js"></script>
   <script src="related-ui.js"></script>
+  <script src="samples-ui.js"></script>
+  <script src="cover-finder.js"></script>
   <script src="alt-versions.js"></script>
   <script src="comments-ui.js"></script>
   <script src="nabbit-talk.js"></script>
@@ -1281,8 +1356,18 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="home-ui.js"></script>
   <script src="../dance-style.js"></script>
   <script src="nabbit-pet.js"></script>
+  <script src="pets-data.js"></script>
+  <script src="nabbit-buddy.js"></script>
+  <script src="badge-dance.js"></script>
+  <script src="nabbit-badge.js"></script>
+  <script src="xp-ui.js"></script>
   <script src="limiter-dsp.js"></script>
   <script src="player-fx.js"></script>
+  <script src="visualizer-core.js"></script>
+  <script src="visualizer.js"></script>
+  <!-- The visualizers (each registers itself with window.Visualizer) -->
+  <script src="visualizers/milkdrop.js"></script>
+  <script src="visualizers/nation.js"></script>
   <script src="../drop-detect.js"></script>
   <script src="drop-throw.js"></script>
   <script src="lastfm-ui.js"></script>

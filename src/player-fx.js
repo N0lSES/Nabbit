@@ -72,6 +72,7 @@
   let ctx = null, src = null, node = null, out = null, analyser = null, starting = null, failed = '', limNode = null;
   let beatAn = null, beatBuf = null, beatPrev = null; // the low end, unsmoothed, for Nabbit's dancing
   let meterL = null, meterR = null, scopeL = null, scopeR = null;
+  let visTap = null; // the sound before the volume, for the visualizers (src/visualizer.js)
   const SCOPE_N = 8192;
   let volume = (Number(($('lp-vol') || {}).value || 80) / 100) ** 2; // the play bar's volume (0 … 1, already curved)
   const stats = { sent: 0, back: 0, late: 0, peak: 0 }; // what's going through the plugins (shown in their section)
@@ -274,6 +275,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
         beatAn = c.createAnalyser();
         beatAn.fftSize = 2048;
         beatAn.smoothingTimeConstant = 0;
+        visTap = c.createGain();
         out.connect(c.destination);
         // The output, after the volume, left and right: the volume meter and the oscilloscope.
         const split = c.createChannelSplitter(2);
@@ -351,6 +353,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     last.connect(limNode || out);
     last.connect(analyser);
     if (beatAn) last.connect(beatAn);
+    if (visTap) last.connect(visTap);
   }
   // The settings, to the worklet.
   function tell() {
@@ -416,6 +419,10 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       for (let i = 0; i < this._rBuf.length; i++) e += this._rBuf[i] * this._rBuf[i];
       return Math.sqrt(e / this._rBuf.length);
     },
+    /** The sound as it leaves the effects, before the volume (for the visualizers to listen to): { ctx, node }, or null. */
+    get tap() { return ctx && visTap ? { ctx, node: visTap } : null; },
+    /** Whether a song is playing now. */
+    get playing() { return playingNow(); },
     /** The chain's way in, for another sound to play through it (effects, volume, meters): { ctx, node }, or null. */
     get input() { return ctx && src ? { ctx, node: src } : null; },
     /** Another sound (the vinyl) starting (true) or stopping (false) through the chain. */

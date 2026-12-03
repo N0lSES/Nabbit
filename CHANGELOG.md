@@ -2,6 +2,43 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.3.9
+
+### 🌌 Visualizers
+- **A visualizer on the play bar** (or press **V**): the whole window drawn to the music, with the play bar along the bottom
+- **MilkDrop:** the classic Winamp presets, every pack, played by Butterchurn, with a searchable preset list. N / Shift+N to change, or let them change by themselves on big beats. Your edits to a preset are kept
+- **Nation Style:** the round logo with waves bursting out of it to the music, a moving backdrop, particles, shake with motion blur, and Nabbit's head or any picture as the logo
+- **Parameters, Tuning and Response panels:** change everything live; Response sets which sounds (kicks, bass, a range of Hz) drive which effects
+- **Presets:** save your settings and switch between them from the top bar
+- The speed slider, Effects and DJ panels all work over the visualizer and full-screen lyrics
+
+### 🐰 Levels, loot crates and pets
+- **XP and levels** (Settings → Nabbit): earned by listening, using the Toolbox, coming back each day and milestones
+- **Every level brings a loot crate** that unlocks a cosmetic or a **pet** you don't have yet. Earned only: nothing can be bought
+- **Pets** follow Nabbit around, each walking, hopping, crawling, floating or flying. Their art is an AI-generated placeholder for now
+- **Discord shows Nabbit dancing** to what you play, in his genre's dance and at the song's tempo, and asleep when you pause
+- **Stream widget** (Settings → Stream widget): your Nabbit as an OBS / Streamlabs browser source, dancing in time with the beat, with his pet and the song's name
+
+### ✨ New
+- **Find a new cover:** right-click a cover or a song → Find a new cover…, from iTunes, Deezer, MusicBrainz, YouTube Music, SoundCloud and Google, or your own picture. It goes into the song, or the whole album and its folder
+- **All of a song's pictures:** back covers, booklets and discs in the file or the album's folder get ◂ ▸ on the cover; double-click for a gallery
+- **Samples:** what the playing song samples and what samples it, from MusicBrainz (under Related)
+- **Coming soon** on Nabbit Home: announced releases from your top artists and the ones you **watch** (Watch in the artist panel), with a notification when one is announced and the day it's out
+- **In-game overlay** (Settings → Playback): a shortcut (Alt+Shift+N) brings the player up over your game, no alt-tab needed
+- **Playlist Sync:** a playlist you made on YouTube Music or SoundCloud keeps up with the songs you add or remove here
+- **Full-screen lyrics** open straight at the line being sung, and the canvas keeps moving behind them
+
+### ⚡ Faster, and less data
+- **Songs fetched ahead:** the next 2 (was 10), downloaded at a limited speed so they never take the whole connection. Both are in Settings → Streaming. With **Data saver** on: the next song only, at 500 KB/s at most
+- Cover loops: the next one made ahead (was 2), and the videos of only 2 more looked up (was 10)
+- YouTube Music lookups are kept, so a song played again doesn't look itself up again
+- The Discord badge is sent only once it settles, not on every tempo change
+- **No more stutter while "Reading tags":** the library is no longer reloaded every 25 songs, files that can't be read aren't read again on every scan, and covers or lyrics saved next to your songs don't start a scan
+
+### 🐛 Fixes
+- The left end of the seek bar can be clicked again
+- Spotify lists show what was read before at once, and update when they're read again
+
 ## 0.3.8
 
 ### 🎵 Batch downloads

@@ -6,6 +6,9 @@
 //   POST /n         { w, h, pal: ['#rrggbb', …], px: base64 (w × h bytes: 0 = empty, k = pal[k - 1]) }
 //                   → { url }   (the same look always gets the same address)
 //   GET  /n/<key>.png           → 512 × 512 PNG, him on a dark square (cached for a year)
+//   POST /a         { w, h, pal, frames: [base64 …] (≤ 24, one palette), delays: [centiseconds] }
+//                   → { url }   (his status badge: dancing to a song, or asleep)
+//   GET  /a/<key>.gif           → 240 × 240 animated GIF, him on a dark square (cached for a year)
 //
 // Storage: a KV namespace bound as LOOKS (wrangler.toml). Only these grids are kept, nothing else.
 
@@ -19,6 +22,9 @@ export default {
     if (req.method === 'POST' && url.pathname === '/n') return save(req, env, url);
     const m = /^\/n\/([0-9a-f]{20})\.png$/.exec(url.pathname);
     if ((req.method === 'GET' || req.method === 'HEAD') && m) return picture(m[1], env, req);
+    if (req.method === 'POST' && url.pathname === '/a') return saveAnim(req, env, url);
+    const a = /^\/a\/([0-9a-f]{20})\.gif$/.exec(url.pathname);
+    if ((req.method === 'GET' || req.method === 'HEAD') && a) return animation(a[1], env, req);
     if (url.pathname === '/') return new Response('Nabbit look server: pictures of Nabbits for Discord statuses.\n', { headers: { 'content-type': 'text/plain' } });
     return new Response('Not found', { status: 404 });
   },
@@ -104,4 +110,92 @@ async function png(w, h, raw) {
   const total = parts.reduce((s, p) => s + p.length, 0), out = new Uint8Array(total);
   let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
   return out;
+}
+
+// ---------- Animated badges (/a) ----------
+/** A posted animation → checked → { w, h, pal, frames: [Uint8Array], delays } or an error message. */
+export function checkAnim(o) {
+  if (!o || typeof o !== 'object' || !Array.isArray(o.frames) || !o.frames.length || o.frames.length > 24) return 'Not an animation.';
+  if (!Array.isArray(o.delays) || o.delays.length !== o.frames.length) return 'Wrong timing.';
+  const frames = [];
+  let head = null;
+  for (const f of o.frames) {
+    const look = checkLook({ w: o.w, h: o.h, pal: o.pal, px: f });
+    if (typeof look === 'string') return look;
+    head = look;
+    frames.push(look.px);
+  }
+  const delays = o.delays.map((d) => Math.max(2, Math.min(500, Math.round(Number(d) || 10))));
+  return { w: head.w, h: head.h, pal: head.pal, frames, delays };
+}
+async function saveAnim(req, env, url) {
+  if (Number(req.headers.get('content-length') || 0) > 90000) return json({ error: 'Too big.' }, 413);
+  let body;
+  try { body = await req.json(); } catch { return json({ error: 'Not JSON.' }, 400); }
+  const an = checkAnim(body);
+  if (typeof an === 'string') return json({ error: an }, 400);
+  const stored = { w: an.w, h: an.h, pal: an.pal, frames: an.frames.map(b64), delays: an.delays };
+  const text = JSON.stringify(stored);
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  const key = [...d.slice(0, 10)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (!(await env.LOOKS.get(`a:${key}`))) await env.LOOKS.put(`a:${key}`, text);
+  return json({ url: `${url.origin}/a/${key}.gif` });
+}
+async function animation(key, env, req) {
+  const cache = caches.default;
+  const hit = await cache.match(req.url);
+  if (hit) return req.method === 'HEAD' ? new Response(null, hit) : hit;
+  const raw = await env.LOOKS.get(`a:${key}`);
+  if (!raw) return new Response('Not found', { status: 404 });
+  const o = JSON.parse(raw);
+  const an = checkAnim({ ...o });
+  if (typeof an === 'string') return new Response('Broken', { status: 500 });
+  const res = new Response(gif(an, 5), { headers: { 'content-type': 'image/gif', 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
+  await cache.put(req.url, res.clone());
+  return req.method === 'HEAD' ? new Response(null, res) : res;
+}
+
+// ---------- GIF89a (the same encoder as the app's badge-gif.js) ----------
+function lzw(indices, minSize) {
+  const clear = 1 << minSize, eoi = clear + 1, out = [];
+  let cur = 0, bits = 0, size = minSize + 1;
+  const put = (code) => { cur |= code << bits; bits += size; while (bits >= 8) { out.push(cur & 255); cur >>>= 8; bits -= 8; } };
+  let dict = new Map(), next = eoi + 1;
+  put(clear);
+  let prefix = indices[0];
+  for (let i = 1; i < indices.length; i++) {
+    const k = indices[i], key = prefix * 4096 + k, hit = dict.get(key);
+    if (hit !== undefined) { prefix = hit; continue; }
+    put(prefix);
+    if (next < 4096) { dict.set(key, next++); if (next > 1 << size && size < 12) size++; } else { put(clear); dict = new Map(); next = eoi + 1; size = minSize + 1; }
+    prefix = k;
+  }
+  put(prefix); put(eoi);
+  if (bits > 0) out.push(cur & 255);
+  const blocks = [];
+  for (let i = 0; i < out.length; i += 255) { const part = out.slice(i, i + 255); blocks.push(part.length); for (const b of part) blocks.push(b); }
+  blocks.push(0);
+  return blocks;
+}
+export function gif({ w, h, pal, frames, delays }, scale = 5) {
+  const cols = [BG, ...pal.map((c) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)])];
+  let bitsPer = 1;
+  while (1 << bitsPer < cols.length) bitsPer++;
+  bitsPer = Math.max(2, bitsPer);
+  const W = w * scale, H = h * scale, bytes = [];
+  const push = (...xs) => { for (const x of xs) bytes.push(x); };
+  const u16 = (n) => [n & 255, (n >> 8) & 255];
+  const ascii = (t) => [...t].map((c) => c.charCodeAt(0));
+  push(...ascii('GIF89a'), ...u16(W), ...u16(H), 0x80 | ((bitsPer - 1) << 4) | (bitsPer - 1), 0, 0);
+  for (let i = 0; i < 1 << bitsPer; i++) push(...(cols[i] || [0, 0, 0]));
+  push(0x21, 0xff, 11, ...ascii('NETSCAPE2.0'), 3, 1, 0, 0, 0);
+  frames.forEach((f, n) => {
+    push(0x21, 0xf9, 4, 0, ...u16(delays[n] || 10), 0, 0, 0x2c, 0, 0, 0, 0, ...u16(W), ...u16(H), 0);
+    const big = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) { const gy = Math.floor(y / scale) * w; for (let x = 0; x < W; x++) big[y * W + x] = f[gy + Math.floor(x / scale)] || 0; }
+    push(bitsPer);
+    for (const b of lzw(big, bitsPer)) bytes.push(b);
+  });
+  bytes.push(0x3b);
+  return Uint8Array.from(bytes);
 }

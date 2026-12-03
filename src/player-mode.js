@@ -339,9 +339,39 @@
   }
   // ---------- Playlists ----------
   const outside = new Map(), outsideAsked = new Set(); // path → track, for songs outside the library
+  // Sync: a playlist made on YouTube Music or SoundCloud too (Convert to…) gets this playlist's changes
+  // there: songs added here are found and added, songs taken off here are taken off (main.js: pl-sync).
+  function plSyncBtn(pl, btn) {
+    const NAMES = { ytmusic: 'YouTube Music', soundcloud: 'SoundCloud' };
+    const b = btn('Sync', async () => {
+      if (b.disabled) return;
+      b.disabled = true;
+      b.dataset.syncing = '1';
+      const was = b.textContent;
+      b.textContent = 'Syncing…';
+      try {
+        const r = await window.api.plSync(pl.id);
+        const say = r.map((x) => x.error ? `${NAMES[x.target]}: ${x.error}` : `${NAMES[x.target]}: ${x.added || x.removed ? [x.added ? `${x.added} added` : '', x.removed ? `${x.removed} taken off` : ''].filter(Boolean).join(', ') : 'already up to date'}${x.missing ? ` (${x.missing} not found there)` : ''}`);
+        toast(say.join(' · '));
+      } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
+      b.disabled = false;
+      delete b.dataset.syncing;
+      b.textContent = was;
+    });
+    b.classList.add('hidden');
+    window.api.plSyncInfo && window.api.plSyncInfo(pl.id).then((list) => {
+      if (!list || !list.length) return;
+      b.classList.remove('hidden');
+      b.textContent = `Sync to ${[...new Set(list.map((x) => NAMES[x.target] || x.target))].join(' & ')}`;
+      b.title = list.map((x) => `${NAMES[x.target]}: “${x.name}”, last synced ${new Date(x.at).toLocaleString()}`).join('\n') + '\nAdds the songs you added here and takes off the ones you took off (songs added there yourself stay).';
+    }).catch(() => {});
+    return b;
+  }
+  if (window.api.onPlSyncProgress) window.api.onPlSyncProgress((d) => { const b = document.querySelector('.lp-pl-bar .lp-txt[data-syncing]'); if (b) b.textContent = d.text; });
   function newPlaylist(items = [], open = true) {
     const pl = PC.newPlaylist(`Playlist ${playlists.length + 1}`, items);
     savePlaylists([...playlists, pl]);
+    if (window.api.xpNote) window.api.xpNote('playlist').catch(() => {});
     if (open) { view = { kind: 'playlist', id: pl.id, artist: null }; render(); requestAnimationFrame(() => renameUi(pl.id)); }
     return pl;
   }
@@ -543,7 +573,7 @@
       btn('Remove its effects', () => { editPlaylist(pl.id, (p) => PC.setFx(p, null)); toast('This playlist plays with your usual effects again'); plFx(); }, 'dim'));
     else bar.append(btn('Save effects for it', () => { if (!window.PlayerFx) return; editPlaylist(pl.id, (p) => PC.setFx(p, window.PlayerFx.snapshot())); toast('This playlist now has its own effects (the ones on now): they switch on while its songs play'); plFx(); }));
     bar.lastChild.title = 'Effects (EQ, stereo, mastering, limiter) just for this playlist: on while its songs play, your usual ones after';
-    bar.append(btn('Rename', () => renameUi(pl.id)), btn('Export M3U8…', async () => { try { const r = await window.api.plExportM3u(pl.id); if (r) toast(`Saved ${r.count} songs as an M3U8 playlist`); } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); } }), btn('Convert to…', () => { if (window.PlaylistConverter) window.PlaylistConverter.open({ playlistId: pl.id }); }), btn('Delete playlist', () => {
+    bar.append(btn('Rename', () => renameUi(pl.id)), btn('Export M3U8…', async () => { try { const r = await window.api.plExportM3u(pl.id); if (r) toast(`Saved ${r.count} songs as an M3U8 playlist`); } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); } }), btn('Convert to…', () => { if (window.PlaylistConverter) window.PlaylistConverter.open({ playlistId: pl.id }); }), plSyncBtn(pl, btn), btn('Delete playlist', () => {
       if (bar.dataset.sure !== '1') { bar.dataset.sure = '1'; bar.lastChild.textContent = 'Click again to delete'; setTimeout(() => { if (bar.isConnected) { bar.dataset.sure = ''; bar.lastChild.textContent = 'Delete playlist'; } }, 3000); return; }
       view = { kind: 'all', artist: null };
       if (pl.cover) window.api.plCoverClear(pl.id);
@@ -649,6 +679,7 @@
     }
     sep();
     if (!t.stream && t.path && window.TagEditor && tracks.some((x) => x.path === t.path)) item('Edit details…', () => window.TagEditor.open([t.path]));
+    if (!t.stream && t.path && window.CoverFinder && tracks.some((x) => x.path === t.path)) item('Find a new cover…', () => window.CoverFinder.open(t));
     item('Show in folder', () => window.api.showItem(t.path));
     document.body.append(m);
     const r = m.getBoundingClientRect();
@@ -1099,20 +1130,21 @@
     const r = await loopAsk(t).catch(() => null);
     if (current !== t) return;
     loopBusy = false;
-    loop = { forPath: loopKey(t), file: r ? r.file : null };
+    loop = { forPath: loopKey(t), file: r ? r.file : null, still: !!(r && r.still) };
     paintVideo();
-    // The next two songs' loops are made now (one after the other), so they're ready when those start;
-    // the videos of the ten after them are looked up, so jumping ahead needs only the clip.
+    // The next song's loop is made now, so it's ready when it starts; the videos of the two after it are
+    // looked up (a few KB), so jumping ahead needs only the clip. (Was the next two and ten more: a lot
+    // of video for songs you may skip.)
     // Not straight away, and one at a time with a breather between: the song that just started (and
     // its own loop showing up) comes first, so the work ahead never makes it stutter.
     const nap = (ms) => new Promise((r) => setTimeout(r, ms));
     (async () => {
       await nap(6000);
-      for (let k = 1; k <= 12; k++) {
+      for (let k = 1; k <= 3; k++) {
         if (current !== t) return;
         const nx = queue[qi + k];
         // A streamed song waits for its details (its own artist), found when it's fetched ahead.
-        if (nx && nx.playable && nx.title && (!nx.stream || nx.detailsIn)) { await loopAsk(nx, k > 2).catch(() => {}); await nap(k > 2 ? 1500 : 800); }
+        if (nx && nx.playable && nx.title && (!nx.stream || nx.detailsIn)) { await loopAsk(nx, k > 1).catch(() => {}); await nap(k > 1 ? 1500 : 800); }
       }
     })();
   }
@@ -1120,6 +1152,7 @@
     const cov = $('lp-cover');
     const has = !!(loopOn && loop && current && loop.forPath === loopKey(current) && loop.file && !cov.classList.contains('video') && !cov.classList.contains('ytsync'));
     cov.classList.toggle('loop', has);
+    cov.classList.toggle('loop-still', !!(has && loop.still)); // the loop is just a still (the cover): no small cover beside the title
     $('lp-now').classList.toggle('looping', has);
     if (has) fitLoop();
     if (has) {
@@ -1270,24 +1303,68 @@
   });
   $('lp-np-thumb').addEventListener('dblclick', () => showFullCover());
   $('lp-np-thumb').title = 'Double-click for the cover at full size';
+  // Full size. With several pictures (see loadPics) it's a gallery: ◂ ▸ or the arrow keys, a strip of
+  // them all below, and each one's type, description and size.
   async function showFullCover() {
     if (!current || document.querySelector('.lp-lightbox')) return;
-    const url = current.stream ? current.art || current.thumbnail : await window.api.libCover(current.path, 'full').catch(() => null);
-    if (!url) return;
+    const t = current, list = !t.stream && pics.path === t.path && pics.list.length > 1 ? pics.list : null;
     const box = el('div', 'lp-lightbox');
     box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', 'Cover at full size');
+    box.setAttribute('aria-label', list ? 'The song\'s pictures' : 'Cover at full size');
     const img = el('img');
-    img.src = url;
-    img.alt = current.album || current.title;
-    const cap = el('div', 'lp-lb-cap', [current.album, current.albumArtist || current.artist].filter(Boolean).join(' · '));
-    img.addEventListener('load', () => { cap.textContent += ` · ${img.naturalWidth} × ${img.naturalHeight}`; });
-    box.append(img, cap);
+    img.alt = t.album || t.title;
+    const cap = el('div', 'lp-lb-cap');
+    const base = [t.album, t.albumArtist || t.artist].filter(Boolean).join(' · ');
+    let at = list ? pics.i : 0, seq = 0;
+    const strip = list ? el('div', 'lp-lb-strip') : null;
+    async function show(i) {
+      if (list) at = ((i % list.length) + list.length) % list.length;
+      const my = ++seq, x = list ? list[at] : null;
+      const url = x ? await picUrl(t.path, x.ref, 'full') : t.stream ? t.art || t.thumbnail : await window.api.libCover(t.path, 'full').catch(() => null);
+      if (my !== seq) return;
+      if (!url) { if (!list) close(); return; }
+      img.src = url;
+      cap.replaceChildren();
+      if (x) {
+        cap.append(el('b', 'lp-lb-type', `${at + 1} / ${list.length} · ${x.type}`));
+        if (x.desc) cap.append(el('span', 'lp-lb-desc', x.desc));
+      }
+      const meta = el('span', '', base);
+      cap.append(meta);
+      img.onload = () => { if (my === seq) meta.textContent = [base, `${img.naturalWidth} × ${img.naturalHeight}`].filter(Boolean).join(' · '); };
+      if (strip) for (const [k, b] of [...strip.children].entries()) { b.classList.toggle('on', k === at); if (k === at) b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    }
     const close = () => { box.remove(); document.removeEventListener('keydown', onKey, true); };
-    const onKey = (k) => { if (k.key === 'Escape') { k.stopPropagation(); close(); } };
+    const onKey = (k) => {
+      if (k.key === 'Escape') { k.stopPropagation(); close(); }
+      else if (list && (k.key === 'ArrowLeft' || k.key === 'ArrowRight')) { k.preventDefault(); k.stopPropagation(); show(at + (k.key === 'ArrowLeft' ? -1 : 1)); }
+    };
     box.addEventListener('click', close);
     document.addEventListener('keydown', onKey, true);
+    box.append(img, cap);
+    if (list) {
+      img.addEventListener('click', (e) => { e.stopPropagation(); show(at + 1); });
+      img.style.cursor = 'pointer';
+      const arrow = (cls, label, d, step) => {
+        const x = el('button', `lp-lb-nav ${cls}`);
+        x.type = 'button'; x.title = label; x.setAttribute('aria-label', label);
+        x.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+        x.addEventListener('click', (e) => { e.stopPropagation(); show(at + step); });
+        return x;
+      };
+      box.append(arrow('prev', 'Previous picture', 'M15 5l-7 7 7 7', -1), arrow('next', 'Next picture', 'M9 5l7 7-7 7', 1));
+      for (const [k, x] of list.entries()) {
+        const b = el('button', 'lp-lb-th');
+        b.type = 'button';
+        b.title = `${x.type}${x.desc ? ` · ${x.desc}` : ''}`;
+        b.addEventListener('click', (e) => { e.stopPropagation(); show(k); });
+        picUrl(t.path, x.ref, 120).then((u) => { if (u) b.style.backgroundImage = `url("${u}")`; });
+        strip.append(b);
+      }
+      box.append(strip);
+    }
     document.body.append(box);
+    show(at);
   }
   // Double-click the video: full screen.
   for (const m of mediaEls) m.addEventListener('dblclick', () => { if (document.fullscreenElement) document.exitFullscreen(); else m.requestFullscreen().catch(() => {}); });
@@ -2199,8 +2276,8 @@
     }
     return null;
   }
-  window.api.settingsGet().then((st) => { playDownload = st.playDownload !== false; }).catch(() => {});
-  if (window.api.onSettings) window.api.onSettings((st) => { if ('playDownload' in st) playDownload = st.playDownload !== false; if ('preferLocal' in st) preferLocal = st.preferLocal !== false; rgSettings(st); });
+  window.api.settingsGet().then((st) => { playDownload = st.playDownload !== false; if (Number.isFinite(st.aheadSongs)) AHEAD = st.aheadSongs; }).catch(() => {});
+  if (window.api.onSettings) window.api.onSettings((st) => { if ('playDownload' in st) playDownload = st.playDownload !== false; if (Number.isFinite(st.aheadSongs)) AHEAD = st.aheadSongs; if ('preferLocal' in st) preferLocal = st.preferLocal !== false; rgSettings(st); });
   // ---------- ReplayGain (Settings → Player: Even out loudness; off by default) ----------
   // Each song brought to the same loudness (its tags, else measured once by main.js), on the player that
   // plays it. Off: no change at all.
@@ -2347,12 +2424,15 @@
   // The next 10 songs from the Music Downloader are fetched ahead, one after another (downloaded whole,
   // or saved to the cache), each with its details and picture; the next one first. Songs that leave
   // those 10 (the queue changed) lose their temporary files.
-  const AHEAD = 10;
+  // (Settings → Streaming → Fetch ahead: 2 by default; each one is a whole song downloaded)
+  let AHEAD = 2;
   let aheadGen = 0;
   function prefetchNext() {
     clearTimeout(prefetchTimer);
     const gen = ++aheadGen;
-    const list = queue.slice(qi + 1, qi + 1 + AHEAD).filter((t) => t && t.stream && t.url);
+    // (Data saver: the next song only)
+    const n = window.NabbitLite && window.NabbitLite.dataSaver ? Math.min(AHEAD, 1) : AHEAD;
+    const list = queue.slice(qi + 1, qi + 1 + n).filter((t) => t && t.stream && t.url);
     if (window.api.streamKeepAhead) window.api.streamKeepAhead(list.map((t) => t.url)).catch(() => {});
     if (!list.length) return;
     prefetchTimer = setTimeout(async () => {
@@ -2770,6 +2850,20 @@
   }
   // Speed is kept between runs (on / off and the slider; a DJ key shift too, as it's on the slider).
   const SPEED_KEY = 'nabbit.lpSpeed';
+  // Full-screen lyrics and the visualizer (the play bar moved into them, .in-fsl): the speed slider goes
+  // onto the play bar, before its buttons (the Now playing panel it lives in isn't shown there), and back.
+  {
+    const bar = $('lp-bar'), sp = document.querySelector('#lp-now .lp-speed');
+    if (bar && sp) {
+      const home = { parent: sp.parentElement, next: sp.nextSibling };
+      const place = () => {
+        const inFs = bar.classList.contains('in-fsl');
+        if (inFs && sp.parentElement !== bar) { bar.insertBefore(sp, bar.querySelector('.lp-bar-right')); sp.classList.add('in-bar'); }
+        else if (!inFs && sp.parentElement === bar) { home.parent.insertBefore(sp, home.next); sp.classList.remove('in-bar'); }
+      };
+      new MutationObserver(place).observe(bar, { attributes: true, attributeFilter: ['class'] });
+    }
+  }
   const saveSpeed = () => { try { localStorage.setItem(SPEED_KEY, JSON.stringify({ on: $('lp-speed-on').checked, v: Number($('lp-speed').value), dj: djSpeedOn })); } catch { /* none */ } };
   try {
     const sv = JSON.parse(localStorage.getItem(SPEED_KEY) || 'null');
@@ -2948,6 +3042,7 @@
       $('lp-upnext').textContent = '';
       for (const id of ['lp-cover', 'lp-bar-art', 'lp-np-thumb']) { $(id).style.backgroundImage = ''; $(id).classList.remove('pic'); }
       $('lp-cover-t').textContent = '';
+      loadPics(null);
       paintTime();
       return;
     }
@@ -2979,6 +3074,7 @@
       paintPic(box, t);
     }
     paintUpNext();
+    loadPics(t);
     paintTime();
     try { djPaint(); } catch { /* DJ mode isn't set up yet */ }
   }
@@ -3023,6 +3119,16 @@
       if (window.SongLinks) window.SongLinks.menu(current, e.clientX, e.clientY, queue);
     });
   }
+  // The canvas (the loop behind the top of the panel) lets clicks through: right-clicking on it (not on
+  // a control above it) gives the same menu.
+  $('lp-now').addEventListener('contextmenu', (e) => {
+    if (e.defaultPrevented || !current || guest || !$('lp-now').classList.contains('looping')) return;
+    if (e.target.closest('button, input, select, textarea, a, label, .lp-ctx')) return;
+    const r = document.querySelector('#lp-now .lp-loopbg').getBoundingClientRect();
+    if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) return;
+    e.preventDefault();
+    if (window.SongLinks) window.SongLinks.menu(current, e.clientX, e.clientY, queue);
+  });
   $('lp-next-name').setAttribute('role', 'link');
   $('lp-next-name').addEventListener('click', () => { if ($('lp-next-name').classList.contains('go')) goToAlbum(current); });
   $('lp-next-name').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && $('lp-next-name').classList.contains('go')) { e.preventDefault(); goToAlbum(current); } });
@@ -3053,6 +3159,73 @@
   // A song's picture: your file's cover, or the site's thumbnail.
   // A streamed song: its picture kept on this PC once it's whole (offline too), else the site's.
   const picOf = (t) => (t.stream ? Promise.resolve(t.art || t.thumbnail || null) : coverOf(t.path));
+  // ---------- A song's other pictures ----------
+  // Your files can hold several (front and back cover, booklet pages, the disc, the artist … each
+  // with a type and maybe a description), and the album folder can have more images. With more than
+  // one, the cover gets ◂ ▸ and a "2 / 4 · Back Cover" label; double-click opens them all, big.
+  let pics = { path: null, list: [], i: 0 };
+  const picUrls = new Map(); // path|ref|size → data URL (this session)
+  // A new cover (src/cover-finder.js): every cached cover goes (a folder's cover.jpg changes the
+  // album's other songs too), and what's showing is painted again.
+  if (window.api.onCoverChanged) window.api.onCoverChanged(() => {
+    covers.clear(); thumbs.clear(); picUrls.clear();
+    pics = { path: null, list: [], i: 0 };
+    for (const b of document.querySelectorAll('#lp-list [data-path]')) { b.style.backgroundImage = ''; b.classList.remove('pic'); paintCover(b, b.dataset.path); }
+    if (current) paintNow();
+  });
+  async function picUrl(p, ref, size) {
+    const k = `${p}|${ref}|${size}`;
+    if (!picUrls.has(k)) { picUrls.set(k, window.api.libPicture(p, ref, size).catch(() => null)); if (picUrls.size > 200) picUrls.delete(picUrls.keys().next().value); }
+    return picUrls.get(k);
+  }
+  async function loadPics(t) {
+    if (!t || t.stream || !window.api.libPictures) { pics = { path: null, list: [], i: 0 }; paintPics(); return; }
+    if (pics.path === t.path) { paintPics(); return; }
+    pics = { path: t.path, list: [], i: 0 };
+    $('lp-cover').classList.remove('alt-pic');
+    paintPics();
+    const list = await window.api.libPictures(t.path).catch(() => []);
+    if (!current || current.path !== t.path) return;
+    pics = { path: t.path, list: Array.isArray(list) ? list : [], i: 0 };
+    paintPics();
+  }
+  function picLabel(x, i, n) { return `${i + 1} / ${n} · ${x.type}`; }
+  function paintPics() {
+    const cov = $('lp-cover');
+    let ui = cov.querySelector('.lp-pics');
+    const n = pics.list.length;
+    if (n < 2) { if (ui) ui.remove(); cov.classList.remove('alt-pic'); return; }
+    if (!ui) {
+      ui = el('div', 'lp-pics');
+      const b = (cls, label, d) => { const x = el('button', `lp-pics-b ${cls}`); x.type = 'button'; x.title = label; x.setAttribute('aria-label', label); x.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`; return x; };
+      const prev = b('prev', 'Previous picture', 'M15 5l-7 7 7 7'), next = b('next', 'Next picture', 'M9 5l7 7-7 7');
+      prev.addEventListener('click', (e) => { e.stopPropagation(); showPic(pics.i - 1); });
+      next.addEventListener('click', (e) => { e.stopPropagation(); showPic(pics.i + 1); });
+      for (const x of [prev, next]) x.addEventListener('dblclick', (e) => e.stopPropagation());
+      const tag = el('button', 'lp-pics-tag');
+      tag.type = 'button';
+      tag.title = 'See them all, big';
+      tag.addEventListener('click', (e) => { e.stopPropagation(); showFullCover(); });
+      ui.append(prev, next, tag);
+      cov.append(ui);
+    }
+    const x = pics.list[pics.i];
+    const tag = ui.querySelector('.lp-pics-tag');
+    tag.textContent = picLabel(x, pics.i, n);
+    tag.title = `${x.desc ? `${x.desc}\n` : ''}See them all, big`;
+  }
+  async function showPic(i) {
+    const n = pics.list.length;
+    if (n < 2 || !current) return;
+    pics.i = ((i % n) + n) % n;
+    paintPics();
+    const cov = $('lp-cover'), want = pics.i, p = pics.path;
+    if (want === 0) { cov.classList.remove('alt-pic'); paintPic(cov, current); return; }
+    const url = await picUrl(p, pics.list[want].ref, 600);
+    if (pics.path !== p || pics.i !== want) return;
+    if (url) { cov.style.backgroundImage = `url("${url}")`; cov.classList.add('pic', 'alt-pic'); }
+  }
+
   async function paintPic(box, t) {
     const url = await picOf(t);
     if (url) { box.style.backgroundImage = `url("${url}")`; box.classList.add('pic'); }
@@ -3195,6 +3368,9 @@
     toToolbox() { if (mode !== 'toolbox') setMode('toolbox'); },
     /** The streamed song playing (null for your own files). */
     get nowPlaying() { return current && current.stream ? current : null; },
+    /** The song playing (yours or streamed), or null; and its cover (a data: or https: URL, or null). */
+    get current() { return current || null; },
+    cover: (t) => (t ? picOf(t) : Promise.resolve(null)),
     /** Pauses the music (another tool is about to play something). */
     pause() { if (!audio.paused) audio.pause(); },
     /** Another tool playing through the play bar (Mastering): g = { title, sub, wave (PC.waveShape),

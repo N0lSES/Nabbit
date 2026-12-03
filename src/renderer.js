@@ -2009,8 +2009,12 @@ function showSettings(st) {
   $('st-shell').checked = st.shellMenu;
   renderWhere(st);
   renderDiscord(st);
+  renderObs(st);
+  renderOverlay(st);
   $('st-hw').value = st.hwAccel;
   $('st-sq').value = st.streamQuality || 'normal';
+  $('st-ahead').value = String(st.aheadSongs ?? 2);
+  $('st-bglimit').value = String(st.bgLimitKB ?? 1000);
   $('st-pd').checked = st.playDownload !== false;
   $('st-albumtracks').checked = st.preferAlbumTracks !== false;
   $('st-dl-one').checked = st.downloadOneAtATime !== false;
@@ -2087,6 +2091,8 @@ $('st-ytm').onchange = (e) => { saveSetting({ ytmCompare: e.target.checked }, e.
 $('st-shell').onchange = (e) => saveSetting({ shellMenu: e.target.checked }, e.target);
 $('st-hw').onchange = (e) => saveSetting({ hwAccel: e.target.value });
 $('st-sq').onchange = (e) => saveSetting({ streamQuality: e.target.value });
+$('st-ahead').onchange = (e) => saveSetting({ aheadSongs: Number(e.target.value) });
+$('st-bglimit').onchange = (e) => saveSetting({ bgLimitKB: Number(e.target.value) });
 $('st-pd').onchange = (e) => saveSetting({ playDownload: e.target.checked });
 $('st-albumtracks').onchange = (e) => saveSetting({ preferAlbumTracks: e.target.checked }, e.target);
 $('st-dl-one').onchange = (e) => saveSetting({ downloadOneAtATime: e.target.checked }, e.target);
@@ -2161,6 +2167,51 @@ async function pickSaveRoot() {
 }
 $('st-root-pick').onclick = pickSaveRoot;
 $('st-root').onclick = pickSaveRoot;
+// Settings → In-game overlay (main.js: overlayRegister): on or off, and its shortcut (click the box, press the keys).
+function renderOverlay(st) {
+  $('ov-on').checked = !!st.overlayOn;
+  $('ov-row').classList.toggle('hidden', !st.overlayOn);
+  if (document.activeElement !== $('ov-key')) $('ov-key').value = st.overlayKey || 'Alt+Shift+N';
+  $('ov-status').textContent = !st.overlayOn ? '' : st.overlayError || `Press ${st.overlayKey} in a game to bring it up.`;
+}
+$('ov-on').addEventListener('change', (e) => saveSetting({ overlayOn: e.target.checked }, e.target));
+$('ov-reset').onclick = () => saveSetting({ overlayKey: 'Alt+Shift+N' });
+$('ov-key').addEventListener('focus', () => { $('ov-key').value = 'Press the keys…'; });
+$('ov-key').addEventListener('blur', () => window.api.settingsGet().then(renderOverlay).catch(() => {}));
+$('ov-key').addEventListener('keydown', (e) => {
+  e.preventDefault();
+  if (e.key === 'Escape') { $('ov-key').blur(); return; }
+  const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super'].filter(Boolean);
+  const k = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : /^F\d{1,2}$/.test(e.code) ? e.code : { Space: 'Space', Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' }[e.code];
+  if (!k) { $('ov-key').value = [...mods, '…'].join('+'); return; }
+  if (!mods.length && !/^F\d/.test(k)) { $('ov-key').value = 'Add Ctrl, Alt or Shift'; return; }
+  $('ov-key').value = [...mods, k].join('+');
+  saveSetting({ overlayKey: $('ov-key').value });
+  $('ov-key').blur();
+});
+// Settings → Stream widget (main.js: obsStart; stream-widget.html): its address, with your choices in it.
+function obsUrl(st) {
+  const q = new URLSearchParams();
+  if (!$('obs-song').checked) q.set('song', '0');
+  if (!$('obs-pet').checked) q.set('pet', '0');
+  if ($('obs-size').value !== '5') q.set('size', $('obs-size').value);
+  return `http://127.0.0.1:${st.obsPort}/widget${q.toString() ? `?${q}` : ''}`;
+}
+let obsSt = null;
+function renderObs(st) {
+  obsSt = st;
+  $('obs-on').checked = !!st.obsWidget;
+  $('obs-row').classList.toggle('hidden', !st.obsWidget);
+  $('obs-opts').classList.toggle('hidden', !st.obsWidget);
+  if (document.activeElement !== $('obs-port')) $('obs-port').value = st.obsPort;
+  $('obs-url').value = obsUrl(st);
+  $('obs-status').textContent = !st.obsWidget ? '' : st.obsError ? st.obsError : st.obsRunning ? 'In OBS: Sources → + → Browser, paste the address, width 600 and height 300 (or as you like). Leave the background see-through.' : 'Starting…';
+}
+$('obs-on').addEventListener('change', (e) => saveSetting({ obsWidget: e.target.checked }, e.target));
+$('obs-port').addEventListener('change', (e) => saveSetting({ obsPort: Number(e.target.value) }, e.target));
+for (const id of ['obs-song', 'obs-pet', 'obs-size']) $(id).addEventListener('change', () => { if (obsSt) $('obs-url').value = obsUrl(obsSt); });
+$('obs-copy').onclick = () => { navigator.clipboard.writeText($('obs-url').value).then(() => { $('obs-copy').textContent = 'Copied'; setTimeout(() => { $('obs-copy').textContent = 'Copy'; }, 1500); }).catch(() => {}); };
+$('obs-open').onclick = () => window.api.openExternal($('obs-url').value);
 // Settings → Discord (main.js, discord-rpc.js).
 function renderDiscord(st) {
   const seg = (id, v) => { for (const b of document.querySelectorAll(`#${id} .seg`)) { const on = b.dataset.v === v; b.classList.toggle('active', on); b.setAttribute('aria-checked', String(on)); } };

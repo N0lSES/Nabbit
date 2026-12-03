@@ -8,6 +8,9 @@
 // His scarf is the accent colour (Settings → Appearance), and so is the logo's: both follow it.
 (() => {
   // The accent colour, and a darker shade of it for the scarf's fold.
+  // Canvases whose pixels are read back (his pixel art is made by reading them): kept in memory, not
+  // on the graphics card, so reading them doesn't stall drawing (Chrome's "multiple readback" warning).
+  const RF = { willReadFrequently: true };
   function accent() {
     const v = getComputedStyle(document.documentElement).getPropertyValue('--red').trim() || '#ff2a1f';
     const c = document.createElement('canvas').getContext('2d');
@@ -59,7 +62,7 @@
       ['cap', 20 - lx, bc + 1.2, 20 - lx, bc + 5.6, 1.75], ['cap', 20 + lx, bc + 1.2, 20 + lx, bc + 5.6, 1.75],
       ['cir', 11.4, bc - 0.4 + hy + hyL, 2.1], ['cir', 28.6, bc - 0.4 + hy, 2.1], // the hands, floating: no arms
     );
-    const mk = () => { const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'); g.setTransform(px * k, 0, 0, px * k, (20 - 20 * k) * px, oy * px); return [c, g]; };
+    const mk = () => { const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d', RF); g.setTransform(px * k, 0, 0, px * k, (20 - 20 * k) * px, oy * px); return [c, g]; };
     const shape = (g, grow) => {
       for (const p of parts) {
         g.beginPath();
@@ -75,7 +78,7 @@
     const pixelate = (cut = 100) => {
       const n = Math.round(N / pix), o = document.createElement('canvas');
       o.width = o.height = n;
-      const og = o.getContext('2d');
+      const og = o.getContext('2d', RF);
       og.imageSmoothingEnabled = true; og.imageSmoothingQuality = 'high';
       og.drawImage(out, 0, 0, n, n);
       const d = og.getImageData(0, 0, n, n), a = d.data;
@@ -93,7 +96,7 @@
       shape(g, 0);
       const n = Math.round(N / PIX), sm = document.createElement('canvas');
       sm.width = sm.height = n;
-      const sg = sm.getContext('2d');
+      const sg = sm.getContext('2d', RF);
       sg.imageSmoothingQuality = 'high';
       sg.drawImage(out, 0, 0, n, n);
       const src = sg.getImageData(0, 0, n, n).data, inside = new Uint8Array(n * n);
@@ -152,7 +155,8 @@
     f.drawImage(mc, 0, 0);
     g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(fc, 0, 0);
     g.setTransform(px * k, 0, 0, px * k, (20 - 20 * k) * px, oy * px);
-    // The eyes: rings (a line when blinking).
+    // The eyes: white inside (so they show whatever his fur colour), then the rings (a line when blinking).
+    if (!blink) { g.fillStyle = rgb(PAPER); for (const [ex, ey] of eyesAt(hc)) { g.beginPath(); g.arc(ex, ey, 2.65, 0, Math.PI * 2); g.fill(); } }
     g.strokeStyle = rgb(col.line); g.lineWidth = 1.05; g.lineCap = 'round';
     for (const [ex, ey] of eyesAt(hc)) {
       g.beginPath();
@@ -169,7 +173,7 @@
     // Singing: a mouth under his eyes, put on as whole pixels (drawn smooth, so small, it would blur
     // away): open ("Ahh", "Nah"), round ("Noo") or wide ("Mi").
     if (mouth && pix === PIX) {
-      const og = o.getContext('2d');
+      const og = o.getContext('2d', RF);
       og.fillStyle = rgb(col.line);
       const cx = Math.round(20 - 20 * k + 21.1 * k), cy = Math.round(oy + (hc + 5.2) * k);
       const dots = mouth === 'o' ? [[0, 0], [1, 0], [0, 1], [1, 1]]
@@ -263,7 +267,7 @@
         await im.decode();
         const cv = document.createElement('canvas');
         cv.width = cv.height = 40;
-        const g = cv.getContext('2d');
+        const g = cv.getContext('2d', RF);
         g.drawImage(im, 0, 0, 40, 40);
         const px = g.getImageData(0, 0, 40, 40);
         BUILT.set(id, { name: id, slot: slotOf(px), layer: 'front', dye: true, unlocked: true, px, base: baseGrey(px) });
@@ -288,7 +292,7 @@
         if (im.naturalWidth !== 40 || im.naturalHeight !== 40) { console.warn(`Nabbit cosmetic ${c.name}: ${im.naturalWidth} × ${im.naturalHeight}, needs 40 × 40`); continue; }
         const cv = document.createElement('canvas');
         cv.width = cv.height = 40;
-        const g = cv.getContext('2d');
+        const g = cv.getContext('2d', RF);
         g.drawImage(im, 0, 0);
         const px = g.getImageData(0, 0, 40, 40);
         next.set(c.id, { ...c, slot: c.slot || slotOf(px), px, base: baseGrey(px) });
@@ -495,12 +499,61 @@
     const c = art({}, 4, COL, wearing());
     const out = document.createElement('canvas');
     out.width = out.height = 512;
-    const g = out.getContext('2d');
+    const g = out.getContext('2d', RF);
     g.fillStyle = '#141218';
     g.fillRect(0, 0, 512, 512);
     g.imageSmoothingEnabled = false;
     g.drawImage(c, 26, 26, 460, 460);
     window.api.discordLook({ png: out.toDataURL('image/png'), colour, grid: gridOf(c) });
+  }
+  // ---------- His status badge (Discord, the stream widget: nabbit-badge.js, badge-dance.js) ----------
+  // The poses he loops through, as he looks now (40 × 40 each), and asleep (eyes shut, sunk down).
+  let badgeKey = '', badgeC = null;
+  function badgePoseCanvases() {
+    const k = `${painted}#${paintN}`;
+    if (k !== badgeKey || !badgeC) {
+      badgeKey = k;
+      const wr = wearing();
+      badgeC = {
+        stand: art({}, 4, COL, wr), nod: art({ hd: 2.4, hy: 0.8 }, 4, COL, wr), step: art({ hd: 2.4, hy: 0.8, hyL: -1.8, legs: 'together' }, 4, COL, wr),
+        sleep: art({ blink: true, hd: 2.2, hy: 1.4, by: 0.6, legs: 'together' }, 4, COL, wr),
+      };
+    }
+    return badgeC;
+  }
+  // A Z (4 × 4), for asleep.
+  const ZED = [[0, 0], [1, 0], [2, 0], [3, 0], [2, 1], [1, 2], [0, 3], [1, 3], [2, 3], [3, 3]];
+  // frames: [{ key, rot, up, flip, z }] → { w: 48, h: 48, pal, frames: [base64 w × h] } (one palette for
+  // all of them, 16 colours at most: what the look server takes).
+  function badgeGrids(frames) {
+    const P = badgePoseCanvases(), W = 48, n = Math.min(24, frames.length);
+    const sheet = document.createElement('canvas');
+    sheet.width = W; sheet.height = W * n;
+    const g = sheet.getContext('2d', RF);
+    g.imageSmoothingEnabled = false;
+    const [lr, lg, lb] = COL.line;
+    for (let i = 0; i < n; i++) {
+      const f = frames[i], c = P[f.key] || P.stand;
+      g.save();
+      g.beginPath(); g.rect(0, i * W, W, W); g.clip();
+      g.translate(24, i * W + 45 - (f.up || 0));
+      g.rotate(((f.rot || 0) * Math.PI) / 180);
+      if (f.flip) g.scale(-1, 1);
+      g.drawImage(c, -20, -40);
+      g.restore();
+      if (f.z != null) {
+        // Three Zs floating up and to the side, the oldest fading out at the top.
+        g.fillStyle = `rgb(${lr},${lg},${lb})`;
+        for (let k = 0; k < 3; k++) {
+          const t = (f.z + k * 2) % 6;
+          const zx = 33 + t * 1.2, zy = i * W + 18 - t * 3;
+          if (t < 5) for (const [dx, dy] of ZED) g.fillRect(Math.round(zx + dx), Math.round(zy + dy), 1, 1);
+        }
+      }
+    }
+    const grid = gridOf(sheet);
+    const all = atob(grid.px), each = W * W;
+    return { w: W, h: W, pal: grid.pal, frames: Array.from({ length: n }, (_, i) => btoa(all.slice(i * each, (i + 1) * each))) };
   }
   // Him as a small pixel grid (his own pixels: 40 × 40, 16 colours at most), for Nabbit's look server:
   // Discord shows your Nabbit from there when you have no share link. { w, h, pal, px (base64) }.
@@ -534,7 +587,7 @@
     const cv = $id('nb-preview');
     if (!cv || !COL) return;
     const c = art({ blink: false }, 4, COL, wearing());
-    const g = cv.getContext('2d');
+    const g = cv.getContext('2d', RF);
     g.clearRect(0, 0, cv.width, cv.height);
     g.imageSmoothingEnabled = false; // his pixels, sharp
     g.drawImage(c, 0, 0, cv.width, cv.height);
@@ -596,12 +649,21 @@
   }
   loadBuilt(); // the pixel clothes
   loadCosmetics(); // the catalog, once at start
+  addEventListener('nabbit-unlocked', () => loadCosmetics()); // a loot crate opened (xp-ui.js)
   window.NabbitPet = {
     get look() { return { ...look }; }, setLook,
     // His pictures as he looks now (the mini player draws him): { stand, blink, nod, crouch, air } data URLs.
     frames() { paint(); return F.stand ? { stand: F.stand.url, blink: F.blink.url, nod: F.nod.url, crouch: F.crouch.url, air: F.air.url, sing: F.sing_open.url } : null; },
     // Changes whenever his pictures do (the mini player and the paw cursor fetch them again then).
     get lookKey() { return `${painted}#${paintN}`; },
+    // Where he is (his box's top-left, px), which way he faces, what he's doing and where the floor is
+    // (his pet follows him: nabbit-buddy.js).
+    get pos() { return { x, y, face, state, size: SIZE * SCALE, ground: ground() }; },
+    // His status badge (nabbit-badge.js): the dance he's doing
+    // to this song, his poses as pictures, and an animation as pixel grids for a GIF.
+    get danceStyle() { try { return danceStyle(); } catch { return 'groove'; } },
+    badgePoses() { const p = badgePoseCanvases(); return Object.fromEntries(Object.entries(p).map(([k, c]) => [k, c.toDataURL()])); },
+    badgeGrids(frames) { return badgeGrids(frames); },
   };
   // Settings → Appearance sets the accent on the page's root (and the theme can change it).
   new MutationObserver(() => paint()).observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });

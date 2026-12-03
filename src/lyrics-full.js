@@ -29,7 +29,7 @@
     if (!kids.length) lines.append(h('p', 'fsl-l none', 'No lyrics'));
     lines.classList.toggle('plain', !kids.some((p) => p.classList.contains('seek')));
     head();
-    lit();
+    lit(true);
   }
   function head() {
     if (!box) return;
@@ -38,17 +38,23 @@
     const m = /url\(["']?(.*?)["']?\)/.exec(getComputedStyle($('lp-cover')).backgroundImage || '');
     bg.style.backgroundImage = m ? `url("${m[1]}")` : '';
   }
-  function lit() {
+  // jump: straight to the line (opening, new lyrics), not a scroll down from the top.
+  function lit(jump = false) {
     if (!box) return;
-    const i = [...src.children].findIndex((p) => p.classList.contains('on'));
-    if (i === at) return;
+    let i = [...src.children].findIndex((p) => p.classList.contains('on'));
+    // The panel hasn't lit one yet: the line for where the song is.
+    if (i < 0 && jump && window.Player) {
+      const t = window.Player.lyricTime;
+      [...src.children].forEach((p, k) => { const v = Number(p.dataset.t); if (p.dataset.t != null && Number.isFinite(v) && v <= t) i = k; });
+    }
+    if (i === at && !jump) return;
     if (at >= 0 && lines.children[at]) { lines.children[at].classList.remove('on'); fillTo(lines.children[at], -1); }
     at = i;
     const l = i >= 0 ? lines.children[i] : null;
     if (!l) return;
     l.classList.add('on');
     const reduce = window.NabbitLite && window.NabbitLite.reduceFx;
-    lines.scrollTo({ top: l.offsetTop - lines.clientHeight / 2 + l.offsetHeight / 2, behavior: reduce ? 'auto' : 'smooth' });
+    lines.scrollTo({ top: l.offsetTop - lines.clientHeight / 2 + l.offsetHeight / 2, behavior: reduce || jump ? 'auto' : 'smooth' });
   }
   // Karaoke: the line being sung fills from left to right, timed to reach its end as the next line
   // starts (the last line: over a few seconds). Off with Reduce effects (the whole line lights at once).
@@ -111,14 +117,30 @@
     if (!side) return;
     const want = opts.side === 'off' ? null : opts.side === 'video' ? (videoNow() || loopNow()) : loopNow();
     // (The same element with a new song in it: copied again; a copy of the last song's would stay frozen.)
-    if (keyOf(want) !== sideKey || stale(sideVid)) {
+    const isLoop = !!want && want.id === 'lp-loop';
+    if (keyOf(want) !== sideKey || (!isLoop && stale(sideVid))) {
       sideFrom = want || null; sideKey = keyOf(want);
-      let stream = null;
-      try { stream = want && want.captureStream ? want.captureStream() : null; } catch { stream = null; }
-      sideVid.srcObject = stream && stream.getVideoTracks().length ? new MediaStream(stream.getVideoTracks()) : null;
-      if (sideVid.srcObject) sideVid.play().catch(() => {});
+      sideVid.srcObject = null;
+      sideVid.removeAttribute('src');
+      if (isLoop) {
+        // The canvas (the cover's loop): played here from its own file, so it moves whatever the
+        // panel behind is doing (hidden, folded, paused for being out of sight).
+        sideVid.loop = true;
+        sideVid.src = want.currentSrc || want.getAttribute('src');
+        try { sideVid.currentTime = want.currentTime || 0; } catch { /* from the start */ }
+      } else {
+        sideVid.loop = false;
+        let stream = null;
+        try { stream = want && want.captureStream ? want.captureStream() : null; } catch { stream = null; }
+        sideVid.srcObject = stream && stream.getVideoTracks().length ? new MediaStream(stream.getVideoTracks()) : null;
+      }
     }
-    side.classList.toggle('vid', !!sideVid.srcObject);
+    const has = !!(sideVid.srcObject || sideVid.getAttribute('src'));
+    // The canvas moves while the song plays (as it does in the player); a copied video follows its own.
+    const go = has && (!isLoop || !!(window.PlayerFx ? window.PlayerFx.playing : true));
+    if (go && sideVid.paused) sideVid.play().catch(() => {});
+    else if (!go && has && !sideVid.paused) sideVid.pause();
+    side.classList.toggle('vid', has);
     const m = /url\(["']?(.*?)["']?\)/.exec(getComputedStyle($('lp-cover')).backgroundImage || '');
     const pic = m ? `url("${m[1]}")` : '';
     if (side.style.backgroundImage !== pic) side.style.backgroundImage = pic;
@@ -258,6 +280,7 @@
     follow(); watch = setInterval(follow, 500);
     kRaf = requestAnimationFrame(karaoke);
     document.body.append(box);
+    document.documentElement.classList.add('fsl-on'); // (Nabbit comes along: styles.css)
     document.body.classList.add('fsl-on');
     placeBar();
     rebuild();
@@ -266,9 +289,10 @@
   }
   function close() {
     if (!box) return;
+    document.documentElement.classList.remove('fsl-on');
     cancelAnimationFrame(raf); raf = 0; clearInterval(watch); watch = 0; cancelAnimationFrame(kRaf); kRaf = 0;
     if (mirror) mirror.srcObject = null;
-    if (sideVid) sideVid.srcObject = null;
+    if (sideVid) { sideVid.srcObject = null; sideVid.removeAttribute('src'); sideVid.load(); }
     side = sideVid = sideFrom = null; sideKey = ''; fromKey = '';
     const was = box;
     box = null;

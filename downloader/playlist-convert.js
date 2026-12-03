@@ -72,6 +72,49 @@ function ytmAddRequest(base, playlistId, videoIds) {
   Object.assign(body, { playlistId: String(playlistId).replace(/^VL/, ''), actions: (videoIds || []).map((v) => ({ action: 'ACTION_ADD_VIDEO', addedVideoId: v, dedupeOption: 'DEDUPE_OPTION_SKIP' })) });
   return { url: `${YTM}/youtubei/v1/browse/edit_playlist?prettyPrint=false`, init: { ...base.init, body: JSON.stringify(body) } };
 }
+/** YouTube Music's "remove from playlist": pairs [{ videoId, setVideoId }] (setVideoId: the song's place
+ *  in that playlist, from ytmSetIds). */
+function ytmRemoveRequest(base, playlistId, pairs) {
+  const body = JSON.parse(base.init.body);
+  delete body.browseId;
+  Object.assign(body, { playlistId: String(playlistId).replace(/^VL/, ''), actions: (pairs || []).map((p) => ({ action: 'ACTION_REMOVE_VIDEO', removedVideoId: p.videoId, setVideoId: p.setVideoId })) });
+  return { url: `${YTM}/youtubei/v1/browse/edit_playlist?prettyPrint=false`, init: { ...base.init, body: JSON.stringify(body) } };
+}
+/** A playlist page (or its next pages) → Map(videoId → [setVideoId …]): where each song sits in it. */
+function ytmSetIds(pages, out = new Map()) {
+  const walk = (o, depth) => {
+    if (!o || typeof o !== 'object' || depth > 40) return;
+    if (Array.isArray(o)) { for (const x of o) walk(x, depth + 1); return; }
+    const d = o.playlistItemData;
+    if (d && d.videoId && d.playlistSetVideoId) { const l = out.get(d.videoId) || []; if (!l.includes(d.playlistSetVideoId)) l.push(d.playlistSetVideoId); out.set(d.videoId, l); }
+    for (const k of Object.keys(o)) if (k !== 'playlistItemData') walk(o[k], depth + 1);
+  };
+  for (const p of Array.isArray(pages) ? pages : [pages]) walk(p, 0);
+  return out;
+}
+
+// ---------- Keeping a made playlist in step (Player → a playlist → Sync) ----------
+// A Nabbit playlist made again on YouTube Music or SoundCloud keeps a note of which of its songs went
+// there as what ({ key (your file's path or the song's link) → the id there }); syncing adds the songs
+// added here since, and takes off the ones taken off here (only ones Nabbit put there: songs you add
+// there yourself stay). Songs that couldn't be found aren't looked for again for a week.
+/** → { add: [track], remove: [{ key, id }], keep: n }. tracks: the playlist now ([{ key, … }]);
+ *  link: { items: { key: id }, miss: { key: time } }. */
+function syncPlan(tracks, link, now = Date.now()) {
+  const items = (link && link.items) || {}, miss = (link && link.miss) || {};
+  const here = new Set();
+  const add = [];
+  for (const t of tracks || []) {
+    if (!t || !t.key || here.has(t.key)) continue;
+    here.add(t.key);
+    if (items[t.key]) continue;
+    if (miss[t.key] && now - miss[t.key] < 7 * 864e5) continue;
+    add.push(t);
+  }
+  const remove = Object.entries(items).filter(([k]) => !here.has(k)).map(([key, id]) => ({ key, id }));
+  return { add, remove, keep: Object.keys(items).filter((k) => here.has(k)).length };
+}
+
 const ytmPlaylistUrl = (id) => `${YTM}/playlist?list=${String(id).replace(/^VL/, '')}`;
 
 /** SoundCloud's "create playlist" body (as its web app sends it). */
@@ -122,4 +165,4 @@ function matchLocal(want, tracks) {
   return best ? best.x : null;
 }
 
-module.exports = { parseTextList, isLink, videoIdOf, ytmCreateRequest, ytmAddRequest, ytmPlaylistUrl, scCreateBody, toM3U, toCSV, toText, matchLocal, norm };
+module.exports = { parseTextList, isLink, videoIdOf, ytmCreateRequest, ytmAddRequest, ytmRemoveRequest, ytmSetIds, syncPlan, ytmPlaylistUrl, scCreateBody, toM3U, toCSV, toText, matchLocal, norm };

@@ -51,8 +51,12 @@ const MP3_OUT = { ext: 'mp3', format: 'mp3', reencode: true };
  * refuses (403) is asked again after a moment: YouTube now and then leaves a range hanging or refuses
  * one, then answers the same request fine straight after.
  */
-async function fetchToFile(fetchFn, src, file, { signal, onBytes = () => {}, refresh = null, chunk = 2 * 1024 * 1024, parallel = 4, stallMs = 10000, retryWait = 700 } = {}) {
+async function fetchToFile(fetchFn, src, file, { signal, onBytes = () => {}, refresh = null, chunk = 2 * 1024 * 1024, parallel = 4, stallMs = 10000, retryWait = 700, limit = null } = {}) {
   let cur = src, refreshing = null;
+  // limit: { rate } (bytes a second, 0 none), read as it goes, so it can be lifted part-way (a song
+  // fetched ahead in the background, then played).
+  const t0 = Date.now();
+  let all = 0;
   const stopped = () => signal && signal.aborted;
   // One range request, with its own stop (the whole download's, or a stall) → { res, watch, end }.
   const request = async (start, end) => {
@@ -95,7 +99,13 @@ async function fetchToFile(fetchFn, src, file, { signal, onBytes = () => {}, ref
   const put = async (rq, start, count) => {
     let pos = start;
     try {
-      for await (const d of Readable.fromWeb(rq.res.body)) { rq.watch(); fs.writeSync(fd, d, 0, d.length, pos); pos += d.length; count(d.length); }
+      for await (const d of Readable.fromWeb(rq.res.body)) {
+        rq.watch(); fs.writeSync(fd, d, 0, d.length, pos); pos += d.length; count(d.length);
+        all += d.length;
+        // Held to the limit: reading waits, so the site slows down to it (no bursts on the line).
+        const rate = limit && limit.rate > 0 ? limit.rate : 0;
+        if (rate) { const ahead = (all / rate) * 1000 - (Date.now() - t0); if (ahead > 5) { await new Promise((ok) => setTimeout(ok, Math.min(ahead, 2000))); rq.watch(); } }
+      }
     } finally { rq.end(); }
     return pos - start;
   };
@@ -227,8 +237,11 @@ function createStreamer(opts) {
     } catch { /* fine */ }
   }
   // Download-first: the whole track into the temporary folder. onProgress(percent or null).
-  function downloadJob(key, t, onProgress = () => {}) {
-    if (t.dl) { if (t.dlProgress) t.dlProgress.add(onProgress); return t.dl; }
+  // bg: { rate } fetched ahead in the background, held to rate (bytes a second); played meanwhile, the
+  // limit is lifted (t.limit.rate = 0).
+  function downloadJob(key, t, onProgress = () => {}, bg = null) {
+    if (t.dl) { if (t.dlProgress) t.dlProgress.add(onProgress); if (!bg && t.limit) t.limit.rate = 0; return t.dl; }
+    t.limit = { rate: bg && bg.rate > 0 ? bg.rate : 0 };
     t.dlProgress = new Set([onProgress]);
     const report = (p) => { for (const f of t.dlProgress) { try { f(p); } catch { /* fine */ } } };
     let stopped = false;
@@ -267,7 +280,7 @@ function createStreamer(opts) {
       const ext = String(src.ext || 'm4a').replace(/[^\w]/g, '') || 'm4a';
       const part = path.join(tempDir, `${key}.${ext}.part`);
       let last = -1;
-      await fetchToFile(fetchFn, src, part, { signal: ctrl.signal, refresh: () => freshSource(t),
+      await fetchToFile(fetchFn, src, part, { signal: ctrl.signal, refresh: () => freshSource(t), limit: t.limit, parallel: t.limit.rate ? 1 : 4,
         onBytes: (got, want) => { const p = want ? Math.floor((got / want) * 100) : null; if (p !== last) { last = p; report(p); } } });
       const final = part.replace(/\.part$/, '');
       fs.renameSync(part, final);
@@ -508,7 +521,7 @@ function createStreamer(opts) {
     },
     // Looks the next track in the queue up and saves it in the background (download-first: into the
     // temporary folder, kept until it has played).
-    async prefetch(pageUrl, quality, { download = false } = {}) {
+    async prefetch(pageUrl, quality, { download = false, rate = 0 } = {}) {
       if (!download) { const r = await open(pageUrl, quality); return { key: r.key, src: r.src, cached: r.cached, meta: r.meta || null }; }
       if (typeof pageUrl !== 'string' || !/^https:\/\//.test(pageUrl)) return null;
       if (!QUALITIES.includes(quality)) quality = 'normal';
@@ -521,7 +534,7 @@ function createStreamer(opts) {
       ahead.add(key);
       dropTemp([current, ...ahead]);
       if (!t.src) await freshSource(t);
-      await downloadJob(key, t);
+      await downloadJob(key, t, () => {}, { rate });
       return { key, src, cached: false, local: true };
     },
     // DJ mode: the player moved on to key (without open()): it's the song playing now. null: a song of

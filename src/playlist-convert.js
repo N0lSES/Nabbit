@@ -268,7 +268,14 @@
         return;
       }
       status.textContent = target === 'file' ? 'Saving…' : `Making it on ${NAMES[target]}…`;
-      const res = await window.api.plcCreate(target === 'file' ? $('pc-file').value : target, { name, rows, privacy: $('pc-privacy').value });
+      // One of your playlists, made on YouTube Music / SoundCloud: which song went there as what, so the
+      // playlist's Sync button can keep it in step later.
+      const mine = $('pc-mine').value;
+      const m = matchesFor();
+      const source = mine && (target === 'ytmusic' || target === 'soundcloud')
+        ? { playlistId: mine, links: list.tracks.map((t, i) => ({ t, f: m[i] })).filter((x) => x.f && !x.f.skip && x.f.row).map((x) => ({ key: x.t.path || x.t.url, url: x.f.row.url || null, id: x.f.row.id || null })).filter((x) => x.key) }
+        : null;
+      const res = await window.api.plcCreate(target === 'file' ? $('pc-file').value : target, { name, rows, privacy: $('pc-privacy').value, source });
       if (!res) { paintFoot(); return; } // save cancelled
       if (res.file) done(`Saved ${res.count} songs.`, 'Show file', () => window.api.showItem(res.file));
       else done(`Made “${name}” on ${NAMES[target]} with ${res.count} songs.`, res.url ? 'Open ↗' : '', res.url ? () => window.api.openExternal(res.url) : null);

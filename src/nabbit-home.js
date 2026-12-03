@@ -11,7 +11,7 @@
   const today = () => Math.floor(Date.now() / DAY);
 
   const PARTS = [
-    ['again', 'Listen again'], ['releases', 'New releases'], ['repeat', 'On repeat'], ['mixes', 'Your mixes'], ['genres', 'Genre mixes'], ['fresh', 'New in your library'],
+    ['again', 'Listen again'], ['releases', 'New releases'], ['upcoming', 'Coming soon'], ['repeat', 'On repeat'], ['mixes', 'Your mixes'], ['genres', 'Genre mixes'], ['fresh', 'New in your library'],
     ['forgotten', 'Forgotten favourites'], ['playlists', 'Your playlists'], ['elsewhere', 'From your other homes'],
   ];
   const KEY = 'nabbit.home';
@@ -226,6 +226,38 @@
           more(box2, g, rel.length, 12);
           if (hidden.has('releases')) box2.classList.add('hidden');
         }).catch(() => { if (box2.isConnected) box2.classList.add('hidden'); });
+      }
+      // Coming soon: announced releases (dated ahead) by the artists you watch and your top ones, from
+      // MusicBrainz (main.js: upcoming; upcoming-ui.js). The ones just out show too, marked.
+      if (window.Upcoming && window.api.upcoming) {
+        const U = window.Upcoming;
+        const g = h('div', { className: 'ap-grid' });
+        const note = h('p', { className: 'hm-note small', textContent: 'Looking for announced releases…' });
+        const wl = h('button', { type: 'button', className: 'link-btn up-wl', textContent: 'Watch list' });
+        const box3 = part('upcoming', 'Coming soon', null, note, g);
+        box3.querySelector('.ap-title > span').after(wl);
+        const topNames = top.map((o) => o.name);
+        wl.onclick = () => U.openPanel(topNames);
+        const paintWl = () => { const n = U.list().length; wl.textContent = n ? `Watch list · ${n}` : 'Watch list'; };
+        paintWl();
+        const off = U.onChange(() => { if (!box3.isConnected) { off(); return; } paintWl(); });
+        parts.push(box3);
+        const mine = seq;
+        U.load().then(() => window.api.upcoming([...new Map([...U.list(), ...topNames].map((n) => [n.toLowerCase(), n])).values()])).then((r) => {
+          if (mine !== seq || !box3.isConnected) return;
+          const items = (r && r.items) || [];
+          if (!items.length) { note.textContent = r && r.found ? 'Nothing announced by your artists right now. Add artists to your watch list and Nabbit tells you when they announce something.' : 'Your artists aren’t on MusicBrainz yet, so there’s nothing to show.'; return; }
+          note.remove();
+          items.forEach((it, i) => {
+            const t = tile([U.cover(it)], it.title, `${it.artist} · ${it.kind}`, () => U.openItem(it), 'up-tile');
+            U.decorate(t, it);
+            if (i >= 12) t.classList.add('extra');
+            g.append(t);
+          });
+          box3.querySelector('.ap-title').append(h('span', { className: 'ap-count', textContent: String(items.length).padStart(2, '0') }));
+          more(box3, g, items.length, 12);
+        }).catch((e) => { if (box3.isConnected) note.textContent = `Couldn’t look up what’s coming: ${String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '').replace(/^Dagnabbit! /, '')}`; });
+        if (hidden.has('upcoming')) box3.classList.add('hidden');
       }
     }
 

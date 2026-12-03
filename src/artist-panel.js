@@ -60,7 +60,7 @@
       h('div', { className: 'apn-name', textContent: nm }),
       facts ? h('div', { className: 'apn-facts', textContent: facts }) : null,
       a.tags && a.tags.length ? h('div', { className: 'apn-tags' }, ...a.tags.map((t) => h('span', { className: 'apn-tag', textContent: t }))) : null,
-      h('div', { className: 'apn-acts' }, a.topSongs.length ? playBtn(a.topSongs, 'Play top songs', nm, a) : null, page));
+      h('div', { className: 'apn-acts' }, a.topSongs.length ? playBtn(a.topSongs, 'Play top songs', nm, a) : null, page, watchBtn(nm)));
     body.append(hero);
     // ----- About -----
     if (a.bio) {
@@ -113,6 +113,16 @@
       l.onclick = () => window.api.openExternal(a.lastfmUrl);
       body.append(h('div', { className: 'apn-foot' }, l));
     }
+  }
+  // Watch: a notification when they announce a release, and the day it's out (upcoming-ui.js).
+  function watchBtn(nm) {
+    if (!window.Upcoming) return null;
+    const b = h('button', { type: 'button', className: 'ghost small apn-watch' });
+    const paint = () => { const on = window.Upcoming.isWatched(nm); b.textContent = on ? '◉ Watching' : '○ Watch'; b.setAttribute('aria-pressed', String(on)); b.title = on ? `Stop watching ${nm}` : `Get told when ${nm} announces a release`; };
+    b.onclick = () => window.Upcoming.toggle(nm).then(paint).catch(() => {});
+    window.Upcoming.load().then(paint);
+    paint();
+    return b;
   }
   function sec(title, ...kids) { return h('section', { className: 'apn-sec' }, h('h4', { className: 'apn-h', textContent: title }), ...kids); }
   function playBtn(songs, label, nm) {

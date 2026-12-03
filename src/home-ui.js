@@ -474,6 +474,12 @@
     return { list: list || [], meta };
   }
 
+  // A Spotify list read again in the background (main.js shows what it read before first): its page,
+  // if it's the one open, shows the new songs.
+  if (api.onSpotifyTracksUpdated) api.onSpotifyTracksUpdated((d) => {
+    const top = pages[pages.length - 1];
+    if (top && top.type === 'album' && top.v === 'spotify' && top.t && top.t.url === d.url && source === 'spotify') openAlbumHere('spotify', top.t, { push: false });
+  });
   // ---------- An album's page, in this tab ----------
   // Cover, title, artist (opens their page here), songs, length and year; Play / Shuffle, a song plays
   // from there on; Download… opens it in the Music Downloader.

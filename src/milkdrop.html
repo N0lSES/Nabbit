@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<!-- MilkDrop presets (Butterchurn), sealed off: opened by src/visualizers/milkdrop.js in a sandboxed frame. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0Lcznm8/KII7aKzBwCtTnUNa+RstAiQbpqnrjvRHkvU=' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:" />
+<style>html, body { margin: 0; height: 100%; background: #000; overflow: hidden; } canvas { display: block; width: 100%; height: 100%; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// MilkDrop (Butterchurn) in a sealed frame: Nabbit's page sends the libraries, the sound and what to
+// show; nothing here can reach Nabbit (no same-origin access, no Node). Presets are small programs
+// (Butterchurn turns their equations into code), which is why they run here and not in the app.
+(() => {
+  'use strict';
+  const cv = document.getElementById('c');
+  let viz = null, actx = null, presets = {}, opts = {}, want = null, eff = null, edits = null, w = 0, h = 0, levels = null, raf = 0, lib = null, again = 0;
+  const tell = (m) => parent.postMessage(m, '*');
+  const oops = (e) => tell({ type: 'error', message: String((e && (e.stack || e.message)) || e) });
+  const pick = (g) => (g && typeof g.getPresets !== 'function' && g.default ? g.default : g);
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  // The preset with your changes on it: { b: { key: v }, w: { i: { key: v } }, s: { i: { key: v } } }.
+  function effective(name, ed) {
+    const p = clone(presets[name]);
+    p.baseVals = Object.assign({}, p.baseVals, (ed && ed.b) || {});
+    for (const [part, list] of [['w', p.waves], ['s', p.shapes]]) {
+      const e = (ed && ed[part]) || {};
+      for (const i of Object.keys(e)) if (list && list[i]) list[i].baseVals = Object.assign({}, list[i].baseVals, e[i]);
+    }
+    return p;
+  }
+  // What the preset itself says (before your changes), for the Parameters window.
+  const original = (name) => { const p = presets[name]; return { b: Object.assign({}, p.baseVals), w: (p.waves || []).map((x) => Object.assign({}, x.baseVals)), s: (p.shapes || []).map((x) => Object.assign({}, x.baseVals)) }; };
+  function load(blend) {
+    if (!viz || !want || !presets[want]) return;
+    eff = effective(want, edits);
+    viz.loadPreset(eff, blend);
+  }
+  function make() {
+    if (!lib || !w || !h) return;
+    try {
+      if (!actx) actx = new AudioContext();
+      cv.width = w; cv.height = h;
+      viz = lib.createVisualizer(actx, cv, { width: w, height: h, pixelRatio: 1, textureRatio: 1, meshWidth: opts.meshWidth || 48, meshHeight: opts.meshHeight || 36, outputFXAA: !!opts.fxaa });
+      load(0);
+      if (!raf) raf = requestAnimationFrame(frame);
+    } catch (e) { viz = null; oops(e); }
+  }
+  function frame() {
+    raf = requestAnimationFrame(frame);
+    if (!viz || !levels) return;
+    try { viz.render({ audioLevels: levels }); } catch (e) { cancelAnimationFrame(raf); raf = 0; viz = null; oops(e); }
+  }
+  addEventListener('message', (e) => {
+    if (e.source !== parent) return;
+    const m = e.data || {};
+    try {
+      if (m.type === 'lib') {
+        for (const code of m.code) (0, eval)(code); // the libraries, as globals (UMD)
+        lib = pick(self.butterchurn);
+        if (!lib || typeof lib.createVisualizer !== 'function') throw new Error('Butterchurn didn’t load.');
+        presets = {};
+        for (const k of Object.keys(self)) {
+          if (!/^butterchurnPresets/.test(k)) continue;
+          const g = pick(self[k]);
+          if (g && typeof g.getPresets === 'function') Object.assign(presets, g.getPresets());
+        }
+        tell({ type: 'presets', names: Object.keys(presets).sort((a, b) => a.localeCompare(b)) });
+        make();
+      } else if (m.type === 'opts') {
+        opts = m.opts || {};
+        if (viz) { viz = null; make(); }
+      } else if (m.type === 'size') {
+        w = Math.max(1, m.w | 0); h = Math.max(1, m.h | 0);
+        if (!viz) make(); else { cv.width = w; cv.height = h; viz.setRendererSize(w, h); }
+      } else if (m.type === 'preset') {
+        if (lib && !presets[m.name]) { tell({ type: 'missing', name: m.name }); return; }
+        want = m.name; edits = m.edits || null;
+        load(Number(m.blend) || 0);
+        if (presets[want]) tell({ type: 'loaded', name: want, orig: original(want) });
+      } else if (m.type === 'edit') {
+        // One value changed. The main ones go straight into the running preset (its equations may
+        // still set them each frame, as MilkDrop does); a custom wave's or shape's reloads it.
+        edits = m.edits || null;
+        if (!viz || !eff) return;
+        if (m.part === 'b') {
+          eff.baseVals[m.key] = m.value;
+          const r = viz.renderer;
+          const run = r && r.presetEquationRunner;
+          if (run && run.mdVS) run.mdVS[m.key] = m.value;
+          if (r && r.preset && r.preset.baseVals) r.preset.baseVals[m.key] = m.value;
+        } else {
+          clearTimeout(again);
+          again = setTimeout(() => { try { load(0); } catch (err) { oops(err); } }, 120);
+        }
+      } else if (m.type === 'audio') {
+        levels = { timeByteArray: m.mono, timeByteArrayL: m.left, timeByteArrayR: m.right };
+      }
+    } catch (err) { oops(err); }
+  });
+  tell({ type: 'ready' });
+})();
+</script>
+</body>
+</html>
