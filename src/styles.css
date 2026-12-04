@@ -1794,7 +1794,9 @@ body.mode-player .sidebar { width: 230px; }
 .lp-bar-meta { width: 240px; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 0 12px; }
 /* The song's name and artist reach over to where the seek bar starts (the empty space left of the
    buttons), while the bar still lays out as if this were 240 px wide: the buttons stay in the middle. */
-.lp-bar-meta { --meta-w: max(240px, calc(50% - 362px)); width: var(--meta-w); margin-right: calc(240px - var(--meta-w)); position: relative; z-index: 1; box-sizing: border-box; }
+/* --side: as wide as the right side (the middle centred) while the middle keeps 600 px; narrower windows
+   give the middle the room, down to 220 px for the song's name (the middle shifts left). */
+.lp-bar-meta { --side: clamp(220px, calc(100% - var(--rw, 240px) - 600px), calc(var(--rw, 240px) - 48px)); /* (− 48: the cover on the left is 64 px, the bar's right padding 16) */ --meta-w: max(var(--side), calc(50% - 362px)); width: var(--meta-w); margin-right: calc(var(--side) - var(--meta-w)); position: relative; z-index: 1; box-sizing: border-box; }
 .lp-bar-meta b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lp-bar-meta > span:not(.lp-np-rate) { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lp-bar-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
@@ -1811,7 +1813,8 @@ body.mode-player .sidebar { width: 230px; }
 .lp-ico.muted .i-x { display: inline; }
 .lp-time { display: flex; align-items: center; gap: 10px; width: min(620px, 100%); font: 9px var(--pixel); color: var(--muted); }
 .lp-time input { flex: 1; height: 22px; margin: 0; }
-.lp-bar-right { display: flex; align-items: center; gap: 6px; width: 240px; justify-content: flex-end; }
+.lp-bar-right { display: flex; align-items: center; gap: 6px; flex: none; min-width: 240px; justify-content: flex-end; }
+.lp-bar-right > * { flex: none; } /* (the volume slider never squeezed: the bar's right side is as wide as its buttons, --rw) */
 #lp-vol { width: 90px; margin: 0; }
 @media (max-width: 1150px) { .lp-now { display: none; } }
 .lp-now-body > * { flex-shrink: 0; }
@@ -3584,3 +3587,45 @@ input.vis-search { width: 100%; margin: 0; box-sizing: border-box; }
 
 /* The visualizer is the whole window: Nabbit, his pet and what he says stay out of it. */
 body.vis-on #nabbit-pet, body.vis-on #nabbit-buddy, body.vis-on .nb-bubble, body.vis-on #oneko { display: none !important; }
+/* Right-click menus (the speaker's Play through, …) over full-screen lyrics and the visualizer too */
+.lp-ctx { z-index: 3060; }
+/* The speed's % typed in (double-click it) */
+.lp-speed-in { width: 7ch; padding: 0 3px; border: 1px solid var(--text); background: var(--bg); color: var(--text); font: inherit; font-style: normal; }
+
+/* ---------- Pop-out windows (popout.js): the visualizer, lyrics, the mini library ---------- */
+body.pop-win { padding-top: 0; display: block; height: 100vh; overflow: hidden; background: linear-gradient(var(--bg), var(--bg)), #111; }
+.fsl-pop { display: grid; place-items: center; margin-right: -8px; }
+.fsl-pop svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* The mini library */
+.ml { position: fixed; inset: 0; display: flex; flex-direction: column; font: 12px var(--mono); color: var(--text); }
+.ml-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px; border-bottom: 1px solid var(--line); }
+.ml-q { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--text); background: none; color: var(--text); font: inherit; user-select: text; }
+.ml-q:focus { outline: 1px solid var(--accent); outline-offset: -2px; }
+.ml-head .dd { flex: none; width: 92px; }
+.ml-n { flex: none; color: var(--muted); font-size: 10.5px; white-space: nowrap; }
+.ml-list { flex: 1; position: relative; overflow-y: auto; outline: none; }
+.ml-sp { width: 1px; }
+.ml-row { position: absolute; left: 0; right: 0; height: 30px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 0 10px; cursor: default; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
+.ml-row:hover { background: var(--hover); }
+.ml-row.on { background: var(--active); }
+.ml-list:focus .ml-row.on { outline: 1px solid var(--text); outline-offset: -1px; }
+.ml-row.now .ml-t { color: var(--accent); }
+.ml-t, .ml-a { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ml-a, .ml-d { color: var(--muted); font-size: 11px; }
+.ml-foot { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-top: 1px solid var(--line); }
+.ml-cover { flex: none; width: 40px; height: 40px; border: 1px solid var(--line); background: var(--panel) center / cover no-repeat; }
+.ml-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ml-nt, .ml-na { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ml-na { color: var(--muted); font-size: 11px; }
+.ml-ctl { flex: none; display: flex; gap: 4px; }
+.ml-b { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--text); background: none; color: var(--text); cursor: pointer; }
+.ml-b:hover { background: var(--hover); }
+.ml-b svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.ml-b .pa { display: none; }
+.ml-b.playing .pl { display: none; }
+.ml-b.playing .pa { display: inline; }
+.ml-menu { position: fixed; }
+/* The mini library pulled up from the play bar */
+.ml.ml-panel { inset: auto; z-index: 90; background: linear-gradient(var(--panel), var(--panel)), var(--bg); border: 1px solid var(--line-strong, var(--text)); box-shadow: 0 -8px 30px var(--shadow, rgba(0,0,0,.4)); }
+.ml-pop { width: 28px; height: 28px; }
+#lp-minilib.on { color: var(--accent); }

@@ -9,6 +9,9 @@
   const h = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
   let box = null, lines = null, title = null, artist = null, bg = null, at = -1;
+  // Popped out (popout.js): its window. W: the window it's drawn in (its frames come from there).
+  let popWin = null, popB = null;
+  const W = () => (box && box.ownerDocument.defaultView) || window;
   // Its lines, copied from the panel's (clicking one clicks the panel's, which jumps there).
   function rebuild() {
     if (!box) return;
@@ -79,7 +82,7 @@
     }
   }
   function karaoke() {
-    kRaf = requestAnimationFrame(karaoke);
+    kRaf = W().requestAnimationFrame(karaoke);
     if (!box || at < 0 || !lines) return;
     const l = lines.children[at];
     if (!l || l.dataset.t == null) return;
@@ -152,7 +155,7 @@
     box.classList.toggle('video', !!v);
     if (keyOf(v) === fromKey && !stale(mirror)) { if (v && mirror && mirror.paused && mirror.srcObject) mirror.play().catch(() => {}); return; }
     from = v || null; fromKey = keyOf(v);
-    cancelAnimationFrame(raf); raf = 0;
+    W().cancelAnimationFrame(raf); raf = 0;
     mirror.srcObject = null; mirror.classList.add('hidden'); canvas.classList.add('hidden');
     if (!v) return;
     let stream = null;
@@ -161,10 +164,10 @@
       mirror.srcObject = new MediaStream(stream.getVideoTracks()); // the picture only
       mirror.classList.remove('hidden');
       mirror.play().catch(() => {});
-    } else { canvas.classList.remove('hidden'); raf = requestAnimationFrame(draw); }
+    } else { canvas.classList.remove('hidden'); raf = W().requestAnimationFrame(draw); }
   }
   function draw(now) {
-    raf = requestAnimationFrame(draw);
+    raf = W().requestAnimationFrame(draw);
     if (!box || !from) return;
     if (now - lastDraw < 33) return;
     lastDraw = now;
@@ -227,8 +230,8 @@
       row('Player', seg('player', [[true, 'Show'], [false, 'Hide']])),
       reset);
     box.append(panel);
-    const off = (e) => { if (panel && !panel.contains(e.target) && e.target !== btn && !btn.contains(e.target)) { panel.remove(); panel = null; removeEventListener('pointerdown', off, true); } };
-    addEventListener('pointerdown', off, true);
+    const off = (e) => { if (panel && !panel.contains(e.target) && e.target !== btn && !btn.contains(e.target)) { panel.remove(); panel = null; W().removeEventListener('pointerdown', off, true); } };
+    W().addEventListener('pointerdown', off, true);
   }
 
   // ---------- The player along the bottom: Player mode's own play bar ----------
@@ -238,7 +241,7 @@
   function placeBar() {
     const lb = $('lp-bar');
     if (!lb) return;
-    if (box && opts.player) {
+    if (box && opts.player && !popWin) {
       if (lb.parentElement !== box) { barHome = { parent: lb.parentElement, next: lb.nextSibling }; box.append(lb); lb.classList.add('in-fsl'); }
     } else if (barHome && lb.parentElement !== barHome.parent) {
       barHome.parent.insertBefore(lb, barHome.next && barHome.next.parentNode === barHome.parent ? barHome.next : null);
@@ -262,7 +265,11 @@
     gear.type = 'button'; gear.title = 'Customise'; gear.setAttribute('aria-label', 'Customise full-screen lyrics');
     gear.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>';
     gear.onclick = () => settings(gear);
-    top.append(h('div', 'fsl-tt'), gear, x);
+    popB = h('button', 'fsl-x fsl-pop');
+    popB.type = 'button'; popB.title = 'In a window of its own (another screen, …); again to put it back'; popB.setAttribute('aria-label', 'Pop out the lyrics');
+    popB.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8M18 14v6H4V6h6"/></svg>';
+    popB.onclick = () => (popWin ? popIn() : popOut());
+    top.append(h('div', 'fsl-tt'), popB, gear, x);
     top.firstChild.append(title, artist);
     lines = h('div', 'fsl-lines');
     mirror = h('video', 'fsl-vid hidden');
@@ -278,7 +285,7 @@
     style();
     from = null; fromKey = ''; sideKey = ''; lastDraw = 0;
     follow(); watch = setInterval(follow, 500);
-    kRaf = requestAnimationFrame(karaoke);
+    kRaf = W().requestAnimationFrame(karaoke);
     document.body.append(box);
     document.documentElement.classList.add('fsl-on'); // (Nabbit comes along: styles.css)
     document.body.classList.add('fsl-on');
@@ -287,10 +294,43 @@
     // The whole screen, as a video goes full screen (Esc leaves it).
     setFull(true);
   }
+  // ---------- Popped out (popout.js) ----------
+  // The lyrics move into a window of their own (the play bar stays in the app); closing that window
+  // closes them, the button again puts them back.
+  function moveTo(doc) {
+    W().cancelAnimationFrame(raf); raf = 0; W().cancelAnimationFrame(kRaf); kRaf = 0;
+    if (panel) { panel.remove(); panel = null; }
+    doc.body.append(box);
+    kRaf = W().requestAnimationFrame(karaoke);
+    fromKey = ''; follow();
+    lit(true);
+  }
+  function popOut() {
+    if (!box || popWin || !window.NabbitPop) return;
+    const w = window.NabbitPop.open('lyrics', { title: 'Nabbit · Lyrics', width: 900, height: 600, onClose: () => { popWin = null; close(); } });
+    if (!w) return;
+    if (fullOn) setFull(false);
+    popWin = w;
+    document.documentElement.classList.remove('fsl-on');
+    document.body.classList.remove('fsl-on');
+    w.document.body.classList.add('fsl-on');
+    placeBar(); // the play bar back in the app
+    moveTo(w.document);
+  }
+  function popIn() {
+    if (!box || !popWin) return;
+    popWin = null;
+    moveTo(document);
+    window.NabbitPop.close('lyrics', true);
+    document.documentElement.classList.add('fsl-on');
+    document.body.classList.add('fsl-on');
+    placeBar();
+  }
   function close() {
     if (!box) return;
     document.documentElement.classList.remove('fsl-on');
-    cancelAnimationFrame(raf); raf = 0; clearInterval(watch); watch = 0; cancelAnimationFrame(kRaf); kRaf = 0;
+    W().cancelAnimationFrame(raf); raf = 0; clearInterval(watch); watch = 0; W().cancelAnimationFrame(kRaf); kRaf = 0;
+    if (popWin) { popWin = null; window.NabbitPop.close('lyrics', true); }
     if (mirror) mirror.srcObject = null;
     if (sideVid) { sideVid.srcObject = null; sideVid.removeAttribute('src'); sideVid.load(); }
     side = sideVid = sideFrom = null; sideKey = ''; fromKey = '';
@@ -298,7 +338,7 @@
     box = null;
     placeBar(); // the play bar back where it lives
     was.remove();
-    box = lines = title = artist = bg = canvas = mirror = from = panel = null;
+    box = lines = title = artist = bg = canvas = mirror = from = panel = popB = null;
     document.body.classList.remove('fsl-on');
     if (fullOn) setFull(false);
   }

@@ -116,6 +116,8 @@ contextBridge.exposeInMainWorld('api', {
   libLyrics: (p, o) => ipcRenderer.invoke('lib-lyrics', p, o),
   libCover: (p, size) => ipcRenderer.invoke('lib-cover', p, size),
   libYtVideo: (p, o) => ipcRenderer.invoke('lib-yt-video', p, o),
+  libYtAlign: (p, videoFile) => ipcRenderer.invoke('lib-yt-align', p, videoFile),
+  libYtStop: () => ipcRenderer.invoke('lib-yt-stop'),
   videoLog: () => ipcRenderer.invoke('video-log'),
   discordSong: (song) => ipcRenderer.send('discord-song', song),
   discordLook: (look) => ipcRenderer.send('discord-look', look),

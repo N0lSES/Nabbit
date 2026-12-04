@@ -1069,6 +1069,7 @@
     if (!(yt && current && yt.forPath === vKey(current)) || current.stream) return;
     yt.synced = mode === 'local';
     if (yt.synced) {
+      alignYt(current);
       swapSource(current.path);
       if (!ytv.getAttribute('src')) { ytv.src = fileUrl(yt.file); ytv.addEventListener('loadedmetadata', () => syncYt(true), { once: true }); }
       setTimeout(() => syncYt(true), 300);
@@ -1092,7 +1093,7 @@
     $('lp-cover').classList.toggle('ytsync', show && ytShow && yt.synced);
     $('lp-vtoggle').textContent = ytBusy && videoOn ? ytBusy : show ? (loopOn && loop && loop.file && current && loop.forPath === loopKey(current) ? 'Switch to loop' : 'Switch to cover') : 'Switch to video';
     $('lp-vtoggle').setAttribute('aria-pressed', String(videoOn));
-    $('lp-vtoggle').title = show ? 'Show the album cover' : local ? 'Show the music video instead of the cover' : 'Find the music video on YouTube';
+    $('lp-vtoggle').title = ytBusy && videoOn ? 'Click to stop and go back to the cover' : show ? 'Show the album cover' : local ? 'Show the music video instead of the cover' : 'Find the music video on YouTube';
     paintLoop();
     const info = $('lp-ytinfo');
     info.classList.toggle('hidden', !ytShow);
@@ -1232,12 +1233,35 @@
   function syncYt(force = false) {
     // The muted music video only runs while you can see it (not in the Toolbox).
     if (!(mode === 'player' && videoOn && yt && yt.synced && current && yt.forPath === vKey(current))) { if (!ytv.paused) ytv.pause(); return; }
-    const want = Math.max(0, audio.currentTime - fxDelay()); // in step with what's heard, not the player's clock
-    if (force || Math.abs(ytv.currentTime - want) > 0.25) { try { ytv.currentTime = want; } catch { /* not ready */ } }
+    const heard = Math.max(0, audio.currentTime - fxDelay()); // in step with what's heard, not the player's clock
+    // Lined up with your file (yt.map, av-align.js): the video's part for this moment of the song; a part
+    // of the song the video hasn't, the video waits (still) where it was. Not lined up yet: time for time.
+    const m = yt.map && yt.map.ok && window.AvAlign ? window.AvAlign.videoTime(yt.map, heard) : heard;
+    const hold = typeof m === 'object';
+    const want = Math.max(0, hold ? m.hold : m);
+    if (force || Math.abs(ytv.currentTime - want) > (hold ? 0.5 : 0.12)) { try { ytv.currentTime = want; } catch { /* not ready */ } }
     ytv.playbackRate = audio.playbackRate;
-    if (audio.paused && !ytv.paused) ytv.pause();
-    if (!audio.paused && ytv.paused) ytv.play().catch(() => {});
+    if ((audio.paused || hold) && !ytv.paused) ytv.pause();
+    if (!audio.paused && !hold && ytv.paused) ytv.play().catch(() => {});
   }
+  // Your file and the video compared (once a song, kept): then the video follows the song part by part.
+  // A video that doesn't match (a live version, a remix, another song): said once, with Next video.
+  function alignYt(t) {
+    if (!yt || !yt.synced || t.stream || yt.map !== undefined || !window.api.libYtAlign) return;
+    const y = yt;
+    y.map = null; // asked
+    window.api.libYtAlign(t.path, y.file).then((map) => {
+      if (yt !== y) return;
+      y.map = map;
+      drawWave(true);
+      if (!map.ok) toast(`This music video doesn't line up with your file (${Math.round(map.coverage * 100)} % matched): it plays time for time. Next video tries another.`);
+      else if (map.segs.length > 1 || Math.abs(map.segs[0].v0 - map.segs[0].a0) > 0.15) toast(`Music video lined up with your file${map.segs.length > 1 ? ` (${map.segs.length} parts)` : ''}`);
+      syncYt(true);
+      paintVideo();
+    }, () => { if (yt === y) y.map = { ok: false, segs: [], coverage: 0 }; });
+  }
+  // Every half second too (timeupdate comes about 4 a second): a jump between parts lands on time.
+  setInterval(() => { if (yt && yt.map && yt.map.ok && !audio.paused) syncYt(false); }, 250);
   for (const ev of ['play', 'pause', 'seeked', 'ratechange']) onMedia(ev, () => syncYt(ev === 'seeked'));
   onMedia('timeupdate', () => syncYt(false));
   async function loadYt(t, next = false) {
@@ -1248,7 +1272,7 @@
       const r = t.stream
         ? await window.api.streamYtVideo({ key: vKey(t), title: t.title, artist: (t.artistLinks && t.artistLinks[0] && t.artistLinks[0].name) || t.artist || '', duration: t.duration, url: t.url, next })
         : await window.api.libYtVideo(t.path, { next });
-      if (current !== t) return;
+      if (current !== t || !videoOn) return; // (another song, or Video turned off while it came)
       // Audio: your file (the video muted and kept in step) or the video's own sound; your choice, remembered.
       // A streamed song: always its own sound, the video following it.
       yt = { forPath: vKey(t), file: r.file, synced: t.stream || ytAudio === 'local', title: r.title, channel: r.channel };
@@ -1257,12 +1281,14 @@
         swapSource(t.path);
         ytv.src = fileUrl(r.file);
         ytv.addEventListener('loadedmetadata', () => syncYt(true), { once: true });
+        if (!t.stream) alignYt(t);
       } else {
         ytv.removeAttribute('src'); ytv.load();
         if (videoOn) swapSource(r.file);
       }
     } catch (e) {
       if (current !== t) return;
+      if (!videoOn) { paintVideo(); return; } // stopped: Video turned off
       ytBusy = null;
       yt = null;
       const why = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -1284,7 +1310,16 @@
   // Ctrl+click: why music videos haven't come (the log of failures).
   $('lp-vtoggle').addEventListener('click', (e) => { if (e.ctrlKey && window.api.videoLog) { e.stopImmediatePropagation(); window.api.videoLog(); } }, true);
   $('lp-vtoggle').addEventListener('click', async () => {
-    if (ytBusy) return;
+    // Clicked while the video is being found or fetched: stop, back to the cover (its loop).
+    if (ytBusy) {
+      videoOn = false;
+      try { localStorage.setItem('nabbit.lpVideo', '0'); } catch { /* none */ }
+      ytBusy = null;
+      if (window.api.libYtStop) window.api.libYtStop().catch(() => {});
+      if (current) swapSource(sourceFor(current));
+      paintVideo();
+      return;
+    }
     videoOn = !videoOn;
     try { localStorage.setItem('nabbit.lpVideo', videoOn ? '1' : '0'); } catch { /* none */ }
     if (current) {
@@ -2198,6 +2233,13 @@
       // YouTube refusing the song's address now and then ("answered 403"): tried again before giving up.
       // First the same way again after a moment (as playing it again by hand does), then looked up anew.
       if (retry < 2 && /answered 40[13]/.test(msg)) { setTimeout(() => { if (seq === loadSeq) openStream(t, seq, { at, fresh: retry === 1, play, retry: retry + 1 }); }, retry ? 0 : 600); return; }
+      // YouTube's bot check: it's the connection, not the song, so the next ones would fail the same way
+      // (and each try makes it last longer). Stopped here, with what to do.
+      if (/not a bot/i.test(msg)) {
+        streamFail('YouTube wants to check this connection isn’t a bot, so it won’t play songs for now. Turn off a VPN or proxy if one is on, or try another network; otherwise it usually lifts by itself within a few hours. Or: sign in to YouTube Music and turn on Settings → Streaming → Use my YouTube sign-in when YouTube asks.');
+        toast('YouTube is blocking this connection for now (its “not a bot” check): turn off a VPN, or try again later');
+        return;
+      }
       t.unplayable = msg;
       // Playing on: the next song in a few seconds (up to 5 in a row, so a dead queue doesn't spin).
       const more = play && (qi + 1 < queue.length || repeat === 'all') && failRun < 5;
@@ -2610,7 +2652,9 @@
     // lines looked like stray bars added to the waveform).
     const an = !guest && current && !own && dj.on ? djGet(current) : null;
     const grid = own && d > 0 ? { bpm: own.bpm, first: own.offset } : an && an.bpm > 0 && d > 0 ? { bpm: Math.round(an.bpm), first: an.offset || 0 } : null;
-    const key = `${w}|${h}|${dpr}|${Math.round(frac * w * dpr)}|${!!shape}|${!!guest}|${grid ? grid.bpm : 0}|${document.documentElement.className}`;
+    // The music video lined up with your file: the parts of the song it hasn't (the video waits there), marked.
+    const vmap = !guest && current && videoOn && yt && yt.synced && yt.forPath === vKey(current) && yt.map && yt.map.ok ? yt.map : null;
+    const key = `${w}|${h}|${dpr}|${Math.round(frac * w * dpr)}|${!!shape}|${!!guest}|${grid ? grid.bpm : 0}|${vmap ? vmap.segs.length : -1}|${document.documentElement.className}`;
     if (!force && key === waveKey) return;
     waveKey = key;
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
@@ -2646,6 +2690,15 @@
         const th = bar ? tick : Math.max(2, Math.round(tick / 2));
         g.fillRect(Math.round((t / d) * w), h - th, 1, th);
       }
+      g.globalAlpha = 1;
+    }
+    if (vmap && d > 0) {
+      g.fillStyle = text;
+      g.globalAlpha = 0.5;
+      let at = 0;
+      const gap = (a, b) => { if (b - a > 0.3) g.fillRect(Math.round((a / d) * w), 0, Math.max(1, Math.round(((b - a) / d) * w)), 2); };
+      for (const s of vmap.segs) { gap(at, s.a0); at = Math.max(at, s.a1); }
+      gap(at, d);
       g.globalAlpha = 1;
     }
     if (current || guest) { g.fillStyle = text; g.fillRect(Math.min(w - 1, Math.max(0, Math.round(px))), 0, 1, h); }
@@ -2720,6 +2773,12 @@
   }
   // Speed is kept between runs (on / off and the slider).
   const SPEED_KEY = 'nabbit.lpSpeed';
+  // The play bar's right side is as wide as its buttons need: its width (--rw) keeps the song's name on
+  // the left as wide, so the buttons in the middle stay centred.
+  {
+    const right = document.querySelector('#lp-bar .lp-bar-right');
+    if (right && window.ResizeObserver) new ResizeObserver(() => $('lp-bar').style.setProperty('--rw', `${Math.ceil(right.getBoundingClientRect().width)}px`)).observe(right);
+  }
   // Full-screen lyrics and the visualizer (the play bar moved into them, .in-fsl): the speed slider goes
   // onto the play bar, before its buttons (the Now playing panel it lives in isn't shown there), and back.
   {
@@ -2739,6 +2798,47 @@
     const sv = JSON.parse(localStorage.getItem(SPEED_KEY) || 'null');
     if (sv) { $('lp-speed-on').checked = !!sv.on; $('lp-speed').value = String(Number(sv.v) || 0); }
   } catch { /* defaults */ }
+  // Double-click the % to type it exactly (50–400 %; Enter sets it, Esc or clicking away leaves it).
+  $('lp-speed-v').title = 'Double-click to type the speed';
+  // (A click on the % doesn't switch Speed on and off: the double-click is for typing.)
+  $('lp-speed-v').addEventListener('click', (e) => e.preventDefault());
+  $('lp-speed-v').addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const v = $('lp-speed-v');
+    if (v.querySelector('input')) return;
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'lp-speed-in';
+    inp.inputMode = 'decimal';
+    inp.value = String(Math.round(speedRate() * 1000) / 10);
+    inp.setAttribute('aria-label', 'Speed in percent');
+    v.textContent = '';
+    v.append(inp, '%');
+    inp.focus();
+    inp.select();
+    let done = false;
+    const finish = (set) => {
+      if (done) return;
+      done = true;
+      const n = Number(String(inp.value).replace(',', '.').replace(/[^\d.]/g, ''));
+      if (set && n > 0) {
+        cancelAnimationFrame(speedGlide);
+        $('lp-speed-on').checked = true;
+        $('lp-speed').value = String(Math.round((Math.max(50, Math.min(400, n)) - 100) * 10) / 10);
+        applySpeed();
+        saveSpeed();
+      }
+      paintSpeed();
+    };
+    inp.addEventListener('keydown', (k) => {
+      k.stopPropagation();
+      if (k.key === 'Enter') { k.preventDefault(); finish(true); } else if (k.key === 'Escape') { k.preventDefault(); finish(false); }
+    });
+    inp.addEventListener('blur', () => finish(false));
+    // (the label around it would toggle Speed on a click)
+    inp.addEventListener('click', (c) => { c.preventDefault(); c.stopPropagation(); });
+  });
   // Moving Speed yourself stops a glide (and the next mix starts from where you left it).
   for (const ev of ['change', 'input', 'dblclick']) for (const id of ['lp-speed-on', 'lp-speed']) $(id).addEventListener(ev, () => cancelAnimationFrame(speedGlide));
   $('lp-speed-on').addEventListener('change', () => applySpeed());
@@ -3364,6 +3464,18 @@
     get plays() { return plays; },
     /** A file's cover (a data URL, or null). */
     cover: (p) => coverOf(p),
+    /** The music video showing now (a <video> playing it: your own video file, or YouTube's kept in step
+     *  with your file, or YouTube's playing with its own sound), or null. For drawing it (the visualizer). */
+    musicVideo() {
+      if (!current || !videoOn) return null;
+      if (yt && yt.synced && yt.forPath === vKey(current) && ytv.readyState >= 2 && ytv.videoWidth > 0) return ytv;
+      if (audio.videoWidth > 0 && audio.readyState >= 2) return audio;
+      return null;
+    },
+    /** Your library's songs (Local Files), loaded first if they aren't yet. → array */
+    async libraryTracks() { if (!loaded) await load(); return tracks; },
+    /** Songs (library objects) after the current one (next) or at the end of the queue. */
+    queueTracks(list, next) { queueSongs((list || []).filter((t) => t && t.playable), next); },
     /** Plays your own songs (library objects): list as the queue, from list[i]. */
     playTracks(list, i = 0) {
       list = (list || []).filter((t) => t && t.playable).map((t) => (t.stream && preferLocal && ownCopy(t)) || t);

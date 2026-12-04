@@ -917,6 +917,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
             <option value="0">No limit</option>
           </select>
         </label>
+        <label class="check" title="When YouTube stops a song or music video with “Sign in to confirm you’re not a bot” (a VPN, a shared network, too many songs at once), Nabbit tries it once more as you. Needs you signed in to YouTube Music (Music → YouTube Music → Sign in, in Nabbit or in your browser through the extension). Your sign-in is only handed to yt-dlp for that one try, in a file deleted straight after. Heavy use can get the account itself checked too"><input id="st-ytcookies" type="checkbox" /> Use my YouTube sign-in when YouTube asks to check I’m not a bot</label>
         <label title="The speakers or headphones Nabbit plays through (also: right-click the speaker button on the play bar)">Play through
           <select id="st-audioout"><option value="">Windows default</option></select>
         </label>
@@ -1258,6 +1259,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
       <button type="button" class="lp-ico" id="lp-vis" aria-label="Visualizer" aria-pressed="false" title="Visualizer (V)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z"/><path d="M6 16v-3M9 16V9M12 16v-5M15 16V7M18 16v-4"/></svg></button>
       <button type="button" class="lp-ico lp-dj" id="lp-dj" aria-label="DJ mode" aria-pressed="false" aria-expanded="false" title="DJ mode (D): long crossfades, the beats held together"><span aria-hidden="true">DJ</span></button>
       <button type="button" class="lp-ico hidden" id="lp-plug" aria-label="Plug-ins" title="Plug-ins" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></svg></button>
+      <button type="button" class="lp-ico" id="lp-minilib" aria-label="Mini library" aria-expanded="false" title="Mini library (L): your songs, pulled up from here"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 10h16M4 15h9M4 20h9M15 14l3-3 3 3M18 11v9"/></svg></button>
       <button type="button" class="lp-ico" id="lp-lyr" aria-label="Full-screen lyrics" title="Full-screen lyrics (F)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 10h16M4 14h9M4 18h13"/></svg></button>
       <button type="button" class="lp-ico" id="lp-mini" aria-label="Mini player" title="Mini player (a small always-on-top player)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z"/><path d="M12 12h7v5h-7z"/></svg></button>
       <button type="button" class="lp-ico" id="lp-fx" aria-label="Effects" title="Effects" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16"/><path d="M3 15h4M10 8h4M17 12h4"/></svg></button>
@@ -1320,6 +1322,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="editor.js"></script>
   <script src="../mastering.js"></script>
   <script src="../player-core.js"></script>
+  <script src="../av-align.js"></script>
   <script src="eq-editor.js"></script>
   <script src="eq-presets.js"></script>
   <script src="visualizers.js"></script>
@@ -1379,5 +1382,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="shaper-ui.js"></script>
   <script src="pitchtempo-ui.js"></script>
   <script src="selects.js"></script>
+  <script src="popout.js"></script>
+  <script src="minilib.js"></script>
 </body>
 </html>

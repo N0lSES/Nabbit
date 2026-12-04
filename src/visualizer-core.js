@@ -165,7 +165,7 @@
   function bankWorklet() {
     return `const bankDesign = ${bankDesign.toString()};
 class NabbitBank extends AudioWorkletProcessor {
-  constructor(o) { super(); this.set((o && o.processorOptions) || {}); this.port.onmessage = (e) => this.set(e.data || {}); }
+  constructor(o) { super(); this.set((o && o.processorOptions) || {}); this.port.onmessage = (e) => { if (e.data && e.data.stop) this.stopped = true; else this.set(e.data || {}); }; }
   set(o) {
     const d = bankDesign(sampleRate, o.bpo || 12, o.fmin || 20, o.fmax || 20000);
     this.d = d; const n = d.freqs.length;
@@ -176,6 +176,7 @@ class NabbitBank extends AudioWorkletProcessor {
     this.port.postMessage({ freqs: d.freqs });
   }
   process(inputs) {
+    if (this.stopped) return false; // closed: the audio thread lets it go
     const inp = inputs[0];
     if (!inp || !inp.length) return true;
     const L = inp[0], R = inp[1] || inp[0], len = L.length, d = this.d, n = d.freqs.length;

@@ -122,6 +122,7 @@
     if (!bankNode) return;
     try { if (tapNode) tapNode.disconnect(bankNode); } catch { /* gone */ }
     try { bankNode.disconnect(); } catch { /* gone */ }
+    try { bankNode.port.postMessage({ stop: true }); } catch { /* gone */ } // its processor ends (process → false)
     bankNode.port.onmessage = null;
     bankNode = null; bankFreqs = null; bankDb = null; bankLv = null; bankKey = '';
   }
@@ -131,6 +132,10 @@
     bankStop();
     // Only ours: the effects chain feeds the tap, and nothing else listens to it.
     if (tapNode) for (const n of [an, split, anS, anB]) { try { if (n) tapNode.disconnect(n); } catch { /* gone */ } }
+    // Every connection of ours goes, the splitter's to its two analysers too: an analyser still fed
+    // (even by a silent splitter) is run by the audio thread for good, and every opening left two more
+    // behind (the app slowed down the more the visualizer was opened and closed).
+    for (const n of [split, an, anL, anR, anS, anB]) { try { if (n) n.disconnect(); } catch { /* gone */ } }
     an = anL = anR = tapNode = split = anS = anB = null;
   }
   const song = { title: '', artist: '', album: '', cover: null };
@@ -242,11 +247,15 @@
     noteBox.textContent = noteText;
     noteBox.classList.toggle('hidden', !noteText);
   }
-  let cur = null, view = null, raf = 0, t0 = 0, lastT = 0, lastDraw = 0, barHome = null, idle = 0;
+  let cur = null, view = null, raf = 0, rafWin = window, t0 = 0, lastT = 0, lastDraw = 0, barHome = null, idle = 0;
+  // Popped out (popout.js): its window; the play bar stays in the app's window then.
+  let popWin = null, popBtn = null;
+  const W = () => (box && box.ownerDocument.defaultView) || window; // the window it's drawn in
+  const runLoop = () => { rafWin.cancelAnimationFrame(raf); rafWin = W(); raf = rafWin.requestAnimationFrame(frame); };
   function placeBar() {
     const lb = $('lp-bar');
     if (!lb) return;
-    if (box) {
+    if (box && !popWin) {
       if (lb.parentElement !== box) { barHome = { parent: lb.parentElement, next: lb.nextSibling }; box.append(lb); lb.classList.add('in-fsl', 'in-vis'); }
     } else if (barHome && lb.parentElement !== barHome.parent) {
       barHome.parent.insertBefore(lb, barHome.next && barHome.next.parentNode === barHome.parent ? barHome.next : null);
@@ -290,10 +299,14 @@
     const full = h('button', 'vis-b', 'Full screen');
     full.type = 'button';
     full.onclick = () => setFull(!fullOn);
+    popBtn = h('button', 'vis-b', 'Pop out');
+    popBtn.type = 'button';
+    popBtn.title = 'In a window of its own (another screen, …); again to put it back';
+    popBtn.onclick = () => (popWin ? popIn() : popOut());
     const x = h('button', 'fsl-x', '✕');
     x.type = 'button'; x.title = 'Close (Esc)'; x.setAttribute('aria-label', 'Close the visualizer');
     x.onclick = close;
-    top.append(h('span', 'vis-name', 'Visualizer'), pick, ...presetUI(), params, tuneBtn, respBtn, full, h('span', 'vis-gap'), x);
+    top.append(h('span', 'vis-name', 'Visualizer'), pick, ...presetUI(), params, tuneBtn, respBtn, full, popBtn, h('span', 'vis-gap'), x);
     box.append(stage, empty, errBox, noteBox, top);
     box.addEventListener('mousemove', wake);
     box.addEventListener('dblclick', (e) => { if (e.target === stage || e.target === canvas) full.click(); });
@@ -309,11 +322,48 @@
     if (saved.respOpen) openResp();
     wake();
     t0 = lastT = performance.now();
-    raf = requestAnimationFrame(frame);
+    runLoop();
+  }
+  // ---------- Popped out (popout.js) ----------
+  // The whole visualizer moves into a window of its own (its panels too); the one playing starts again
+  // there (MilkDrop's frame can't move while running). Closing that window closes the visualizer;
+  // "Back in window" puts it back over the app.
+  function moveTo(doc) {
+    const id = cur && cur.id;
+    stop();
+    doc.body.append(box);
+    if (id) use(id);
+    runLoop();
+  }
+  function popOut() {
+    if (!box || popWin || !window.NabbitPop) return;
+    const w = window.NabbitPop.open('visualizer', { title: 'Nabbit · Visualizer', width: 960, height: 560, onClose: () => { popWin = null; close(); } });
+    if (!w) return;
+    if (fullOn) setFull(false);
+    popWin = w;
+    document.body.classList.remove('vis-on', 'vis-idle');
+    placeBar(); // the play bar stays in the app
+    w.document.body.classList.add('vis-on');
+    moveTo(w.document);
+    popBtn.textContent = 'Back in window';
+    $('lp-vis') && $('lp-vis').setAttribute('aria-pressed', 'false');
+    wake();
+  }
+  function popIn() {
+    if (!box || !popWin) return;
+    popWin = null;
+    moveTo(document);
+    window.NabbitPop.close('visualizer', true);
+    document.body.classList.add('vis-on');
+    placeBar();
+    popBtn.textContent = 'Pop out';
+    $('lp-vis') && $('lp-vis').setAttribute('aria-pressed', 'true');
+    wake();
   }
   function close() {
     if (!box) return;
-    cancelAnimationFrame(raf); raf = 0;
+    rafWin.cancelAnimationFrame(raf); raf = 0;
+    if (popWin) { popWin = null; window.NabbitPop.close('visualizer', true); }
     stop();
     closePanel(true);
     closeTune(true);
@@ -322,7 +372,7 @@
     box = null;
     placeBar();
     was.remove();
-    stage = canvas = top = pick = empty = errBox = noteBox = tuneBtn = respBtn = presetSel = presetSave = presetDel = presetName = null;
+    stage = canvas = top = pick = empty = errBox = noteBox = tuneBtn = respBtn = presetSel = presetSave = presetDel = presetName = popBtn = null;
     unlisten();
     document.body.classList.remove('vis-on', 'vis-idle');
     $('lp-vis') && $('lp-vis').setAttribute('aria-pressed', 'false');
@@ -332,15 +382,16 @@
   // The controls hide when the mouse rests (and come back when it moves).
   function wake() {
     if (!box) return;
-    document.body.classList.remove('vis-idle');
+    const body = box.ownerDocument.body;
+    body.classList.remove('vis-idle');
     clearTimeout(idle);
-    idle = setTimeout(() => { if (box && !panel && !top.matches(':hover') && !(barHome && $('lp-bar').matches(':hover'))) document.body.classList.add('vis-idle'); }, 2500);
+    idle = setTimeout(() => { if (box && !panel && !top.matches(':hover') && !(barHome && $('lp-bar').matches(':hover'))) box.ownerDocument.body.classList.add('vis-idle'); }, 2500);
   }
 
   // ---------- Running one ----------
   function stop() {
     if (cur && view && cur.dispose) { try { cur.dispose(view); } catch (e) { console.warn('[visualizer]', e); } }
-    if (canvas) canvas.remove();
+    if (canvas) { canvas.remove(); if (canvas.tagName === 'CANVAS') canvas.width = canvas.height = 0; } // (its memory now, not whenever it's collected)
     cur = view = canvas = null;
     showNote('');
   }
@@ -419,7 +470,7 @@
   function size(quiet) {
     if (!canvas || !view) return;
     const k = Number(common().res) || 1;
-    const dpr = k === 2 ? (window.devicePixelRatio || 1) : k;
+    const dpr = k === 2 ? (W().devicePixelRatio || 1) : k;
     const w = Math.max(1, Math.round(stage.clientWidth * dpr)), hh = Math.max(1, Math.round(stage.clientHeight * dpr));
     if (w === view.width && hh === view.height && dpr === view.dpr) return;
     if (view.canvas) { canvas.width = w; canvas.height = hh; }
@@ -428,7 +479,7 @@
   }
   function frame(now) {
     if (!box) return;
-    raf = requestAnimationFrame(frame);
+    raf = rafWin.requestAnimationFrame(frame);
     const c = common();
     const fps = Number(c.fps) || 0;
     if (fps && now - lastDraw < 1000 / fps - 2) return;
@@ -454,6 +505,11 @@
   // ---------- Full screen (main.js 'win-fullscreen': a glass window can't use the page's own) ----------
   let fullOn = false;
   function setFull(on) {
+    // Popped out: that window's own full screen.
+    if (popWin && box) {
+      const d = box.ownerDocument;
+      return (d.fullscreenElement ? d.exitFullscreen() : d.documentElement.requestFullscreen()).catch(() => {});
+    }
     const api = window.api;
     fullOn = !!on;
     if (api && api.winFullscreen) return api.winFullscreen(on).then((r) => { fullOn = !!r; }, () => {});
@@ -661,7 +717,7 @@
     const p = saved.respPanel;
     if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) { respPanel.style.left = `${p.x}px`; respPanel.style.top = `${p.y}px`; }
     saved.respOpen = true; store();
-    document.body.classList.remove('vis-idle');
+    if (box) box.ownerDocument.body.classList.remove('vis-idle');
   }
   function closeResp(keepFlag) {
     if (!respPanel) return;
@@ -875,11 +931,11 @@
       let done = false;
       const up = () => {
         if (done) return; done = true;
-        removeEventListener('pointermove', mv, true); removeEventListener('pointerup', up, true); removeEventListener('mouseup', up, true);
+        W().removeEventListener('pointermove', mv, true); W().removeEventListener('pointerup', up, true); W().removeEventListener('mouseup', up, true);
         if (R.ranges[idx]) { const outs = R.ranges[idx].outs; Object.assign(R.ranges[idx], VC.normRange(R.ranges[idx])); R.ranges[idx].outs = outs; }
         store(); paintResp();
       };
-      addEventListener('pointermove', mv, true); addEventListener('pointerup', up, true); addEventListener('mouseup', up, true);
+      W().addEventListener('pointermove', mv, true); W().addEventListener('pointerup', up, true); W().addEventListener('mouseup', up, true);
     });
   }
 
@@ -896,7 +952,7 @@
     const p = saved.tunePanel;
     if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) { tunePanel.style.left = `${p.x}px`; tunePanel.style.top = `${p.y}px`; }
     saved.tuneOpen = true; store();
-    document.body.classList.remove('vis-idle');
+    if (box) box.ownerDocument.body.classList.remove('vis-idle');
   }
   function closeTune(keepFlag) {
     if (!tunePanel) return;
@@ -992,12 +1048,12 @@
         const up = () => {
           if (done) return;
           done = true;
-          removeEventListener('pointermove', mv, true); removeEventListener('pointerup', up, true); removeEventListener('mouseup', up, true); g.removeEventListener('lostpointercapture', up);
+          W().removeEventListener('pointermove', mv, true); W().removeEventListener('pointerup', up, true); W().removeEventListener('mouseup', up, true); g.removeEventListener('lostpointercapture', up);
           g.classList.remove('drag'); store(); paintTune();
         };
-        addEventListener('pointermove', mv, true);
-        addEventListener('pointerup', up, true);
-        addEventListener('mouseup', up, true);
+        W().addEventListener('pointermove', mv, true);
+        W().addEventListener('pointerup', up, true);
+        W().addEventListener('mouseup', up, true);
         g.addEventListener('lostpointercapture', up);
       });
       body.append(g, h('p', 'vis-desc vis-graph-k', 'Grey: the sound coming in. Colour: the wave it makes (low to high, one side). Drag its left or right half to change the lowest or highest Hz.'));
@@ -1044,7 +1100,7 @@
     const p = saved.panel;
     if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) place(p.x, p.y);
     saved.panelOpen = true; store();
-    document.body.classList.remove('vis-idle');
+    if (box) box.ownerDocument.body.classList.remove('vis-idle');
   }
   function closePanel(keepOpenFlag) {
     if (!panel) return;
@@ -1298,7 +1354,7 @@
   // ---------- Keys, the button ----------
   addEventListener('keydown', (e) => {
     if (e.target && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return;
-    if (box && e.key === 'Escape') { if (document.querySelector('.dd-pop:not(.hidden)')) return; e.preventDefault(); e.stopPropagation(); if (panel) closePanel(); else if (tunePanel) closeTune(); else if (respPanel) closeResp(); else close(); return; }
+    if (box && e.key === 'Escape') { if (box.ownerDocument.querySelector('.dd-pop:not(.hidden)')) return; e.preventDefault(); e.stopPropagation(); if (panel) closePanel(); else if (tunePanel) closeTune(); else if (respPanel) closeResp(); else close(); return; }
     // Delete: the chosen Response box.
     if (box && respPanel && (e.key === 'Delete' || e.key === 'Backspace')) { const R = respOf(); if (R.ranges[respSel]) { e.preventDefault(); R.ranges.splice(respSel, 1); respSel = Math.max(0, respSel - 1); store(); paintResp(); } return; }
     if (box && (e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); respPanel ? closeResp() : openResp(); return; }

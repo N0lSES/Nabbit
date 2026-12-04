@@ -2015,6 +2015,7 @@ function showSettings(st) {
   $('st-sq').value = st.streamQuality || 'normal';
   $('st-ahead').value = String(st.aheadSongs ?? 2);
   $('st-bglimit').value = String(st.bgLimitKB ?? 1000);
+  $('st-ytcookies').checked = st.ytBotCookies === true;
   $('st-pd').checked = st.playDownload !== false;
   $('st-albumtracks').checked = st.preferAlbumTracks !== false;
   $('st-dl-one').checked = st.downloadOneAtATime !== false;
@@ -2093,6 +2094,7 @@ $('st-hw').onchange = (e) => saveSetting({ hwAccel: e.target.value });
 $('st-sq').onchange = (e) => saveSetting({ streamQuality: e.target.value });
 $('st-ahead').onchange = (e) => saveSetting({ aheadSongs: Number(e.target.value) });
 $('st-bglimit').onchange = (e) => saveSetting({ bgLimitKB: Number(e.target.value) });
+$('st-ytcookies').onchange = (e) => saveSetting({ ytBotCookies: e.target.checked });
 $('st-pd').onchange = (e) => saveSetting({ playDownload: e.target.checked });
 $('st-albumtracks').onchange = (e) => saveSetting({ preferAlbumTracks: e.target.checked }, e.target);
 $('st-dl-one').onchange = (e) => saveSetting({ downloadOneAtATime: e.target.checked }, e.target);

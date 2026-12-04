@@ -54,7 +54,7 @@
     { key: 'imageSize', label: 'Image size', type: 'range', min: 0, max: 100, step: 1, default: 100, group: 'Logo', hint: 'Of the circle' },
     { key: 'logoBg', label: 'Behind it', type: 'color', default: '#ffffff', group: 'Logo' },
 
-    { key: 'bgMode', label: 'Mode', type: 'select', group: 'Backdrop', default: 'color', options: opt(['cover', 'Song cover'], ['canvas', 'Song canvas (its loop)'], ['image', 'Your picture'], ['color', 'Colour'], ['none', 'Black']) },
+    { key: 'bgMode', label: 'Mode', type: 'select', group: 'Backdrop', default: 'color', options: opt(['cover', 'Song cover'], ['canvas', 'Song canvas (its loop)'], ['video', 'Music video (Video on in the player)'], ['image', 'Your picture'], ['color', 'Colour'], ['none', 'Black']) },
     { key: 'bgImage', label: 'Picture', type: 'image', none: 'None', group: 'Backdrop' },
     { key: 'bgColor', label: 'Colour', type: 'color', default: '#242424', group: 'Backdrop' },
     { key: 'bgReflect', label: 'Reflection', type: 'select', group: 'Backdrop', default: 'none', options: opt(['none', 'None'], ['2', '2-way'], ['4', '4-way']) },
@@ -186,7 +186,12 @@
       const hiKey = v.params.spectrum === 'bass' ? 'bassHz' : 'wideHz';
       return { ...g, hz: { lo: v.tune.lowHz, hi: v.tune[hiKey], loKey: 'lowHz', hiKey } };
     },
-    dispose(v) { const s = v.state; if (s.vid) { s.vid.pause(); s.vid.removeAttribute('src'); s.vid.load(); s.vid = null; } },
+    dispose(v) {
+      const s = v.state;
+      if (s.vid) { s.vid.pause(); s.vid.removeAttribute('src'); s.vid.load(); s.vid = null; }
+      // Its own full-screen canvases (backdrop, the shaking part, the motion-blur copies): freed now.
+      for (const k of Object.keys(s)) if (s[k] && s[k].tagName === 'CANVAS') { s[k].width = s[k].height = 0; s[k] = null; }
+    },
     draw(v, a, p) {
       let ctx = v.ctx;
       const s = v.state, W = v.width, H = v.height, u = H / 1080;
@@ -198,7 +203,7 @@
       }
       if (p.logo !== s.logoId) { s.logoId = p.logo; s.logoImg = null; v.image(p.logo).then((im) => { if (s.logoId === p.logo) s.logoImg = im; }); }
       if (p.bgImage !== s.bgId) { s.bgId = p.bgImage; s.bgImg = null; s.bgKey = ''; v.image(p.bgImage).then((im) => { if (s.bgId === p.bgImage) { s.bgImg = im; s.bgKey = ''; } }); }
-      if (p.bgMode === 'canvas') {
+      if (p.bgMode === 'canvas' || p.bgMode === 'video') { // (the loop: the music video's stand-in until it plays)
         const lv = document.getElementById('lp-loop'), cv = document.getElementById('lp-cover');
         const src = lv && cv && cv.classList.contains('loop') ? (lv.currentSrc || lv.getAttribute('src') || '') : '';
         if (src !== s.vidSrc) {
@@ -536,6 +541,12 @@
     if (p.bgMode === 'cover') return s.coverImg;
     if (p.bgMode === 'image') return s.bgImg;
     if (p.bgMode === 'canvas') return s.vid && s.vid.readyState >= 2 ? s.vid : s.coverImg;
+    // The music video as it plays in the player (the same frames, in step); until there is one, the
+    // song's loop, else its cover.
+    if (p.bgMode === 'video') {
+      const mv = window.Player && window.Player.musicVideo ? window.Player.musicVideo() : null;
+      return mv || (s.vid && s.vid.readyState >= 2 ? s.vid : s.coverImg);
+    }
     return null;
   }
   function renderBg(s, p, W, H, src) {
@@ -572,7 +583,7 @@
     ctx.save();
     ctx.globalAlpha = 1 - mb; // what was there shows through a little: trails
     const src = bgSource(s, p);
-    if ((p.bgMode === 'cover' || p.bgMode === 'image' || p.bgMode === 'canvas') && imgOk(src)) {
+    if ((p.bgMode === 'cover' || p.bgMode === 'image' || p.bgMode === 'canvas' || p.bgMode === 'video') && imgOk(src)) {
       const live = src.tagName === 'VIDEO';
       const key = [W, H, p.bgReflect, p.bgReflectRot, p.bgRotate, p.bgAdjust, p.bgBright, p.bgContrast, p.bgSat, p.bgBlur, p.bgMode, s.coverUrl, s.bgId].join('|');
       if (live || key !== s.bgKey) { renderBg(s, p, W, H, src); s.bgKey = live ? '' : key; }

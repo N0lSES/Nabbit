@@ -171,7 +171,9 @@ const dagnabbit = (m) => (typeof m === 'string' && /\s/.test(m.trim()) && !/^dag
 // on a glass window: it can't maximize, and full screen goes the same way). A glass window covers the
 // whole screen instead (taskbar included), and goes back to where it was; others use real full screen.
 let fullBack = null;
-ipcMain.handle('win-fullscreen', (_e, on) => {
+const isFull = () => (glassWin ? !!fullBack : !!(win && !win.isDestroyed() && win.isFullScreen()));
+ipcMain.handle('win-fullscreen', (_e, on) => setFull(on === 'toggle' ? !isFull() : !!on));
+function setFull(on) {
   if (!win || win.isDestroyed()) return false;
   if (!glassWin) { win.setFullScreen(!!on); return win.isFullScreen(); }
   const { screen } = require('electron');
@@ -191,7 +193,7 @@ ipcMain.handle('win-fullscreen', (_e, on) => {
     setTimeout(() => { ownResize = false; }, 300);
   }
   return !!fullBack;
-});
+}
 ipcMain.handle('win-control', (_e, action) => {
   if (!win || win.isDestroyed()) return null;
   if (action === 'min') win.minimize();
@@ -358,15 +360,49 @@ function createWindow() {
     if ((ctrl && key === 'r') || key === 'f5') {
       e.preventDefault();
       refreshApp(input.shift);
+    } else if (key === 'f11') {
+      e.preventDefault();
+      setFull(!isFull()); // full screen on / off (the whole app, anywhere)
     } else if (!app.isPackaged && (key === 'f12' || (ctrl && input.shift && key === 'i'))) {
       e.preventDefault();
       win.webContents.toggleDevTools();
     }
   });
   // Links never open inside the app window: http(s) links go to the default browser.
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  // The pop-outs (src/popout.js: the visualizer, lyrics, the mini library) are the exception: a blank
+  // window of the page's own named "nabbit-pop-…", a view of the page moved into it.
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === 'about:blank' && /^nabbit-pop-[a-z-]+$/.test(frameName || '')) {
+      const b = (readSettings().popBounds || {})[frameName];
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          ...(b && b.width ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}),
+          minWidth: 320, minHeight: 220, autoHideMenuBar: true, backgroundColor: '#111111',
+          icon: path.join(__dirname, 'src', 'assets', 'icon.png'),
+          webPreferences: { backgroundThrottling: false },
+        },
+      };
+    }
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
+  });
+  // A pop-out: kept where you put it; F11 full screen; this page at full speed while any is open
+  // (the main window may be minimised while one plays on another screen).
+  const pops = new Set();
+  win.webContents.on('did-create-window', (child, { frameName }) => {
+    if (!/^nabbit-pop-/.test(frameName || '')) return;
+    pops.add(child);
+    win.webContents.setBackgroundThrottling(false);
+    child.setMenuBarVisibility(false);
+    child.webContents.on('before-input-event', (e, input) => {
+      if (input.type === 'keyDown' && input.key === 'F11') { e.preventDefault(); child.setFullScreen(!child.isFullScreen()); }
+    });
+    let t = 0;
+    const keep = () => { clearTimeout(t); t = setTimeout(() => { if (child.isDestroyed() || child.isFullScreen() || child.isMaximized()) return; const all = { ...(readSettings().popBounds || {}) }; all[frameName] = child.getBounds(); writeSettings({ popBounds: all }); }, 400); };
+    child.on('moved', keep);
+    child.on('resized', keep);
+    child.on('closed', () => { pops.delete(child); if (!pops.size && win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(true); });
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('page-title-updated', (e) => e.preventDefault());
@@ -422,6 +458,7 @@ app.whenReady().then(() => {
       { label: 'Refresh', accelerator: 'CmdOrCtrl+R', click: () => refreshApp() },
       { label: 'Refresh', accelerator: 'F5', click: () => refreshApp() },
       { label: 'Restart', accelerator: 'CmdOrCtrl+Shift+R', click: () => refreshApp(true) },
+      { label: 'Full screen', accelerator: 'F11', click: () => setFull(!isFull()) },
       ...(app.isPackaged ? [] : [{ label: 'Developer tools', accelerator: 'F12', click: () => win && win.webContents.toggleDevTools() }]),
     ],
   }]));
@@ -618,6 +655,7 @@ function settingsView() {
     playDownload: s.playDownload !== false, // the player downloads each song first (else it streams)
     aheadSongs: AHEAD_CHOICES.includes(Number(s.aheadSongs)) ? Number(s.aheadSongs) : 2, // songs fetched ahead (Music Downloader songs in the queue)
     bgLimitKB: BG_LIMITS.includes(Number(s.bgLimitKB)) ? Number(s.bgLimitKB) : 1000, // background downloads' speed limit (KB/s, 0: none)
+    ytBotCookies: s.ytBotCookies === true, // YouTube's "not a bot" check: tried again with your YouTube Music sign-in (off unless you turn it on)
     preferAlbumTracks: s.preferAlbumTracks !== false, // a YouTube music video plays as the album's own track
     downloadOneAtATime: s.downloadOneAtATime !== false, // downloads wait their turn (one after the other)
     preferLocal: s.preferLocal !== false, // a streamed song you have as a file plays from your library
@@ -689,6 +727,7 @@ ipcMain.handle('settings-set', async (_e, patch = {}) => {
   if ('rgPreamp' in p && Number.isFinite(Number(p.rgPreamp))) { writeSettings({ rgPreamp: Math.max(-12, Math.min(12, Number(p.rgPreamp))) }); setImmediate(settingsChanged); }
   if ('rgClip' in p) { writeSettings({ rgClip: !!p.rgClip }); setImmediate(settingsChanged); }
   if ('playDownload' in p) { writeSettings({ playDownload: !!p.playDownload }); if (!p.playDownload && stream) stream.release(); }
+  if ('ytBotCookies' in p) writeSettings({ ytBotCookies: !!p.ytBotCookies });
   if ('aheadSongs' in p && AHEAD_CHOICES.includes(Number(p.aheadSongs))) { writeSettings({ aheadSongs: Number(p.aheadSongs) }); setImmediate(settingsChanged); }
   if ('bgLimitKB' in p && BG_LIMITS.includes(Number(p.bgLimitKB))) writeSettings({ bgLimitKB: Number(p.bgLimitKB) });
   if ('streamCacheMB' in p && [256, 512, 1024, 2048, 5120, 10240].includes(Number(p.streamCacheMB))) {
@@ -2501,12 +2540,67 @@ function videoLog(text) {
   } catch { /* not kept */ }
 }
 ipcMain.handle('video-log', () => { const f = videoLogFile(); if (!isFile(f)) fs.writeFileSync(f, ''); shell.openPath(f); });
+// Video turned off while one downloads: the download stops (no data spent on it).
+ipcMain.handle('lib-yt-stop', () => { if (ytvChild) { try { ytvChild.kill(); } catch { /* gone */ } } return true; });
 ipcMain.handle('lib-yt-video', async (_e, p, o = {}) => {
+  if (ytBotHeld()) throw new Error('YouTube is checking this connection isn’t a bot: music videos wait a few minutes.');
   try { return await libYtVideo(p, o); } catch (e) {
+    if (YT_BOT_RE.test(e.message)) ytBotUntil = Date.now() + 15 * 60e3;
     const t = (libLoad().tracks || {})[p] || {};
     videoLog(`${t.artist || '?'} - ${t.title || path.basename(p)}\n${e.message}${e.tail ? `\n${e.tail}` : ''}`);
     throw e;
   }
+});
+// ---------- A music video lined up with your file (av-align.js) ----------
+// Your file's sound and the video's compared once (in a worker), the map kept in userData/av-align (by
+// the file, its size and date, and the video): which part of the video goes with which part of the song.
+const AV_VER = 1;
+let avAlignSrc = null, avChain = Promise.resolve();
+const avJobs = new Map();
+function avDecode(file) {
+  return new Promise((resolve, reject) => {
+    const child = bgSpawn(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-i', file, '-t', '1200', '-map', '0:a:0', '-ac', '1', '-ar', '11025', '-f', 'f32le', '-'], { windowsHide: true });
+    const parts = [];
+    let size = 0;
+    child.stdout.on('data', (d) => { parts.push(d); size += d.length; });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0 && !size) { reject(new Error("Couldn't read the sound.")); return; }
+      const raw = Buffer.concat(parts, size), x = new Float32Array(raw.length >> 2);
+      Buffer.from(x.buffer).set(raw.subarray(0, x.length * 4));
+      resolve(x);
+    });
+  });
+}
+function avAlign(songFile, videoFile) {
+  let st = null;
+  try { st = fs.statSync(songFile); } catch { return Promise.reject(new Error('The song file is gone.')); }
+  const key = crypto.createHash('sha1').update(`av${AV_VER}|${songFile}|${st.size}|${Math.round(st.mtimeMs)}|${path.basename(videoFile)}`).digest('hex').slice(0, 20);
+  const out = path.join(app.getPath('userData'), 'av-align', `${key}.json`);
+  try { return Promise.resolve(JSON.parse(fs.readFileSync(out, 'utf8'))); } catch { /* not yet */ }
+  if (avJobs.has(out)) return avJobs.get(out);
+  const job = (avChain = avChain.catch(() => {}).then(async () => {
+    const [a, v] = await Promise.all([avDecode(songFile), avDecode(videoFile)]);
+    if (a.length < 11025 * 5 || v.length < 11025 * 5) throw new Error('Too short to line up.');
+    if (!avAlignSrc) avAlignSrc = fs.readFileSync(path.join(__dirname, 'av-align.js'), 'utf8');
+    const { Worker } = require('worker_threads');
+    const map = await new Promise((resolve, reject) => {
+      const w = new Worker(`const A = (function () { const module = { exports: {} }; ${avAlignSrc}\n; return module.exports; })();
+const { parentPort, workerData } = require('worker_threads');
+parentPort.postMessage(A.align(new Float32Array(workerData.a), new Float32Array(workerData.v), 11025));`, { eval: true, workerData: { a: a.buffer, v: v.buffer }, transferList: [a.buffer, v.buffer] });
+      w.once('message', (r) => { resolve(r); w.terminate(); });
+      w.once('error', reject);
+    });
+    const res = { v: AV_VER, ...map };
+    try { fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, JSON.stringify(res)); } catch { /* not kept */ }
+    return res;
+  })).finally(() => avJobs.delete(out));
+  avJobs.set(out, job);
+  return job;
+}
+ipcMain.handle('lib-yt-align', async (_e, p, videoFile) => {
+  if (!libKnown(p) || !isFile(videoFile) || path.dirname(path.resolve(videoFile)) !== path.resolve(ytTempDir())) throw new Error('Not a music video here.');
+  return avAlign(p, videoFile);
 });
 // A video YouTube won't play here (blocked in this country, age-restricted, private, removed): the next
 // match is tried instead (and this one isn't picked again for the song).
@@ -2544,8 +2638,8 @@ async function ytVideoFile(rawId, progKey) {
   if (!file) {
     if (ytvChild && ytvFor !== id) { try { ytvChild.kill(); } catch { /* gone */ } }
     ytvFor = id;
-    await new Promise((resolve, reject) => {
-      const child = bgSpawn(ytDlpPath(), ['--newline', '--no-playlist', '--ffmpeg-location', FFMPEG, '-N', '4', '--http-chunk-size', '10M',
+    await ytWithSignin((extra) => new Promise((resolve, reject) => {
+      const child = bgSpawn(ytDlpPath(), ['--newline', '--no-playlist', '--ffmpeg-location', FFMPEG, '-N', '4', '--http-chunk-size', '10M', ...extra,
         '-f', 'bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720]+ba/b[height<=720]/b',
         '--merge-output-format', 'mp4', '-P', dir, '-o', `${id}.%(ext)s`, '--', `https://www.youtube.com/watch?v=${id}`], { windowsHide: true });
       ytvChild = child;
@@ -2567,7 +2661,7 @@ async function ytVideoFile(rawId, progKey) {
         if (code === 0) resolve();
         else reject(Object.assign(new Error(child.killed ? 'Stopped' : err || "Couldn't download the video."), { tail: lines.slice(-15).join('\n') }));
       });
-    });
+    }));
     file = have();
     if (!file) throw new Error("Couldn't download the video.");
   }
@@ -7172,7 +7266,7 @@ function getStreamer() {
       }
       // YouTube: skip the HLS / DASH manifests (the audio streams don't need them) for a quicker lookup.
       const fast = /youtube\.com|youtu\.be/i.test(url) ? ['--extractor-args', 'youtube:skip=hls,dash,translated_subs'] : [];
-      const json = await ytDlpJson(url, ['--no-playlist', ...fast, '-f', streamer.SELECTORS[quality] || streamer.SELECTORS.normal], 60000, { shared: false });
+      const json = await ytWithSignin((extra) => ytDlpJson(url, ['--no-playlist', ...fast, ...extra, '-f', streamer.SELECTORS[quality] || streamer.SELECTORS.normal], 60000, { shared: false }));
       const f = (json.requested_formats || []).find((x) => x.acodec && x.acodec !== 'none') || json;
       if (!f.url) throw new Error("Couldn't find an audio stream for that track.");
       return {
@@ -7294,7 +7388,51 @@ async function albumVersion(url, meta = {}) {
   ytmSwapCache.set(id, out);
   return out;
 }
+// A streamed song that couldn't play: written to video-log.txt too (with yt-dlp's version and Deno's),
+// so the reason can be read on someone else's PC (Ctrl+click the Video button opens it).
+// YouTube's "Sign in to confirm you're not a bot" (it doesn't trust this connection for now: a VPN, a
+// shared network, too many lookups): nothing is fetched ahead for 15 minutes (each lookup made it
+// worse); a song you play is still tried.
+const YT_BOT_RE = /not a bot|confirm you.?re not a bot/i;
+let ytBotUntil = 0;
+const ytBotHeld = () => Date.now() < ytBotUntil;
+// With Settings → Streaming → "Use my YouTube sign-in for YouTube's bot check" on, and signed in to
+// YouTube Music (in Nabbit, or from your browser through the extension: Sign in → in your browser):
+// a lookup YouTube stops with its bot check is tried once more as you, its cookies handed to yt-dlp in
+// a file of their own (only youtube.com's and google.com's, readable by you only) deleted straight after.
+async function ytCookieFile() {
+  if (readSettings().ytBotCookies !== true || !ytmAccountInfo().signedIn) return null;
+  const all = [...await ytSes().cookies.get({ domain: 'youtube.com' }), ...await ytSes().cookies.get({ domain: 'google.com' })];
+  if (!all.some((c) => c.name === 'SAPISID' || c.name === '__Secure-3PAPISID')) return null;
+  const now = Math.floor(Date.now() / 1000);
+  const lines = ['# Netscape HTTP Cookie File', '# (Nabbit: for one yt-dlp run, deleted after)'];
+  for (const c of all) {
+    if (!c.name || /[\t\n]/.test(`${c.name}${c.value}`)) continue;
+    const dom = c.hostOnly ? String(c.domain).replace(/^\./, '') : (String(c.domain).startsWith('.') ? c.domain : `.${c.domain}`);
+    lines.push([dom, c.hostOnly ? 'FALSE' : 'TRUE', c.path || '/', c.secure ? 'TRUE' : 'FALSE', Math.round(c.expirationDate || now + 86400 * 30), c.name, c.value].join('\t'));
+  }
+  const f = path.join(app.getPath('temp'), `nabbit-yt-${crypto.randomBytes(8).toString('hex')}.txt`);
+  fs.writeFileSync(f, `${lines.join('\n')}\n`, { mode: 0o600 });
+  return f;
+}
+// run(extraArgs) once; stopped by the bot check (and allowed): once more as you.
+async function ytWithSignin(run) {
+  try { return await run([]); } catch (e) {
+    if (!YT_BOT_RE.test(String(e && e.message))) throw e;
+    const f = await ytCookieFile().catch(() => null);
+    if (!f) throw e;
+    try { return await run(['--cookies', f]); } finally { fs.rm(f, { force: true }, () => {}); }
+  }
+}
 ipcMain.handle('stream-open', async (_e, url, quality, opts = {}) => {
+  try { const r = await streamOpenOnce(url, quality, opts); ytBotUntil = 0; return r; } catch (e) {
+    if (YT_BOT_RE.test(e.message)) ytBotUntil = Date.now() + 15 * 60e3;
+    const m = (opts && opts.meta) || {};
+    videoLog(`Streaming: ${m.artist || '?'} - ${m.title || url}\n${url}\n${e.message}${e.tail ? `\n${e.tail}` : ''}`);
+    throw e;
+  }
+});
+async function streamOpenOnce(url, quality, opts = {}) {
   const o = opts || {};
   url = String(url || '');
   // Download first (the default): the whole song into the temp folder, then it plays from there.
@@ -7353,9 +7491,10 @@ ipcMain.handle('stream-open', async (_e, url, quality, opts = {}) => {
     }
     throw e;
   }
-});
-ipcMain.handle('stream-warm', async (_e, url, quality) => { try { url = String(url || ''); if (isSpotifyUrl(url)) { const sw = await spSwap(url); if (!sw) return false; url = sw.url; } return await getStreamer().warm(url, STREAM_Q(quality)); } catch { return false; } });
+}
+ipcMain.handle('stream-warm', async (_e, url, quality) => { if (ytBotHeld()) return false; try { url = String(url || ''); if (isSpotifyUrl(url)) { const sw = await spSwap(url); if (!sw) return false; url = sw.url; } return await getStreamer().warm(url, STREAM_Q(quality)); } catch { return false; } });
 ipcMain.handle('stream-prefetch', async (_e, url, quality) => {
+  if (ytBotHeld()) return null; // (YouTube's bot check: nothing fetched ahead for a while)
   try {
     const alb = isSpotifyUrl(url) ? await spSwap(String(url)) : await albumVersion(String(url || '')); // fetched ahead as it will play
     if (isSpotifyUrl(url) && !alb) return null;

@@ -2,6 +2,31 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.3.11
+
+### 🪟 Pop-out windows
+- **Visualizer, lyrics and mini library** in windows of their own, to keep on another screen (Pop out in the visualizer, ⧉ in full-screen lyrics and the mini library). Same player underneath: nothing plays twice, your keys still work
+- **Mini library** pulls up from the play bar (its new button, or **L**): search, sort, double-click to play, right-click for Play next / Add to queue
+
+### 🎬 Music videos
+- **In step with your file:** the music video's sound is matched to your song, so a different intro, a skit in the middle or a cut-down edit still lines up. Parts the video hasn't are marked on the waveform
+- **Nation Style backdrop:** a new **Music video** mode, the video as it plays
+- Click **Finding… / Video %** to stop and go back to the cover
+
+### ⚡ Smoother
+- **Fixed a slowdown:** opening and closing the visualizer left audio analysers running, so the app got slower each time
+- **F11** for full screen, anywhere
+- **Double-click the speed %** to type an exact speed
+- The volume slider no longer gets squeezed, and in smaller windows the play controls move left to give the progress bar room
+
+### 🛡 YouTube's "not a bot" check
+- When YouTube blocks the connection, the player stops and says what to do, instead of skipping through the queue (which made the block last longer); nothing is fetched ahead for 15 minutes
+- **Optional:** Settings → Streaming → *Use my YouTube sign-in when YouTube asks to check I'm not a bot* tries once more as you (signed in to YouTube Music in Nabbit or from your browser through the extension)
+- Songs that can't stream are now written to the video log too (Ctrl+click the Video button)
+
+### 🐛 Fixes
+- Right-click menus (the speaker's Play through, …) open over full-screen lyrics and the visualizer
+
 ## 0.3.10
 
 ### 🎚 DJ mode, rebuilt
