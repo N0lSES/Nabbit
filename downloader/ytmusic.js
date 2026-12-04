@@ -76,6 +76,9 @@ function bigArt(url) {
   return url;
 }
 
+// Marked explicit on YouTube Music (its "E" badge beside the title or under it).
+// (looked for anywhere in the row: where it sits differs between search, playlists, albums and homes)
+const explicitOf = (r) => { try { return !!r && /MUSIC_EXPLICIT_BADGE|"label":"Explicit"/.test(JSON.stringify(r)); } catch { return false; } };
 function parseRow(r, type) {
   const cols = r.flexColumns || [];
   const title = runsOf(cols[0]).map((x) => x.text).join('').trim();
@@ -145,6 +148,7 @@ function parseRow(r, type) {
     thumbnail: bigArt(thumbs.length ? thumbs[thumbs.length - 1].url : null)
       || (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null),
     url,
+    ...(explicitOf(r) ? { explicit: true } : {}),
   };
 }
 
@@ -220,6 +224,7 @@ function parseTile(t) {
     note: words.filter((w) => w !== kindWord && w !== year && !artists.some((a) => a.name === w)).join(' · ') || null,
     thumbnail,
     url,
+    ...(explicitOf(t) ? { explicit: true } : {}),
   };
 }
 
@@ -272,6 +277,42 @@ function playerRequest(videoId) {
   delete body.browseId;
   body.videoId = String(videoId);
   return { url: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false', init: { ...req.init, body: JSON.stringify(body) } };
+}
+// ---------- Songs by id (Google Takeout gives only ids) ----------
+// YouTube Music's own "get_queue": the songs for up to 50 ids at once, as its queue shows them.
+function queueRequest(videoIds) {
+  const req = browseRequest('x');
+  const body = JSON.parse(req.init.body);
+  delete body.browseId;
+  body.videoIds = (Array.isArray(videoIds) ? videoIds : []).filter((x) => /^[\w-]{11}$/.test(x)).slice(0, 50);
+  return { url: 'https://music.youtube.com/youtubei/v1/music/get_queue?prettyPrint=false', init: { ...req.init, body: JSON.stringify(body) } };
+}
+/** get_queue's answer → Map(videoId → { title, artist, artistLinks, album, albumUrl, duration, thumbnail }). */
+function parseQueue(json) {
+  const out = new Map();
+  for (const q of (json && json.queueDatas) || []) {
+    const c = q && q.content;
+    const r = c && (c.playlistPanelVideoRenderer || (c.playlistPanelVideoWrapperRenderer && c.playlistPanelVideoWrapperRenderer.primaryRenderer && c.playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer));
+    if (!r || !/^[\w-]{11}$/.test(r.videoId || '')) continue;
+    const runs = (r.longBylineText && r.longBylineText.runs) || (r.shortBylineText && r.shortBylineText.runs) || [];
+    const artistLinks = [];
+    let album = null, albumUrl = null;
+    for (const run of runs) {
+      const pt = pageType(run);
+      const id = run.navigationEndpoint && run.navigationEndpoint.browseEndpoint && run.navigationEndpoint.browseEndpoint.browseId;
+      if ((pt === 'MUSIC_PAGE_TYPE_ARTIST' || pt === 'MUSIC_PAGE_TYPE_USER_CHANNEL') && id) artistLinks.push({ name: String(run.text || '').trim(), url: artistUrl(id) });
+      else if (pt === 'MUSIC_PAGE_TYPE_ALBUM' && id) { album = String(run.text || '').trim(); albumUrl = `https://music.youtube.com/browse/${id}`; }
+    }
+    // No linked artist: the first words before " • ".
+    const plain = runs.map((x) => x.text).join('').split(' • ')[0].trim();
+    const thumbs = (r.thumbnail && r.thumbnail.thumbnails) || [];
+    out.set(r.videoId, {
+      title: textOf(r.title).trim(), artist: artistLinks.length ? artistLinks.map((a) => a.name).join(', ') : plain || null, artistLinks, album, albumUrl,
+      duration: toSeconds(textOf(r.lengthText)) || null, thumbnail: bigArt(thumbs.length ? thumbs[thumbs.length - 1].url : null),
+      ...(explicitOf(r) ? { explicit: true } : {}),
+    });
+  }
+  return out;
 }
 /** → { video (a music video or someone's upload, not the album track), type, title, artist, duration } or null. */
 function parsePlayer(json) {
@@ -440,5 +481,5 @@ function parseRelated(json) {
   return out;
 }
 
-module.exports = { searchRequest, parseSearch, bigArt, PARAMS, CLIENT, browseRequest, parseArtist, parseTile, artistId, artistUrl, nextRequest, relatedBrowseId, parseRelated,
+module.exports = { queueRequest, parseQueue, searchRequest, parseSearch, bigArt, PARAMS, CLIENT, browseRequest, parseArtist, parseTile, artistId, artistUrl, nextRequest, relatedBrowseId, parseRelated,
   parseSections, authHeaders, loggedIn, accountMenuRequest, playerRequest, parsePlayer, parseAccount, parseHome, browseIdOf, parseSetPage, setContinuation, continuationRequest, setCount };

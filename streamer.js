@@ -51,7 +51,10 @@ const MP3_OUT = { ext: 'mp3', format: 'mp3', reencode: true };
  * refuses (403) is asked again after a moment: YouTube now and then leaves a range hanging or refuses
  * one, then answers the same request fine straight after.
  */
-async function fetchToFile(fetchFn, src, file, { signal, onBytes = () => {}, refresh = null, chunk = 2 * 1024 * 1024, parallel = 4, stallMs = 10000, retryWait = 700, limit = null } = {}) {
+// onStart(total): the song's size, once known (0: unknown); onWrite(pos, len): bytes written there (they
+// arrive out of order: a few ranges at once); tailEarly: the last range is fetched second (a WebM's
+// index is at its end: a player reading the file as it arrives asks for it early).
+async function fetchToFile(fetchFn, src, file, { signal, onBytes = () => {}, onStart = () => {}, onWrite = () => {}, tailEarly = false, refresh = null, chunk = 2 * 1024 * 1024, parallel = 4, stallMs = 10000, retryWait = 700, limit = null } = {}) {
   let cur = src, refreshing = null;
   // limit: { rate } (bytes a second, 0 none), read as it goes, so it can be lifted part-way (a song
   // fetched ahead in the background, then played).
@@ -87,7 +90,10 @@ async function fetchToFile(fetchFn, src, file, { signal, onBytes = () => {}, ref
         try { if (rq.res.body) rq.res.body.cancel(); } catch { /* fine */ }
         last = new Error(`The site answered ${st}`);
         // First a fresh address (it may just have expired); after that, the same again after a moment.
-        if (attempt === 0 && refresh) { if (!refreshing) refreshing = Promise.resolve(refresh()).then((s2) => { cur = s2; }).finally(() => { refreshing = null; }); await refreshing; }
+        // An address YouTube said to wait for (its ad): just not ready yet, asked again after a moment
+        // (twice) before it's looked up again.
+        if (cur && cur.readyWait && attempt < 2) { await new Promise((ok) => setTimeout(ok, 1500)); continue; }
+        if (attempt === (cur && cur.readyWait ? 2 : 0) && refresh) { if (!refreshing) refreshing = Promise.resolve(refresh()).then((s2) => { cur = s2; }).finally(() => { refreshing = null; }); await refreshing; }
         else await new Promise((ok) => setTimeout(ok, retryWait));
         continue;
       }
@@ -100,7 +106,7 @@ async function fetchToFile(fetchFn, src, file, { signal, onBytes = () => {}, ref
     let pos = start;
     try {
       for await (const d of Readable.fromWeb(rq.res.body)) {
-        rq.watch(); fs.writeSync(fd, d, 0, d.length, pos); pos += d.length; count(d.length);
+        rq.watch(); fs.writeSync(fd, d, 0, d.length, pos); onWrite(pos, d.length); pos += d.length; count(d.length);
         all += d.length;
         // Held to the limit: reading waits, so the site slows down to it (no bursts on the line).
         const rate = limit && limit.rate > 0 ? limit.rate : 0;
@@ -118,11 +124,13 @@ async function fetchToFile(fetchFn, src, file, { signal, onBytes = () => {}, ref
     if (first.res.status !== 206 || !total) {
       // No ranges: the whole file in one request.
       const want = Number(first.res.headers.get('content-length')) || 0;
+      onStart(want);
       let got = 0;
       await put(first, 0, (n) => { got += n; onBytes(got, want); });
       if (want && got !== want) throw new Error('The download ended early');
       return;
     }
+    onStart(total);
     let done = 0;
     const count = (n) => { done += n; onBytes(done, total); };
     // The first range: read, else (a stall part-way) asked again.
@@ -137,6 +145,7 @@ async function fetchToFile(fetchFn, src, file, { signal, onBytes = () => {}, ref
     }
     const ranges = [];
     for (let s = chunk; s < total; s += chunk) ranges.push([s, Math.min(total, s + chunk) - 1]);
+    if (tailEarly && ranges.length > 1) ranges.unshift(ranges.pop());
     let i = 0;
     const worker = async () => {
       while (i < ranges.length) {
@@ -187,6 +196,65 @@ function serveFile(req, res, file) {
   res.on('close', () => stream.destroy());
   stream.pipe(res);
 }
+
+// ---------- A song playing while it downloads (download-first, the default) ----------
+// The player starts as soon as the beginning is on this PC; the rest comes in behind it (4 ranges at a
+// time, much faster than it plays). Its file while it downloads: prog = { file, ext, total, spans
+// (the parts written, [start, end) sorted and joined), done, error, wake() }.
+function newProg(file, ext) {
+  const prog = { file, ext, total: 0, spans: [], done: false, error: null, waiters: new Set() };
+  prog.wake = () => { const w = [...prog.waiters]; prog.waiters.clear(); for (const f of w) f(); };
+  prog.add = (a, n) => {
+    let b = a + n;
+    const out = [];
+    for (const sp of prog.spans) {
+      if (sp[1] < a || sp[0] > b) out.push(sp);
+      else { a = Math.min(a, sp[0]); b = Math.max(b, sp[1]); }
+    }
+    out.push([a, b]);
+    out.sort((x, y) => x[0] - y[0]);
+    prog.spans = out;
+    prog.wake();
+  };
+  // How far from pos the file is written without a gap (0: not yet).
+  prog.availFrom = (pos) => { for (const sp of prog.spans) if (sp[0] <= pos && pos < sp[1]) return sp[1] - pos; return 0; };
+  prog.next = () => new Promise((ok) => prog.waiters.add(ok));
+  return prog;
+}
+async function servePartial(req, res, prog) {
+  const size = prog.total;
+  const type = TYPES[String(prog.ext).toLowerCase()] || 'application/octet-stream';
+  const range = parseRange(req.headers.range, size);
+  if (range === false) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+  const head = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
+  const start = range ? range.start : 0, end = range ? range.end : size - 1;
+  if (range) res.writeHead(206, { ...head, 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${size}` });
+  else res.writeHead(200, { ...head, 'Content-Length': size });
+  if (req.method === 'HEAD') return res.end();
+  let closed = false;
+  res.on('close', () => { closed = true; prog.wake(); });
+  let fd = null;
+  try {
+    fd = fs.openSync(prog.file, 'r'); // (kept open: the file is renamed when it's whole, it reads on)
+    const buf = Buffer.alloc(256 * 1024);
+    let pos = start;
+    while (pos <= end && !closed) {
+      const avail = prog.availFrom(pos);
+      if (!avail) {
+        if (prog.error) throw prog.error;
+        await prog.next();
+        continue;
+      }
+      const n = fs.readSync(fd, buf, 0, Math.min(buf.length, avail, end - pos + 1), pos);
+      if (n <= 0) { await prog.next(); continue; }
+      pos += n;
+      if (!res.write(Buffer.from(buf.subarray(0, n)))) await new Promise((ok) => { res.once('drain', ok); res.once('close', ok); });
+    }
+    res.end();
+  } catch { res.destroy(); } finally { if (fd != null) { try { fs.closeSync(fd); } catch { /* fine */ } } }
+}
+// Enough of the song on this PC to start playing it (its beginning).
+const PLAY_FROM = 384 * 1024;
 
 /**
  * opts: { cacheDir, resolve(pageUrl, quality) → { url, headers, protocol, ext, acodec, meta }, ffmpeg (path),
@@ -280,14 +348,24 @@ function createStreamer(opts) {
       const ext = String(src.ext || 'm4a').replace(/[^\w]/g, '') || 'm4a';
       const part = path.join(tempDir, `${key}.${ext}.part`);
       let last = -1;
-      await fetchToFile(fetchFn, src, part, { signal: ctrl.signal, refresh: () => freshSource(t), limit: t.limit, parallel: t.limit.rate ? 1 : 4,
+      const prog = newProg(part, ext);
+      t.prog = prog;
+      await fetchToFile(fetchFn, src, part, { signal: ctrl.signal, refresh: () => freshSource(t), limit: t.limit, parallel: t.limit.rate ? 1 : 4, tailEarly: true,
+        onStart: (total) => { prog.total = total; prog.wake(); },
+        onWrite: (pos, n) => prog.add(pos, n),
         onBytes: (got, want) => { const p = want ? Math.floor((got / want) * 100) : null; if (p !== last) { last = p; report(p); } } });
       const final = part.replace(/\.part$/, '');
       fs.renameSync(part, final);
+      prog.done = true;
+      prog.file = final;
+      t.prog = null;
+      prog.wake();
       whole(key, final, t);
+      if (t.playing) onCached(key); // (played while it came in: it's whole now)
       return final;
     })().catch((e) => {
       t.dl = null;
+      if (t.prog) { t.prog.error = e; t.prog.wake(); t.prog = null; }
       try { for (const n of fs.readdirSync(tempDir)) if (n.startsWith(`${key}.`) && n.endsWith('.part')) fs.rmSync(path.join(tempDir, n), { force: true }); } catch { /* fine */ }
       throw e;
     }).finally(() => { t.dlAbort = null; t.dlProgress = null; });
@@ -317,8 +395,13 @@ function createStreamer(opts) {
 
   async function freshSource(t) {
     t.src = await resolve(t.pageUrl, t.quality);
+    t.srcAt = Date.now();
     return t.src;
   }
+  // A looked-up address kept from earlier (hovering, the top search results): YouTube's last about 6
+  // hours, so one older than 3 is looked up again rather than refused on the way.
+  const SRC_KEEP = 3 * 3600e3;
+  const staleSrc = (t) => { if (t.src && !(Date.now() - (t.srcAt || 0) < SRC_KEEP) && !t.prog && !t.job) t.src = null; };
 
   // Saves the whole track into the cache (once per track and quality).
   function cacheJob(key, t) {
@@ -450,6 +533,8 @@ function createStreamer(opts) {
       if (file) { touch(file); return serveFile(req, res, file); }
       const t = tracks.get(key);
       if (!t) { res.writeHead(404); return res.end(); }
+      // Playing while it downloads: what's here, then the rest as it arrives.
+      if (t.prog && t.prog.total) return await servePartial(req, res, t.prog);
       if (!t.src) await freshSource(t);
       if (isHls(t.src.protocol)) {
         if (!t.job) cacheJob(key, t);
@@ -481,6 +566,7 @@ function createStreamer(opts) {
       return { key, src: `http://127.0.0.1:${port}/s/${key}`, cached: true, meta: t.src ? t.src.meta : null };
     }
     if (t.warming && !fresh) { try { await t.warming; } catch { /* look it up below */ } }
+    staleSrc(t);
     if (download) {
       // The song changed: the last one's file goes (the one fetched ahead stays).
       current = key;
@@ -488,9 +574,23 @@ function createStreamer(opts) {
       dropTemp([key, ...ahead]);
       if (fresh) { t.src = null; t.dl = null; try { const f = tempFile(key); if (f) fs.rmSync(f, { force: true }); } catch { /* fine */ } }
       if (!t.src) await freshSource(t);
-      await downloadJob(key, t, onProgress);
+      const job = downloadJob(key, t, onProgress);
+      // Played as soon as its beginning is here (the rest comes in behind it); a segmented stream
+      // (SoundCloud's HLS, joined by ffmpeg) or a site without a size: once it's whole, as before.
+      t.playing = true;
+      const begun = (async () => {
+        for (;;) {
+          const p = t.prog;
+          if (!p) return false;
+          if (p.error) throw p.error;
+          if (p.total > PLAY_FROM * 2 && p.availFrom(0) >= PLAY_FROM) return true; // (a small file: just its whole)
+          await p.next();
+        }
+      })();
+      const early = await Promise.race([job.then(() => false), begun.catch(() => false)]);
+      if (!early) await job;
       if (current !== key) throw new Error('Stopped');
-      return { key, src: `http://127.0.0.1:${port}/s/${key}`, cached: false, local: true, meta: t.src.meta || null };
+      return { key, src: `http://127.0.0.1:${port}/s/${key}`, cached: false, local: !early, partial: early, meta: t.src.meta || null };
     }
     if (!t.src || fresh) await freshSource(t);
     cacheJob(key, t);
@@ -508,6 +608,24 @@ function createStreamer(opts) {
       localFiles.set(token, file);
       return `http://127.0.0.1:${port}/f/${token}`;
     },
+    /** Where each song stands, for the lists' badges: url → 'saved' (in the cache), 'ready' (whole in
+     * the temporary folder, or looked up recently), 'looking' (being looked up) or null. One read of
+     * each folder for the whole list. */
+    status(pageUrls, quality = 'normal') {
+      if (!QUALITIES.includes(quality)) quality = 'normal';
+      const names = (dir) => { try { return fs.readdirSync(dir).filter((n) => !n.endsWith('.part')).map((n) => n.slice(0, 24)); } catch { return []; } };
+      const saved = new Set(names(cacheDir)), temp = new Set(names(tempDir));
+      const out = {};
+      for (const u of Array.isArray(pageUrls) ? pageUrls : []) {
+        if (typeof u !== 'string' || !/^https:\/\//.test(u)) continue;
+        const key = keyOf(u, quality);
+        const t = tracks.get(key);
+        out[u] = saved.has(key) ? 'saved' : temp.has(key) ? 'ready'
+          : t && t.warming ? 'looking'
+            : t && (t.prog || (t.src && Date.now() - (t.srcAt || 0) < SRC_KEEP)) ? 'ready' : null;
+      }
+      return out;
+    },
     // Looks a track up ahead of time (hovering ▶), without saving it.
     async warm(pageUrl, quality = 'normal') {
       if (typeof pageUrl !== 'string' || !/^https:\/\//.test(pageUrl)) return false;
@@ -516,6 +634,7 @@ function createStreamer(opts) {
       if (cachedFile(key)) return true;
       let t = tracks.get(key);
       if (!t) { t = { pageUrl, quality }; tracks.set(key, t); }
+      staleSrc(t);
       if (!t.src) { if (!t.warming) t.warming = freshSource(t).finally(() => { t.warming = null; }); await t.warming; }
       return true;
     },

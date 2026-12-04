@@ -267,7 +267,16 @@ function bundled(dir, name) {
     .filter(Boolean)
     .find((p) => fs.existsSync(p)) || null;
 }
-const ytDlpPath = () => bundled('bin', isWin ? 'yt-dlp.exe' : 'yt-dlp') || 'yt-dlp';
+// yt-dlp: on Windows, its unpacked build when Nabbit has fetched one (ytUnpacked below: it starts much
+// quicker than the single-file yt-dlp.exe, which unpacks itself into a temporary folder every run), else
+// the one in bin.
+const ytDlpPath = () => { try { const u = ytUnpackedExe(); if (u) return u; } catch { /* not set up yet */ } return bundled('bin', isWin ? 'yt-dlp.exe' : 'yt-dlp') || 'yt-dlp'; };
+// The tools in bin (Deno, for yt-dlp's YouTube challenges) found by everything Nabbit starts: yt-dlp
+// looks for Deno beside itself or on PATH, and the unpacked build lives elsewhere.
+{
+  const binDir = [process.resourcesPath && path.join(process.resourcesPath, 'bin'), path.join(__dirname, 'bin')].filter(Boolean).find((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } });
+  if (binDir) { const k = Object.keys(process.env).find((x) => x.toUpperCase() === 'PATH') || 'PATH'; if (!String(process.env[k] || '').split(path.delimiter).includes(binDir)) process.env[k] = [binDir, process.env[k]].filter(Boolean).join(path.delimiter); }
+}
 
 // Converter engines (fetched by `npm run setup` into vendor/engines): the same ffmpeg and Ghostscript
 // builds File Converter ships. Falls back to ffmpeg-static / Ghostscript on PATH.
@@ -2253,7 +2262,8 @@ async function libScan(retryUnread = false) {
         const st = sts[k];
         if (!st) return;
         const old = L.tracks[f];
-        if (!old || old.size !== st.size || Math.round(old.mtime) !== Math.round(st.mtimeMs) || old.mtime === -1 || (retry && old.unread)) todo.push({ f, st });
+        // (also songs read before Nabbit noted whether they're explicit: read again once, in the background)
+        if (!old || old.size !== st.size || Math.round(old.mtime) !== Math.round(st.mtimeMs) || old.mtime === -1 || (retry && old.unread) || (!old.unread && !('explicit' in old))) todo.push({ f, st });
       });
     }
     let done = 0, shownAt = Date.now();
@@ -2946,11 +2956,20 @@ async function coverFile(p, size = 360) {
   const dir = path.join(app.getPath('userData'), 'covers');
   fs.mkdirSync(dir, { recursive: true });
   const out = path.join(dir, `${crypto.createHash('sha1').update(`${src}|${st.mtimeMs}|${st.size}|${px}`).digest('hex').slice(0, 20)}.jpg`);
+  // Made into a file of its own, then moved into place: a cover asked for while it's being made waits
+  // for it (it never finds a half-written file, which read as no cover and stayed that way).
+  if (coverJobs.has(out)) await coverJobs.get(out);
   if (!fs.existsSync(out)) {
     if (!coverJobs.has(out)) {
+      const tmp = `${out}.${process.pid}.${Date.now()}.part.jpg`;
       coverJobs.set(out, (async () => {
-        const run = (from, args) => new Promise((resolve) => bgExecFile(FFMPEG, ['-v', 'error', '-y', '-i', from, ...args, ...(full ? [] : ['-vf', `scale=${px}:${px}:force_original_aspect_ratio=increase,crop=${px}:${px}`]), '-frames:v', '1', '-q:v', full ? '2' : '4', out],
-          { windowsHide: true, timeout: 20000 }, (err) => resolve(!err && fs.existsSync(out) && fs.statSync(out).size > 0)));
+        const run = (from, args) => new Promise((resolve) => bgExecFile(FFMPEG, ['-v', 'error', '-y', '-i', from, ...args, ...(full ? [] : ['-vf', `scale=${px}:${px}:force_original_aspect_ratio=increase,crop=${px}:${px}`]), '-frames:v', '1', '-q:v', full ? '2' : '4', tmp],
+          { windowsHide: true, timeout: 20000 }, (err) => {
+            let ok = !err && isFile(tmp) && fs.statSync(tmp).size > 0;
+            if (ok) { try { moveFile(tmp, out); } catch { ok = false; } }
+            if (!ok) fs.rm(tmp, { force: true }, () => {});
+            resolve(ok);
+          }));
         if (src === p ? await run(p, ['-map', '0:v:0']) : await run(src, [])) return;
         // The chosen image wouldn't open: fall back to the embedded picture, then any image.
         if (src !== p && embedded && await run(p, ['-map', '0:v:0'])) return;
@@ -3371,7 +3390,7 @@ function lookUrl() {
       const all = Object.entries({ ...(readSettings().discordLookUrls || {}), [k]: j.url }).slice(-8);
       writeSettings({ discordLookUrls: Object.fromEntries(all) });
       dcUpdate();
-    })().catch((e) => console.warn('Discord look:', e.message)).finally(() => { lookSending = null; });
+    })().catch((e) => { console.warn('Discord look:', e.message); dcLog(`Couldn't put your Nabbit's picture online (${e.message})`); }).finally(() => { lookSending = null; });
   }
   return null;
 }
@@ -3403,6 +3422,35 @@ function dcView() {
   return { discordMode: o.mode, discordPicture: o.picture, discordAppId: readSettings().discordAppId || '', discordBuiltIn: !!DISCORD_APP_ID, discordAlbum: o.album,
     discordTime: o.time, discordPlay: o.play, discordConnected: presence.ready, discordHasApp: !!o.appId, discordExact: !!dcAvatarUrl() };
 }
+// Discord trouble, in video-log.txt (Ctrl+click the Video button), so it can be read on a friend's PC:
+// each message at most once an hour.
+const dcLogged = new Map();
+function dcLog(msg) {
+  const t = dcLogged.get(msg);
+  if (t && Date.now() - t < 3600e3) return;
+  dcLogged.set(msg, Date.now());
+  videoLog(`Discord: ${msg}`);
+}
+// This PC's clock against the internet's (the look server's Date): Discord draws the song's time bar
+// from when it started, so a clock that's off leaves it stuck (at the start, or full). Checked when
+// Discord first shows a song, then every 6 hours; the song's times are told in the right time.
+let dcSkew = 0, dcSkewAt = 0;
+function dcCheckClock() {
+  if (Date.now() - dcSkewAt < 6 * 3600e3) return;
+  dcSkewAt = Date.now();
+  const server = lookServer() || 'https://discord.com';
+  const sent = Date.now();
+  net.fetch(`${server}/`, { method: 'HEAD', signal: AbortSignal.timeout(10000) }).then((r) => {
+    const at = Date.parse(r.headers.get('date') || '');
+    if (!Number.isFinite(at)) return;
+    const mid = (sent + Date.now()) / 2;
+    const off = at - mid; // (the Date header is to the second)
+    const was = dcSkew;
+    dcSkew = Math.abs(off) > 3000 ? Math.round(off) : 0;
+    if (Math.abs(off) > 30000) dcLog(`This PC's clock is ${Math.round(Math.abs(off) / 1000)} s ${off > 0 ? 'behind' : 'ahead'}; the song's time bar is corrected for it (setting the clock right fixes it everywhere)`);
+    if (dcSkew !== was) dcUpdate();
+  }).catch(() => { dcSkewAt = 0; });
+}
 let dcWasReady = false;
 function dcUpdate() {
   const o = dcOpts();
@@ -3411,8 +3459,9 @@ function dcUpdate() {
   const tools = discord.toolsText([...jobs.keys()].map((id) => (jobInfo.get(id) || {}).type).filter(Boolean));
   if (tools) tools.since = dcToolsSince || (dcToolsSince = Date.now()); else dcToolsSince = 0;
   // Paused: the song stays a few minutes with him asleep (discord-rpc.js drops it after 5).
-  const song = dcSong;
-  presence.set(discord.activity(song, tools, { ...o, avatar: dcAvatarUrl(), preset: discord.presetFor(dcLook.colour), getUrl: NABBIT_PAGE }));
+  const song = dcSong && dcSkew && dcSong.pausedAt ? { ...dcSong, pausedAt: dcSong.pausedAt + dcSkew } : dcSong;
+  if (song) dcCheckClock();
+  presence.set(discord.activity(song, tools, { ...o, avatar: dcAvatarUrl(), preset: discord.presetFor(dcLook.colour), getUrl: NABBIT_PAGE, now: Date.now() + dcSkew }));
 }
 // Settings shows whether Discord is connected.
 setInterval(() => { if (presence.ready !== dcWasReady) { dcWasReady = presence.ready; settingsChanged(); } }, 3000).unref();
@@ -3582,7 +3631,7 @@ function badgeUrl() {
       const all = Object.entries({ ...(readSettings().discordBadgeUrls || {}), [`${server}|${want.hash}`]: j.url }).slice(-200);
       writeSettings({ discordBadgeUrls: Object.fromEntries(all) });
       dcUpdate();
-    })().catch((e) => console.warn('Discord badge:', e.message)).finally(() => { badgeSending = null; });
+    })().catch((e) => { console.warn('Discord badge:', e.message); dcLog(`Couldn't put your dancing Nabbit online, so Discord shows him still (${e.message})`); }).finally(() => { badgeSending = null; });
   }
   return null; // his still picture meanwhile
 }
@@ -4006,6 +4055,7 @@ function ytDlpSelfUpdate() {
   const exe = bundled('bin', isWin ? 'yt-dlp.exe' : 'yt-dlp');
   if (!exe) return;
   if (ytPinned(exe)) return;
+  if (ytUnpackedOn()) { ytUnpackedUpdate(); return; } // (the unpacked build is the one in use: it's updated instead)
   if (!ytGuard.mayUpdate(ytGuardGet())) return; // judging a new one, or holding off after going back
   const stamp = path.join(app.getPath('userData'), 'yt-dlp-updated.txt');
   let last = 0;
@@ -4029,8 +4079,8 @@ function ytDlpSelfUpdate() {
 let ytSwapTimer = null;
 function ytDlpTimed(ms, ok) {
   const exe = bundled('bin', isWin ? 'yt-dlp.exe' : 'yt-dlp');
-  if (!exe) return; // (timed while pinned too: the times to compare an update with later)
-  const st = ytGuard.record(ytGuardGet(), ytExeId(exe), ms, ok);
+  if (!exe && !ytUnpackedExe()) return; // (timed while pinned too: the times to compare an update with later)
+  const st = ytGuard.record(ytGuardGet(), ytCurrentId(), ms, ok);
   ytGuardSet(st);
   if (!st.trial) return;
   const verdict = ytGuard.judge(st);
@@ -4039,6 +4089,8 @@ function ytDlpTimed(ms, ok) {
 }
 function ytRollback(exe) {
   clearTimeout(ytSwapTimer);
+  if (ytUnpackedExe() || ytGuardGet().id.startsWith('u:') || String((ytGuardGet().prev || {}).id || '').startsWith('u:')) { ytUnpackedRollback(); return; }
+  if (!exe) return;
   const dir = path.dirname(exe), prev = path.join(dir, isWin ? 'yt-dlp.prev.exe' : 'yt-dlp.prev');
   if (!isFile(prev)) { ytGuardSet({ ...ytGuardGet(), trial: false }); return; } // nothing to go back to
   try {
@@ -4052,6 +4104,116 @@ function ytRollback(exe) {
   if (Notification.isSupported()) new Notification({ title: 'Nabbit went back to the previous yt-dlp', body: `The update was slower at looking songs up, so the version before it is back. Updates try again in ${ytGuard.HOLD_DAYS} days.`, silent: true }).show();
 }
 app.whenReady().then(() => setTimeout(ytDlpSelfUpdate, 60000));
+
+// ---------- yt-dlp unpacked (Windows) ----------
+// yt-dlp.exe is one file that unpacks itself into a temporary folder each time it runs, a second or more
+// before it does anything: every song looked up pays it. yt-dlp's own unpacked build (yt-dlp_win.zip on
+// its releases) starts straight away. Fetched from yt-dlp's GitHub releases (checked against the
+// release's SHA2-256SUMS), unpacked into <userData>\yt-dlp\<version>\, tried (--version) and then
+// used; a newer release fetched the same way once a day. Judged like an update (ytdlp-guard.js): clearly
+// slower or failing → back to the one before (the previous version, or bin's yt-dlp.exe). Not with
+// yt-dlp.pin in bin (a version kept on purpose), nor with Settings → ytUnpacked false.
+const ytUnpackedRoot = () => path.join(app.getPath('userData'), 'yt-dlp');
+const ytUnpackedFile = () => path.join(ytUnpackedRoot(), 'current.json');
+let ytUnpackedState = null;
+function ytUnpackedGet() {
+  if (!ytUnpackedState) { try { ytUnpackedState = JSON.parse(fs.readFileSync(ytUnpackedFile(), 'utf8')) || {}; } catch { ytUnpackedState = {}; } }
+  return ytUnpackedState;
+}
+function ytUnpackedSet(st) { ytUnpackedState = st; try { fs.mkdirSync(ytUnpackedRoot(), { recursive: true }); fs.writeFileSync(ytUnpackedFile(), JSON.stringify(st)); } catch { /* next time */ } }
+const ytUnpackedOn = () => {
+  if (!isWin || readSettings().ytUnpacked === false) return false;
+  const exe = bundled('bin', 'yt-dlp.exe');
+  return !(exe && ytPinned(exe));
+};
+const ytVerOk = (v) => /^[\w.@-]{4,40}$/.test(String(v || ''));
+function ytUnpackedExe() {
+  if (!ytUnpackedOn()) return null;
+  const v = ytUnpackedGet().current;
+  if (!ytVerOk(v)) return null;
+  const exe = path.join(ytUnpackedRoot(), v, 'yt-dlp.exe');
+  return isFile(exe) ? exe : null;
+}
+// The version in use, for the guard: the unpacked build's release, else bin's file.
+function ytCurrentId() {
+  const u = ytUnpackedExe();
+  if (u) return `u:${ytUnpackedGet().current}`;
+  const exe = bundled('bin', isWin ? 'yt-dlp.exe' : 'yt-dlp');
+  return exe ? ytExeId(exe) : '';
+}
+let ytUnpackedBusy = false;
+async function ytUnpackedUpdate(force = false) {
+  if (ytUnpackedBusy || !ytUnpackedOn() || !ytGuard.mayUpdate(ytGuardGet())) return;
+  const st0 = ytUnpackedGet();
+  if (!force && st0.checkedAt && Date.now() - st0.checkedAt < 20 * 3600e3 && ytUnpackedExe()) return;
+  ytUnpackedBusy = true;
+  const dl = path.join(app.getPath('temp'), `nabbit-yt-dlp-${process.pid}-${Date.now()}.zip`);
+  let part = null;
+  try {
+    const rel = await (await net.fetch('https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest', { headers: { accept: 'application/vnd.github+json', 'user-agent': 'Nabbit' }, signal: AbortSignal.timeout(20000) })).json();
+    const tag = String(rel && rel.tag_name || '');
+    if (!ytVerOk(tag)) throw new Error('No release found');
+    if (st0.current === tag && ytUnpackedExe()) { ytUnpackedSet({ ...ytUnpackedGet(), checkedAt: Date.now() }); return; }
+    const base = `https://github.com/yt-dlp/yt-dlp/releases/download/${tag}`;
+    const sums = await (await net.fetch(`${base}/SHA2-256SUMS`, { signal: AbortSignal.timeout(20000) })).text();
+    const want = (/^([0-9a-f]{64})\s+\*?yt-dlp_win\.zip\s*$/mi.exec(sums) || [])[1];
+    if (!want) throw new Error('No checksum for yt-dlp_win.zip');
+    const res = await net.fetch(`${base}/yt-dlp_win.zip`, { signal: AbortSignal.timeout(300000) });
+    if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (crypto.createHash('sha256').update(buf).digest('hex') !== want.toLowerCase()) throw new Error("The download didn't match its checksum");
+    fs.writeFileSync(dl, buf);
+    const dest = path.join(ytUnpackedRoot(), tag);
+    part = `${dest}.part`;
+    fs.rmSync(part, { recursive: true, force: true });
+    fs.mkdirSync(part, { recursive: true });
+    // Windows' own tar unpacks zips (Windows 10 and later).
+    await new Promise((ok, no) => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', dl, '-C', part], { windowsHide: true, timeout: 120000 }, (e) => (e ? no(e) : ok())));
+    // (the zip may hold the files in a folder of their own)
+    let exeDir = part;
+    if (!isFile(path.join(exeDir, 'yt-dlp.exe'))) { const sub = fs.readdirSync(part).map((n) => path.join(part, n)).find((d) => isFile(path.join(d, 'yt-dlp.exe'))); if (sub) exeDir = sub; }
+    if (!isFile(path.join(exeDir, 'yt-dlp.exe'))) throw new Error('No yt-dlp.exe in the download');
+    const ver = await new Promise((ok) => execFile(path.join(exeDir, 'yt-dlp.exe'), ['--version'], { windowsHide: true, timeout: 60000 }, (e, out) => ok(e ? '' : String(out || '').trim())));
+    if (!ver) throw new Error("The unpacked yt-dlp didn't start");
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.renameSync(exeDir, dest);
+    if (exeDir !== part) fs.rmSync(part, { recursive: true, force: true });
+    part = null;
+    const beforeId = ytCurrentId();
+    const was = ytUnpackedExe() ? st0.current : 'bundled';
+    ytUnpackedSet({ current: tag, prev: was, checkedAt: Date.now() });
+    // Judged against the one before (its lookups' times kept under its own name).
+    const g = ytGuardGet();
+    ytGuardSet(ytGuard.updated(g.id === beforeId ? g : { ...g, id: beforeId }, `u:${tag}`));
+    // Older unpacked versions than the one before: gone.
+    for (const n of fs.readdirSync(ytUnpackedRoot())) {
+      const full = path.join(ytUnpackedRoot(), n);
+      if (n === tag || n === was || n === 'current.json') continue;
+      fs.rm(full, { recursive: true, force: true }, () => {});
+    }
+    console.log(`yt-dlp: using the unpacked build ${tag}`);
+  } catch (e) {
+    console.warn('yt-dlp unpacked:', e.message);
+    ytUnpackedSet({ ...ytUnpackedGet(), checkedAt: Date.now() - 18 * 3600e3 }); // tried again in a couple of hours
+  } finally {
+    ytUnpackedBusy = false;
+    fs.rm(dl, { force: true }, () => {});
+    if (part) fs.rm(part, { recursive: true, force: true }, () => {});
+  }
+}
+// Back to the one before (the update was slower or failing): the previous unpacked version, or bin's.
+function ytUnpackedRollback() {
+  const st = ytUnpackedGet();
+  const prev = st.prev && st.prev !== 'bundled' && isFile(path.join(ytUnpackedRoot(), st.prev, 'yt-dlp.exe')) ? st.prev : null;
+  ytUnpackedSet({ current: prev, prev: null, checkedAt: Date.now(), dropped: st.current });
+  const g = ytGuard.rolledBack(ytGuardGet());
+  ytGuardSet({ ...g, id: ytCurrentId() });
+  const r = g.rolledBack || {};
+  console.warn(`yt-dlp: ${st.current} was slower (${Math.round(r.msNew)} ms vs ${Math.round(r.msOld)} ms a lookup) — back to ${prev || "bin's yt-dlp.exe"} for ${ytGuard.HOLD_DAYS} days.`);
+  if (Notification.isSupported()) new Notification({ title: 'Nabbit went back to the previous yt-dlp', body: `The new one was slower at looking songs up, so the one before it is back. It tries again in ${ytGuard.HOLD_DAYS} days.`, silent: true }).show();
+}
+// First run: fetched soon after start (not waiting for the daily check), unless that just failed.
+app.whenReady().then(() => setTimeout(() => { if (ytUnpackedOn() && !ytUnpackedExe()) ytUnpackedUpdate(true); }, 15000));
 // A sign-in copy an earlier version kept for yt-dlp (its "not a bot" retries, since taken out): removed.
 app.whenReady().then(() => { try { fs.rmSync(path.join(app.getPath('userData'), 'yt-cookies.txt'), { force: true }); } catch { /* not there */ } });
 
@@ -6191,11 +6353,11 @@ ipcMain.handle('sc-home', async () => {
   let id = a.id;
   if (!id) { const me = await scApi('me'); id = me.id; const all = accountsRead(); all.soundcloud = { ...all.soundcloud, id, name: me.username || null, avatar: soundcloud.bigArt(me.avatar_url), url: me.permalink_url || null }; accountsWrite(all); }
   const get = (p, q) => scApi(p, q).catch((e) => { if (e.message === 'signed-out') throw e; console.warn('SoundCloud home:', p, e.message); return null; });
-  const [selections, stream, history, likes, library] = await Promise.all([
-    get('mixed-selections', { limit: 10 }), get('stream', { limit: 40 }), get('me/play-history/tracks', { limit: 30 }),
-    get(`users/${id}/track_likes`, { limit: 40 }), get('me/library/all', { limit: 40 }),
+  const [selections, stream, history, likes, library, followings] = await Promise.all([
+    get('mixed-selections', { limit: 10 }), get('stream', { limit: 50 }), get('me/play-history/tracks', { limit: 30 }),
+    get(`users/${id}/track_likes`, { limit: 60 }), get('me/library/all', { limit: 60 }), get(`users/${id}/followings`, { limit: 60 }),
   ]);
-  return { account: scAccountInfo(), ...soundcloud.parseHome({ selections, stream, history, likes, library }) };
+  return { account: scAccountInfo(), ...soundcloud.parseHome({ selections, stream, history, likes, library, followings }) };
 });
 // A set's or mix's songs, in order (for playing it): the whole ones, then the rest looked up 50 at a time.
 ipcMain.handle('sc-set-tracks', (_e, ref = {}) => scSetTracks(ref));
@@ -7237,6 +7399,18 @@ const streamCacheLimit = () => {
   const mb = Number(readSettings().streamCacheMB);
   return (Number.isFinite(mb) && mb >= 0 ? mb : 1024) * 1024 * 1024;
 };
+// What a song you're starting is waiting on, told to the window (the play bar and the cover say it):
+// stageNow: page url → { stage, until } from any lookup (a hover's too), stageWatch: page url → the
+// url the window asked to play (a Spotify song, a music video swapped for the album's track …).
+const stageNow = new Map(), stageWatch = new Map();
+function streamStage(pageUrl, stage, extra = {}) {
+  badgesDirty();
+  const st = { stage, ...extra };
+  if (stage) stageNow.set(pageUrl, st); else stageNow.delete(pageUrl);
+  if (stageNow.size > 100) stageNow.delete(stageNow.keys().next().value);
+  const o = stageWatch.get(pageUrl);
+  if (o) send('stream-stage', { url: o, ...st });
+}
 function getStreamer() {
   if (stream) return stream;
   stream = streamer.createStreamer({
@@ -7245,8 +7419,8 @@ function getStreamer() {
     ffmpeg: FFMPEG,
     fetch: (url, opts) => net.fetch(url, opts),
     limitBytes: streamCacheLimit,
-    onCached: (key) => { if (win && !win.isDestroyed()) win.webContents.send('stream-cached', key); },
-    onWhole: (key, _file, meta, pageUrl) => { streamMetaSave(key, meta, pageUrl).catch(() => {}); },
+    onCached: (key) => { badgesDirty(); if (win && !win.isDestroyed()) win.webContents.send('stream-cached', key); },
+    onWhole: (key, _file, meta, pageUrl) => { badgesDirty(); streamMetaSave(key, meta, pageUrl).catch(() => {}); },
     resolve: async (url, quality) => {
       // A song on your music server: its file as it is (lossless stays lossless), with your sign-in.
       if (subsonic.isServerUrl(url)) {
@@ -7265,12 +7439,53 @@ function getStreamer() {
         };
       }
       // YouTube: skip the HLS / DASH manifests (the audio streams don't need them) for a quicker lookup.
-      const fast = /youtube\.com|youtu\.be/i.test(url) ? ['--extractor-args', 'youtube:skip=hls,dash,translated_subs'] : [];
-      const json = await ytWithSignin((extra) => ytDlpJson(url, ['--no-playlist', ...fast, ...extra, '-f', streamer.SELECTORS[quality] || streamer.SELECTORS.normal], 60000, { shared: false }));
+      // First as YouTube's VR app (android_vr): its answers need no player script worked through (Deno),
+      // the slow part of a lookup; a song it can't get (age-restricted, made for kids, …) is looked up the
+      // usual way straight after.
+      const yt = /youtube\.com|youtu\.be/i.test(url);
+      const fast = yt ? ['--extractor-args', 'youtube:skip=hls,dash,translated_subs'] : [];
+      const fmt = ['-f', streamer.SELECTORS[quality] || streamer.SELECTORS.normal];
+      const t0 = Date.now();
+      streamStage(url, 'lookup', { site: yt ? 'YouTube' : /soundcloud\.com/i.test(url) ? 'SoundCloud' : null });
+      let json = null, how = 'default';
+      // Looked up again within 10 minutes (its address was refused, a retry): the usual way this time.
+      const again = fastAsked.get(url);
+      fastAsked.set(url, Date.now());
+      if (fastAsked.size > 200) fastAsked.delete(fastAsked.keys().next().value);
+      const hasAudio = (j) => ((j.requested_formats || []).some((x) => x.acodec && x.acodec !== 'none' && x.url) || (j.url && j.acodec !== 'none') ? j : null);
+      const firstTry = !(again && Date.now() - again < 10 * 60e3);
+      // With a token from YouTube's own player (ytPot below): as its phone website (mweb), which
+      // needs one and has no ad to wait out. Only a token already made is used (none is waited for).
+      const pot = yt && firstTry ? potNow() : null;
+      if (pot) {
+        how = 'mweb+token';
+        const args = `youtube:player_client=mweb;po_token=mweb.gvs+${pot.token}${pot.visitor ? `;visitor_data=${pot.visitor};player_skip=webpage,configs` : ''};skip=hls,dash,translated_subs`;
+        json = await ytDlpJson(url, ['--no-playlist', '--extractor-args', args, ...fmt], 30000, { shared: false }).then(hasAudio).catch(() => null);
+        if (!json) potMiss('the lookup found no audio');
+      }
+      if (!json && yt && readSettings().ytFastLookup === true && firstTry) {
+        how = 'android_vr';
+        json = await ytDlpJson(url, ['--no-playlist', '--extractor-args', 'youtube:player_client=android_vr;skip=hls,dash,translated_subs', ...fmt], 30000, { shared: false })
+          .then(hasAudio).catch(() => null);
+      }
+      if (!json) { how = 'default'; json = await ytWithSignin((extra) => ytDlpJson(url, ['--no-playlist', ...fast, ...extra, ...fmt], 60000, { shared: false })); }
       const f = (json.requested_formats || []).find((x) => x.acodec && x.acodec !== 'none') || json;
       if (!f.url) throw new Error("Couldn't find an audio stream for that track.");
+      // YouTube's TV app answers (yt-dlp's usual way now) come with an ad's wait: the address is refused
+      // (403) until then. yt-dlp says when ("available_at", as it sleeps "as required by the site");
+      // waited out here, so every way that plays the song (and each fresh lookup) asks once it's ready.
+      const ready = Number(f.available_at || json.available_at) || 0;
+      // (YouTube's clock, not this PC's: a PC clock that's ahead would ask too soon, be refused, and look
+      // the song up all over again: dcSkew, checked against the internet's clock)
+      const wait = ready ? Math.min(20000, Math.max(0, ready * 1000 - (Date.now() + dcSkew) + 400)) : 0;
+      const before = streamTimes.get(url);
+      const relooks = before && before.at >= t0 - 90e3 ? (before.relooks || 0) + 1 : 0; // (looked up again: refused)
+      streamTimes.set(url, { lookup: Date.now() - t0, how, at: t0, wait, relooks, fmt: [f.format_id, f.format_note, f.protocol].filter(Boolean).join(' ') });
+      if (wait) { streamStage(url, 'wait', { until: Date.now() + wait }); await new Promise((ok) => setTimeout(ok, wait)); }
+      streamStage(url, null);
       return {
         url: f.url, headers: f.http_headers || json.http_headers || {}, protocol: f.protocol, ext: f.ext, acodec: f.acodec, abr: f.abr || f.tbr || null,
+        readyWait: !!ready, // (refused at first anyway: asked again after a moment, not looked up again)
         meta: {
           title: json.track || json.title || null,
           artist: (json.artist || json.creator || json.uploader || '').replace(/ - Topic$/, '') || null,
@@ -7424,11 +7639,120 @@ async function ytWithSignin(run) {
     try { return await run(['--cookies', f]); } finally { fs.rm(f, { force: true }, () => {}); }
   }
 }
+// How long a song took to start, and where (Spotify's match, yt-dlp's lookup, its beginning arriving):
+// a slow start (over 4 s) is written to video-log.txt, so the slow part can be seen.
+const streamTimes = new Map(); // page url → { lookup (ms), how }
+// ---------- A token from YouTube's own player, for quicker starts (an experiment) ----------
+// yt-dlp looks songs up as YouTube's TV app: it needs no proof that a real player is asking, but makes
+// you wait out an ad (a few seconds) before the song's address works. YouTube's own web player proves
+// itself with a "PO token" (made by its BotGuard check, and tied to your visitor id). Here a hidden,
+// muted window opens one of YouTube's embedded players (in a storage of its own) and notes the token
+// it makes and its visitor id, then closes: nothing is played or downloaded (its media requests are
+// stopped). yt-dlp then looks songs up as YouTube's phone website with it. A token is used for 6 hours.
+// Anything wrong (no token made, a lookup or a song refused 3 times) and it's left off for a day, the
+// usual way carrying on; each step is written to video-log.txt. Settings: ytPot false turns it off.
+const POT_PART = 'persist:nabbit-pot';
+let potState = null, potJob = null, potFails = 0, potOffUntil = 0;
+const potLog = (() => { const seen = new Map(); return (msg) => { const t = seen.get(msg); if (t && Date.now() - t < 3600e3) return; seen.set(msg, Date.now()); videoLog(`YouTube token: ${msg}`); }; })();
+// Off unless Settings → ytPot is true: YouTube's embedded player didn't start in a hidden window (it shows
+// an ad first, and asked for no song), and making the window for each song slowed lookups down.
+const potOn = () => readSettings().ytPot === true && Date.now() >= potOffUntil && !ytBotHeld();
+// The token to use now, or null (one is made in the background when there's none or it's old).
+function potNow() {
+  if (!potOn()) return null;
+  if (!potState || Date.now() - potState.at > 6 * 3600e3) { potMake(); return potState && Date.now() - potState.at < 7 * 3600e3 ? potState : null; }
+  return potState;
+}
+function potMiss(why) {
+  potFails++;
+  potLog(`didn't work (${why})`);
+  if (potFails >= 3) { potOffUntil = Date.now() + 86400e3; potState = null; potFails = 0; potLog('left off for a day after 3 misses; songs are looked up the usual way'); }
+}
+function potMake() {
+  if (potJob || !potOn()) return potJob;
+  potJob = new Promise((resolve) => {
+    const { session } = require('electron');
+    const ses = session.fromPartition(POT_PART);
+    ses.setUserAgent(chromeUA());
+    const w = new BrowserWindow({ show: false, width: 640, height: 360, webPreferences: { partition: POT_PART, contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' } });
+    w.webContents.setAudioMuted(true);
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    let done = false, fromPlayer = null, src = '';
+    const seen = []; // what the page asked for (for the log, when nothing's found)
+    const finish = async (token) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      let visitor = '';
+      if (token) { try { visitor = String(await w.webContents.executeJavaScript("(window.ytcfg && ytcfg.get && (ytcfg.get('VISITOR_DATA') || (ytcfg.get('INNERTUBE_CONTEXT') || {}).client && ytcfg.get('INNERTUBE_CONTEXT').client.visitorData)) || ''", true) || ''); } catch { visitor = ''; } }
+      try { ses.webRequest.onBeforeRequest(null); } catch { /* fine */ }
+      if (!w.isDestroyed()) w.destroy();
+      // (written URL-safe, as yt-dlp takes it: a token from an address may come in plain base64)
+      const tok = token ? String(token).trim().replace(/\+/g, '-').replace(/\//g, '_') : '';
+      if (tok && /^[\w=.-]{20,}$/.test(tok)) {
+        potState = { token: tok, visitor: /^[\w%=-]{8,}$/.test(visitor) ? visitor : '', at: Date.now() };
+        potLog(`made one (${tok.length} characters, from ${src || '?'})${potState.visitor ? '' : ', but no visitor id with it'}`);
+      } else (token ? potMiss : potLog)(token ? `found something that isn't a token (${String(token).length} characters: ${String(token).slice(0, 12).replace(/[^\w+/=.-]/g, '?')}…, from ${src || '?'})` : `YouTube's player didn't make one (it asked for ${seen.join(', ') || 'nothing'})`);
+      resolve(potState);
+    };
+    const timer = setTimeout(() => { if (fromPlayer) { src = 'the player request'; finish(fromPlayer); } else { potMiss('none made in 25 s'); finish(null); } }, 25000);
+    ses.webRequest.onBeforeRequest((d, cb) => {
+      try {
+        // Everything else the page asks for goes ahead (noted for the log, the first few).
+        if (!/googlevideo\.com|youtube\.com\/youtubei\/v1\/player/.test(d.url)) {
+          if (seen.length < 14) { try { const u = new URL(d.url); seen.push(`${u.hostname}${u.pathname.slice(0, 24)}`); } catch { /* fine */ } }
+          cb({});
+          return;
+        }
+        if (/googlevideo\.com/.test(d.url)) {
+          // The song's own requests carry the token as "pot": noted, and stopped (nothing downloaded).
+          const u = new URL(d.url);
+          const t = u.searchParams.get('pot');
+          if (seen.length < 14) seen.push(`media${u.searchParams.has('sabr') ? ' (sabr)' : ''}${t ? ' with pot' : ''}`);
+          cb({ cancel: true });
+          if (t) { src = 'the media request'; finish(t); }
+          return;
+        }
+        // The player's request also carries one (serviceIntegrityDimensions): kept in case the song's don't.
+        const body = d.uploadData && d.uploadData[0] && d.uploadData[0].bytes ? d.uploadData[0].bytes.toString('utf8') : '';
+        const m = /"poToken"\s*:\s*"([^"]{20,})"/.exec(body);
+        if (seen.length < 14) seen.push(`player${m ? ' with poToken' : ''}`);
+        if (m) fromPlayer = m[1];
+      } catch { /* fine */ }
+      cb({});
+    });
+    // An embeddable, ever-present video (YouTube's first): any would do.
+    w.loadURL('https://www.youtube.com/embed/jNQXAC9IVRw?autoplay=1&mute=1&controls=0').catch(() => { if (!done) { potMiss("the player page didn't load"); finish(null); } });
+  }).finally(() => { potJob = null; });
+  return potJob;
+}
+app.whenReady().then(() => setTimeout(() => { if (readSettings().ytPot === true) potMake(); }, 20000));
+// This PC's clock against the internet's, for YouTube's waits as well as Discord's time bar.
+app.whenReady().then(() => setTimeout(() => dcCheckClock(), 8000));
+const fastAsked = new Map(); // page url → when it was last looked up (the VR app's way first)
 ipcMain.handle('stream-open', async (_e, url, quality, opts = {}) => {
-  try { const r = await streamOpenOnce(url, quality, opts); ytBotUntil = 0; return r; } catch (e) {
+  const t0 = Date.now();
+  try {
+    const r = await streamOpenOnce(url, quality, opts);
+    ytBotUntil = 0;
+    { const lk = streamTimes.get(String(url)); if (lk && lk.how === 'mweb+token' && lk.at >= t0) { if (potFails) potFails = 0; potLog('working: songs start without the wait'); } }
+    const ms = Date.now() - t0;
+    if (ms > 4000 && !r.cached) {
+      const lk = [...streamTimes.entries()].reverse().find(([, v]) => v && v.at >= t0) || streamTimes.get(String(url));
+      const m = (opts && opts.meta) || {};
+      const look = lk ? (lk[1] || lk) : null;
+      videoLog(`Slow start: ${(ms / 1000).toFixed(1)} s · ${m.artist || '?'} - ${m.title || url}\n${look ? `yt-dlp lookup ${(look.lookup / 1000).toFixed(1)} s (${look.how}); ${look.wait ? `YouTube's wait ${(look.wait / 1000).toFixed(1)} s; ` : ''}${look.relooks ? `refused and looked up again ${look.relooks}×; ` : ''}` : ''}the rest (matching, the beginning downloading) ${(((ms - (look ? look.lookup + (look.wait || 0) : 0))) / 1000).toFixed(1)} s${r.partial ? ' · started while downloading' : r.local ? ' · downloaded whole first' : ''}`);
+    }
+    if (streamTimes.size > 50) streamTimes.delete(streamTimes.keys().next().value);
+    return r;
+  } catch (e) {
     if (YT_BOT_RE.test(e.message)) ytBotUntil = Date.now() + 15 * 60e3;
     const m = (opts && opts.meta) || {};
-    videoLog(`Streaming: ${m.artist || '?'} - ${m.title || url}\n${url}\n${e.message}${e.tail ? `\n${e.tail}` : ''}`);
+    if (/^Stopped$/.test(String(e.message || ''))) throw e; // (you moved on before it started: not a failure)
+    const lk = streamTimes.get(String(url));
+    if (lk && lk.how === 'mweb+token' && lk.at >= t0 - 60e3 && /answered 40[13]/.test(e.message)) potMiss('a song was refused (403)');
+    const via = lk && lk.at >= t0 - 60e3 ? `\nLooked up ${lk.how === 'android_vr' ? 'the fast way (android_vr)' : 'the usual way'}${lk.fmt ? `, format ${lk.fmt}` : ''}${lk.wait ? `, waited ${(lk.wait / 1000).toFixed(1)} s for YouTube` : ', no wait given'}` : '';
+    videoLog(`Streaming: ${m.artist || '?'} - ${m.title || url}\n${url}\n${e.message}${via}${e.tail ? `\n${e.tail}` : ''}`);
     throw e;
   }
 });
@@ -7440,7 +7764,11 @@ async function streamOpenOnce(url, quality, opts = {}) {
   const onProgress = (percent) => send('stream-progress', { url, percent });
   // A cached song: its details and picture from when it was saved (no lookup needed).
   const open = async (u) => {
-    const r = await getStreamer().open(u, STREAM_Q(quality), { fresh: !!o.fresh, download, onProgress });
+    stageWatch.set(u, url);
+    const now = stageNow.get(u); // already being looked up (hovered): where that's got to
+    if (now) send('stream-stage', { url, ...now });
+    let r;
+    try { r = await getStreamer().open(u, STREAM_Q(quality), { fresh: !!o.fresh, download, onProgress }); } finally { if (stageWatch.get(u) === url) stageWatch.delete(u); }
     const kept = streamMetaRead(r.key);
     return { ...r, meta: r.meta || kept.meta, art: kept.art };
   };
@@ -7449,11 +7777,15 @@ async function streamOpenOnce(url, quality, opts = {}) {
   if (drmSwap.has(url)) { const sw = drmSwap.get(url); if (sw.url === url) return open(url); return { ...(await open(sw.url)), replaced: sw }; }
   // A Spotify song: the same song from YouTube Music (Spotify's own audio isn't played).
   if (isSpotifyUrl(url)) {
+    send('stream-stage', { url, stage: 'match', from: 'Spotify' });
     const sw = await spSwap(url, o.meta || {});
     if (!sw) throw new Error("This Spotify song isn't on YouTube Music, and no upload of it was found on YouTube or SoundCloud. Add your own copy to your Music folder to play it.");
     return { ...(await open(sw.url)), replaced: sw };
   }
-  // A music video: the album's track instead, when YouTube Music has it.
+  // A music video: the album's track instead, when YouTube Music has it. Working that out asks YouTube
+  // Music first (a second or so, the first time): the song itself is looked up meanwhile, since it's
+  // nearly always the one that plays (a song found to be a music video: that lookup goes unused).
+  if (ytVideoId(url) && !videoSwap.has(ytVideoId(url)) && !ytmSwapCache.get(ytVideoId(url)).hit) { try { getStreamer().warm(url, STREAM_Q(quality)).catch(() => {}); } catch { /* fine */ } }
   const alb = await albumVersion(url, o.meta || {});
   if (alb) { try { return { ...(await open(alb.url)), replaced: alb }; } catch (e) { console.warn('Album version failed, playing the video:', e.message); } }
   try {
@@ -7492,7 +7824,48 @@ async function streamOpenOnce(url, quality, opts = {}) {
     throw e;
   }
 }
-ipcMain.handle('stream-warm', async (_e, url, quality) => { if (ytBotHeld()) return false; try { url = String(url || ''); if (isSpotifyUrl(url)) { const sw = await spSwap(url); if (!sw) return false; url = sw.url; } return await getStreamer().warm(url, STREAM_Q(quality)); } catch { return false; } });
+// The lists' badges (src/stream-badges.js): where each song stands, without looking anything up.
+// The link that actually plays (your pick, Spotify's match, a music video's album track), as far as it's
+// known already; a Spotify song not matched yet → null (it isn't anywhere).
+function playUrlKnown(url) {
+  if (picksRead().has(url)) return (picksRead().get(url) || {}).url || url;
+  if (drmSwap.has(url)) return (drmSwap.get(url) || {}).url || url;
+  if (isSpotifyUrl(url)) { const k = spMatchesRead().get(url); return k && k.url ? k.url : null; }
+  const id = ytVideoId(url);
+  if (id && readSettings().preferAlbumTracks !== false) {
+    const v = videoSwap.get(id);
+    if (v && typeof v.then !== 'function') return v.url || url;
+    const kept = ytmSwapCache.get(id);
+    if (kept.hit) return kept.value && kept.value.url ? kept.value.url : url;
+  }
+  return url;
+}
+ipcMain.handle('stream-status', (_e, urls) => {
+  const list = (Array.isArray(urls) ? urls : []).filter((u) => typeof u === 'string' && /^https:\/\//.test(u)).slice(0, 5000);
+  const real = new Map(list.map((u) => [u, playUrlKnown(u)]));
+  const st = getStreamer().status([...new Set([...real.values()].filter(Boolean))], STREAM_Q());
+  const out = {};
+  for (const [u, p] of real) out[u] = p ? st[p] || null : null;
+  return out;
+});
+// Something changed (a song saved, looked up, dropped): the lists ask again, at most every 0.4 s.
+let badgesTimer = 0;
+function badgesDirty() {
+  if (badgesTimer) return;
+  badgesTimer = setTimeout(() => { badgesTimer = 0; send('stream-badges-dirty'); }, 400);
+}
+// Looking a song up ahead (hovering it, the top search results): at most 3 at a time and 40 a minute,
+// so sweeping the pointer down a long list doesn't send YouTube a burst (its bot check).
+let warmRunning = 0; const warmTimes = [];
+ipcMain.handle('stream-warm', async (_e, url, quality) => {
+  // 'busy': not now (too many at once, or YouTube checking this connection): asked again later.
+  if (ytBotHeld() || warmRunning >= 3) return 'busy';
+  const now = Date.now();
+  while (warmTimes.length && now - warmTimes[0] > 60e3) warmTimes.shift();
+  if (warmTimes.length >= 40) return 'busy';
+  warmTimes.push(now); warmRunning++;
+  try { url = String(url || ''); if (isSpotifyUrl(url)) { const sw = await spSwap(url); if (!sw) return false; url = sw.url; } return await getStreamer().warm(url, STREAM_Q(quality)); } catch { return false; } finally { warmRunning--; }
+});
 ipcMain.handle('stream-prefetch', async (_e, url, quality) => {
   if (ytBotHeld()) return null; // (YouTube's bot check: nothing fetched ahead for a while)
   try {
@@ -7699,6 +8072,152 @@ function diskCache(name, { ttl = 14 * 864e5, missTtl = 2 * 864e5, max = 3000 } =
   };
 }
 const ytmFindCache = diskCache('find');
+// ---------- Google Takeout: your YouTube Music playlists, library and plays (takeout.js) ----------
+// You pick the Takeout .zip (or the folder it unpacked to). Only the small files are read: the
+// playlists' CSVs, the library's songs and the watch history (from a .zip, Windows' own tar takes just
+// those out, into a temporary folder deleted after). Takeout lists songs by id only, so their names,
+// artists and covers are asked of YouTube Music 50 at a time. → { playlists: [{ name, items }],
+// plays: { … }, counts } for the window to keep (src/takeout-ui.js).
+const takeout = require('./takeout');
+ipcMain.handle('takeout-import', async (_e, how = 'zip') => {
+  const pick = await dialog.showOpenDialog(win, how === 'folder'
+    ? { title: 'The unpacked Google Takeout folder', properties: ['openDirectory'] }
+    : { title: 'Your Google Takeout .zip', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Google Takeout', extensions: ['zip', 'tgz', 'csv', 'json'] }] });
+  if (pick.canceled || !pick.filePaths.length) return null;
+  const say = (text) => send('takeout-progress', text);
+  let tmp = null;
+  try {
+    let files = [];
+    const walk = (dir, depth = 0) => { if (depth > 7) return; let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; } for (const d of ents) { const f = path.join(dir, d.name); if (d.isDirectory()) walk(f, depth + 1); else if (/\.(csv|json)$/i.test(d.name)) files.push(f); } };
+    for (const p of pick.filePaths) {
+      if (how === 'folder') walk(p);
+      else if (/\.(zip|tgz)$/i.test(p)) {
+        say('Opening the Takeout…');
+        tmp = tmp || fs.mkdtempSync(path.join(app.getPath('temp'), 'nabbit-takeout-'));
+        const tar = isWin ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+        await new Promise((ok, no) => execFile(tar, ['-xf', p, '-C', tmp, '--include', '*.csv', '--include', '*watch-history.json'], { windowsHide: true, timeout: 600000 }, (e) => (e ? no(new Error("Couldn't open the .zip")) : ok())));
+        walk(tmp);
+      } else files.push(p);
+    }
+    const f = takeout.pickFiles(files);
+    if (!f.playlists.length && !f.library && !f.history) throw new Error("No YouTube Music playlists, library or history in it. In Google Takeout, include \"YouTube and YouTube Music\" (its history as JSON).");
+    const read = (p) => fs.readFileSync(p, 'utf8');
+    const lists = f.playlists.map((p) => takeout.playlistCsv(read(p), p)).filter(Boolean);
+    const lib = f.library ? takeout.librarySongs(read(f.library)) : [];
+    let hist = [];
+    if (f.history) { try { hist = takeout.musicHistory(JSON.parse(read(f.history))); } catch { hist = []; } }
+    if (lib.length) lists.push({ name: 'YouTube Music library', ids: lib.map((x) => x.id) });
+    // Names: what the library and history say, then YouTube Music for the rest.
+    const known = new Map();
+    for (const x of hist) known.set(x.id, { title: x.title, artist: x.artist });
+    for (const x of lib) known.set(x.id, { title: x.title, artist: x.artist, album: x.album });
+    const want = [...new Set([...lists.flatMap((l) => l.ids), ...hist.map((x) => x.id)])].filter((id) => !(known.get(id) || {}).thumbnail);
+    const ask = async (req) => {
+      if (ytmAccountInfo().signedIn) { try { return await ytmAuthed(req); } catch { /* as nobody */ } }
+      const r = await net.fetch(req.url, { ...req.init, signal: AbortSignal.timeout(20000) });
+      return r.ok ? r.json() : null;
+    };
+    for (let i = 0; i < want.length && i < 20000; i += 150) {
+      say(`Naming songs… ${Math.min(want.length, i + 150).toLocaleString()} of ${want.length.toLocaleString()}`);
+      await Promise.all([0, 50, 100].map(async (o) => {
+        const ids = want.slice(i + o, i + o + 50);
+        if (!ids.length) return;
+        const got = ytmusic.parseQueue(await ask(ytmusic.queueRequest(ids)).catch(() => null));
+        for (const [id, m] of got) known.set(id, { ...(known.get(id) || {}), ...Object.fromEntries(Object.entries(m).filter(([, v]) => v != null && v !== '')) });
+      }));
+    }
+    const item = (id) => { const m = known.get(id) || {}; return { url: takeout.songUrl(id), title: m.title || '', artist: m.artist || '', artistLinks: m.artistLinks || [], album: m.album || '', albumUrl: m.albumUrl || '', duration: m.duration || 0, thumbnail: m.thumbnail || '', ...(m.explicit ? { explicit: true } : {}) }; };
+    const playlists = lists.map((l) => ({ name: l.name, items: l.ids.map(item).filter((x) => x.title) }));
+    const plays = takeout.playsFrom(hist, known);
+    say('');
+    return { playlists, plays, counts: { playlists: playlists.length, songs: playlists.reduce((n, l) => n + l.items.length, 0), plays: hist.length } };
+  } finally { if (tmp) fs.rm(tmp, { recursive: true, force: true }, () => {}); }
+});
+// ---------- Lyrics translated and romanized (src/lyrics-extra.js, when you ask for them) ----------
+// Through Google Translate's free web address (the one its own page uses; no key, so it may stop working
+// one day): each line translated into your language, and the original written in Latin letters (Japanese,
+// Korean, Chinese, Russian, Greek …). The lines go together, a few thousand letters at a time, and come
+// back in the same order; if Google joins or splits lines, they're asked one by one instead.
+// → { lang (the lyrics' language), translation: [line …], romanization: [line …] } or null. Kept a week.
+const lyrXCache = diskCache('lyrics-x', { ttl: 7 * 864e5, missTtl: 3600e3, max: 400 });
+async function gtx(text, to) {
+  const res = await net.fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(to)}&dt=t&dt=rm&dj=1`, {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: `q=${encodeURIComponent(text)}`, signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`Google Translate answered ${res.status}`);
+  const j = await res.json();
+  const sents = Array.isArray(j.sentences) ? j.sentences : [];
+  return {
+    lang: String(j.src || ''),
+    trans: sents.map((x) => (typeof x.trans === 'string' ? x.trans : '')).join(''),
+    roman: sents.map((x) => (typeof x.src_translit === 'string' ? x.src_translit : '')).join(''),
+  };
+}
+ipcMain.handle('lyrics-translate', async (_e, lines, to) => {
+  const L = (Array.isArray(lines) ? lines : []).slice(0, 400).map((x) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 300));
+  to = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(String(to || '')) ? String(to) : 'en';
+  if (!L.some(Boolean)) return null;
+  const key = crypto.createHash('sha1').update(`${to}|${L.join('\n')}`).digest('hex');
+  const kept = lyrXCache.get(key);
+  if (kept.hit) return kept.value;
+  // Lines in groups of up to ~3000 letters (blank lines left out and put back after).
+  const idx = L.map((x, i) => (x ? i : -1)).filter((i) => i >= 0);
+  const groups = [];
+  let cur = [], size = 0;
+  for (const i of idx) { if (cur.length && size + L[i].length > 3000) { groups.push(cur); cur = []; size = 0; } cur.push(i); size += L[i].length + 1; }
+  if (cur.length) groups.push(cur);
+  const translation = L.map(() => ''), romanization = L.map(() => '');
+  let lang = '';
+  try {
+    for (const g of groups) {
+      const r = await gtx(g.map((i) => L[i]).join('\n'), to);
+      lang = lang || r.lang;
+      const tr = r.trans.replace(/\n$/, '').split('\n'), rm = r.roman ? r.roman.replace(/\n$/, '').split('\n') : [];
+      if (tr.length === g.length && (!rm.length || rm.length === g.length)) {
+        g.forEach((i, k) => { translation[i] = (tr[k] || '').trim(); romanization[i] = (rm[k] || '').trim(); });
+      } else {
+        // Lines joined or split: one at a time (a few together).
+        for (let k = 0; k < g.length; k += 4) {
+          await Promise.all(g.slice(k, k + 4).map(async (i) => { const one = await gtx(L[i], to).catch(() => null); if (one) { translation[i] = one.trans.trim(); romanization[i] = one.roman.trim(); } }));
+        }
+      }
+    }
+  } catch (e) { console.warn('Lyrics translation:', e.message); return null; }
+  const out = { lang, to, translation, romanization };
+  lyrXCache.set(key, out);
+  return out;
+});
+// ---------- SponsorBlock: the non-music parts of a music video (src/player-mode.js skips them) ----------
+// The community's list (sponsor.ajay.app) of a video's intros, skits and outros (its "music_offtopic"
+// category). Asked by the first 4 characters of the video id's SHA-256 (SponsorBlock's private way: it
+// never learns which video), the matching one picked out here. Kept 3 days (a video with none, 1 day).
+// → [[start, end] …] in seconds, or [] (none, or SponsorBlock not answering).
+const sbCache = diskCache('sponsorblock', { ttl: 3 * 864e5, missTtl: 864e5, max: 2000 });
+const sbJobs = new Map();
+ipcMain.handle('sponsor-segments', async (_e, id) => {
+  id = String(id || '');
+  if (!/^[\w-]{11}$/.test(id)) return [];
+  const kept = sbCache.get(id);
+  if (kept.hit) return kept.value || [];
+  if (!sbJobs.has(id)) {
+    sbJobs.set(id, (async () => {
+      const pre = crypto.createHash('sha256').update(id).digest('hex').slice(0, 4);
+      const res = await net.fetch(`https://sponsor.ajay.app/api/skipSegments/${pre}?categories=${encodeURIComponent('["music_offtopic"]')}`, { signal: AbortSignal.timeout(8000) });
+      if (res.status === 404) { sbCache.set(id, null); return []; } // none for any video starting so
+      if (!res.ok) return [];
+      const all = await res.json();
+      const mine = (Array.isArray(all) ? all : []).find((v) => v && v.videoID === id);
+      const segs = ((mine && mine.segments) || [])
+        .filter((g) => g && g.category === 'music_offtopic' && (!g.actionType || g.actionType === 'skip') && Array.isArray(g.segment))
+        .map((g) => [Number(g.segment[0]), Number(g.segment[1])])
+        .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b - a >= 1)
+        .sort((x, y) => x[0] - y[0]);
+      sbCache.set(id, segs.length ? segs : null);
+      return segs;
+    })().catch(() => []).finally(() => sbJobs.delete(id)));
+  }
+  return sbJobs.get(id);
+});
 const ytmSwapCache = diskCache('album-version', { ttl: 30 * 864e5, missTtl: 7 * 864e5 });
 const ytmRelatedCache = diskCache('related', { ttl: 3 * 864e5, missTtl: 864e5, max: 300 });
 const ytmJobs = new Map(); // the same lookup asked twice at once: one request
@@ -8328,7 +8847,8 @@ ipcMain.handle('spotify-search', async (_e, q) => {
   for (const sec of r.sections) if (sec.kind === 'songs') spRemember(sec.items);
   return r;
 });
-const spFresh = (v, ms) => !!(v && v.complete && Date.now() - (v.at || 0) < ms);
+// (a list read before Nabbit kept songs' explicit mark counts as old: read again, once)
+const spFresh = (v, ms) => !!(v && v.complete && v.ex && Date.now() - (v.at || 0) < ms);
 // Opening a list: what was read before shows straight away (and is read again in the background when
 // it's over ten minutes old: the window's told if it changed), so only the first open of a list waits.
 const spListMem = new Map(); // url → { at, items }
@@ -9275,7 +9795,7 @@ ipcMain.handle('vinyl-audio', async (_e, src = {}, start = 0, dur = 40) => {
 });
 ipcMain.handle('dj-analyze-stream', async (_e, key) => {
   const file = typeof key === 'string' ? getStreamer().fileOf(key) : null;
-  if (!file) throw new Error('not-ready');
+  if (!file) return { notReady: true }; // still arriving (an answer, not an error: Electron prints every refusal)
   const st = fs.statSync(file);
   return djAnalyze(file, `stream|${key}|${st.size}`);
 });
@@ -10120,6 +10640,31 @@ app.whenReady().then(() => setTimeout(libAddMusicFolder, 4000));
 const updater = require('./updater');
 const UPDATE_REPO = 'N0lSES/Nabbit';
 let upd = { state: 'idle', info: null, got: 0, total: 0, error: '', checkedAt: 0 };
+// ---------- What's new (src/whats-new.js): this version's notes, shown once after an update ----------
+// From CHANGELOG.md (packaged with the app): the "## <version>" section. Shown once per version, to
+// people updating (not on a first install); Settings' version number shows it again any time.
+function changelogSection(version) {
+  let text = '';
+  try { text = fs.readFileSync(path.join(__dirname, 'CHANGELOG.md'), 'utf8'); } catch { return null; }
+  const lines = text.split(/\r?\n/);
+  const at = lines.findIndex((l) => new RegExp(`^##\\s+v?${String(version).replace(/[.]/g, '\\.')}\\b`).test(l));
+  if (at < 0) return null;
+  const end = lines.findIndex((l, i) => i > at && /^##\s/.test(l));
+  return lines.slice(at + 1, end < 0 ? undefined : end).join('\n').trim() || null;
+}
+ipcMain.handle('whats-new', (_e, force = false) => {
+  const v = app.getVersion();
+  const st = readSettings();
+  if (!force) {
+    if (st.whatsNewSeen === v) return null;
+    // A first install (no settings kept yet): nothing to catch up on.
+    if (!st.whatsNewSeen && Object.keys(st).length < 3) { writeSettings({ whatsNewSeen: v }); return null; }
+  }
+  const notes = changelogSection(v);
+  if (!notes) { if (!force) writeSettings({ whatsNewSeen: v }); return null; }
+  return { version: v, notes };
+});
+ipcMain.handle('whats-new-seen', () => { writeSettings({ whatsNewSeen: app.getVersion() }); return true; });
 const updView = () => ({ current: app.getVersion(), state: upd.state, version: upd.info ? upd.info.version : null, name: upd.info ? upd.info.name : null,
   notes: upd.info ? upd.info.notes : '', page: upd.info ? upd.info.page : '', got: upd.got, total: upd.total, error: upd.error, checkedAt: upd.checkedAt,
   auto: readSettings().updateCheck !== false, canInstall: app.isPackaged && process.platform === 'win32' });

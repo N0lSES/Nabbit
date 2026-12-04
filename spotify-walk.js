@@ -64,7 +64,9 @@
           if (into) {
             if (!tracks[into]) tracks[into] = { items: [], total: null };
             tracks[into].items.push({ uri: o.uri, title: name, artists: artistsOf(o), album: (o.albumOfTrack && o.albumOfTrack.name) || (o.album && o.album.name) || '',
-              thumbnail: imgOf(o), duration: ms(o) });
+              thumbnail: imgOf(o), duration: ms(o),
+              // Explicit: the web player's content rating ("EXPLICIT"), or the Web API's flag.
+              ...((o.contentRating && /explicit/i.test(String(o.contentRating.label || ''))) || o.explicit === true ? { explicit: true } : {}) });
           }
           return; // nothing more inside a song
         }

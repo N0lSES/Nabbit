@@ -1145,7 +1145,7 @@ document.querySelectorAll('.tab[data-mode]').forEach((tab) => tab.addEventListen
 const PLAY_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2.5v11L13 8z" fill="currentColor"/></svg>';
 // A song as the player wants it.
 const playItem = (r) => ({ url: r.url, title: r.title, artist: r.artist, artistLinks: r.artistLinks || [], album: r.album || null,
-  albumUrl: r.albumUrl || null, thumbnail: r.thumbnail || null, duration: r.duration || null });
+  albumUrl: r.albumUrl || null, thumbnail: r.thumbnail || null, duration: r.duration || null, ...(r.explicit ? { explicit: true } : {}) });
 // ▶ button (optionally showing a track number until hovered).
 // ---------- Playing your files from the Toolbox's lists (Recent, converter, compressor, stems) ----------
 // Through the player and its play bar. A list's ▶ plays that file and then the list's other files.
@@ -1369,6 +1369,19 @@ function renderResults(results) {
   muFromResults = false;
   showMusicView(results && results.length ? 'results' : null);
   markPlaying();
+  // The top two songs are looked up straight away (the likeliest to be played), so they start at once.
+  if (window.Player && window.Player.warm) (results || []).filter((x) => x.type === 'songs' && x.url).slice(0, 2).forEach((x) => window.Player.warm(x.url, x));
+}
+// Resting the pointer on any song row (not only its ▶) looks it up ahead, so a click starts it quicker.
+{
+  let warmT = 0, warmRow = null;
+  document.addEventListener('pointerover', (e) => {
+    const row = e.target && e.target.closest ? e.target.closest('[data-play-url]') : null;
+    if (row === warmRow) return;
+    warmRow = row;
+    clearTimeout(warmT);
+    if (row) warmT = setTimeout(() => window.Player && window.Player.warm && window.Player.warm(row.dataset.playUrl, window.SongItems ? window.SongItems.get(row) : null), 300);
+  });
 }
 
 // Artist names, each linking to their page (YouTube Music or SoundCloud) when the search gave one.
@@ -1720,6 +1733,7 @@ function renderAlbum(album, keep = null) {
       title, Object.assign(document.createElement('span'), { className: 'd', textContent: clock(t.duration) }));
     if (t.url) {
       li.dataset.playUrl = t.url;
+      if (window.SongItems) window.SongItems.set(li, { ...t, artist: t.artist || album.artist });
       li.append(playButton(() => playAlbum(t.index), `Play ${t.title}`, null, t.url));
     }
     li.append(label);

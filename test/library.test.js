@@ -29,6 +29,15 @@ test('synced lyrics parse; plain ones do not', () => {
   assert.strictEqual(L.parseLrc('Just words\nmore words'), null);
 });
 
+test('word-timed lyrics (enhanced LRC) keep each word\'s time', () => {
+  const r = L.parseLrc('[00:12.00] <00:12.00>Hello <00:12.48>big world <00:13.10>\n[00:14.00]<00:14.00>beau<00:14.30>ti<00:14.50>ful<00:15.00>');
+  assert.strictEqual(r[0].text, 'Hello big world');
+  assert.deepStrictEqual(r[0].words, [{ t: 12, text: 'Hello ' }, { t: 12.48, text: 'big world ' }]);
+  assert.strictEqual(r[0].end, 13.1);
+  assert.strictEqual(r[1].text, 'beautiful');
+  assert.deepStrictEqual(r[1].words.map((w) => w.t), [14, 14.3, 14.5]);
+});
+
 test('Sort: Folder follows the folder tree, files by name', () => {
   const t = (p) => ({ path: p, title: p, ext: 'flac', duration: 60, artist: 'A', albumArtist: 'A' });
   const g = L.groupFolders([t('C:\\M\\B\\x 2.flac'), t('C:\\M\\B\\x 10.flac'), t('C:\\M\\A\\y.flac'), t('C:\\M\\a.flac')], ['C:\\M']);
@@ -108,4 +117,12 @@ test('music video pick: the title in another writing', () => {
   assert.strictEqual(L.pickMusicVideo([{ id: 'x', title: 'Ado - Odo (Official Music Video)', duration: 205, channel: 'Ado' }], { title: 'Show', artist: 'Ado', duration: 205 }), null);
   // YouTube Music's name for the song counts like the song's own
   assert.strictEqual(L.pickMusicVideo([{ id: 'jp', title: 'うっせぇわ / Ado (MV)', duration: 300, channel: 'someone' }], { title: 'Usseewa', artist: 'Ado', duration: 205, titles: ['うっせぇわ'] }).pick.id, 'jp');
+});
+
+test('explicit songs: iTunes advisory tag, or (Explicit) in the title', () => {
+  const probe = (tags) => ({ streams: [{ codec_type: 'audio', codec_name: 'aac' }], format: { duration: '100', tags } });
+  assert.strictEqual(L.trackFromProbe('a.m4a', probe({ title: 'A', ITUNESADVISORY: '1' })).explicit, true);
+  assert.strictEqual(L.trackFromProbe('a.m4a', probe({ title: 'A', ITUNESADVISORY: '2' })).explicit, false);
+  assert.strictEqual(L.trackFromProbe('a.mp3', probe({ title: 'Song (Explicit)' })).explicit, true);
+  assert.strictEqual(L.trackFromProbe('a.mp3', probe({ title: 'Song' })).explicit, false);
 });

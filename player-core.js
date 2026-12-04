@@ -74,6 +74,8 @@
         const out = { id: p.id, name: cleanName(p.name), items, songs: songsFor(items, p.songs), created: Number(p.created) || 0, changed: Number(p.changed) || 0 };
         // Your own cover (main.js keeps the picture in userData\playlist-covers): when it was set.
         if (/^[\w-]{1,40}$/.test(String(p.cover || ''))) out.cover = String(p.cover);
+        // Made by an import (Google Takeout): importing again adds to it rather than making another.
+        if (p.imported === true) out.imported = true;
         // Its own effects (the player's Effects, while it plays: src/player-fx.js checks them).
         if (p.fx && typeof p.fx === 'object' && !Array.isArray(p.fx) && JSON.stringify(p.fx).length < 20000) out.fx = p.fx;
         return out;
@@ -90,6 +92,7 @@
       title: str(m.title), artist: str(m.artist), album: str(m.album), duration: Number(m.duration) > 0 ? Math.round(Number(m.duration)) : 0,
       thumbnail: https(m.thumbnail), albumUrl: https(m.albumUrl),
       artistLinks: (Array.isArray(m.artistLinks) ? m.artistLinks : []).filter((a) => a && a.name).slice(0, 8).map((a) => ({ name: str(a.name, 200), url: https(a.url) })),
+      ...(m.explicit === true ? { explicit: true } : {}),
     };
   }
   function songsFor(items, songs) {

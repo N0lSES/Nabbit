@@ -59,6 +59,13 @@ test('your SoundCloud home: picks for you, feed, history, likes, playlists', () 
   const mix = home.sections[0].items[0];
   assert.equal(mix.kind, 'Mix'); assert.equal(mix.urn, 'soundcloud:system-playlists:weekly:1'); assert.equal(mix.tracks, 2);
   assert.equal(home.sections[2].items[0].kind, 'Album');
+  // The SoundCloud tab's pages: the feed keeps who posted or reposted, Library splits albums from playlists.
+  assert.deepEqual(home.tabs.feed.map((p) => [p.item.title, p.repost]), [['One', false], ['Two', true], ['One', false], ['Set', false]]);
+  assert.equal(home.tabs.feed[0].by.name, 'A');
+  assert.equal(home.tabs.home.picks.length, 1);
+  assert.equal(home.tabs.library.likes.length, 1);
+  assert.equal(home.tabs.library.playlists.length, 1);
+  assert.equal(home.tabs.library.albums.length, 0);
   assert.equal(home.sections[1].items[0].thumbnail, 'https://i1.sndcdn.com/artworks-x-t500x500.jpg');
   // A set's tracks: the whole ones, and the ids to look up.
   assert.deepEqual(S.setTracks({ tracks: [tr(1, 'a'), { id: 2 }, { id: 3 }] }).missing, [2, 3]);

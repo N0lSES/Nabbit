@@ -21,10 +21,20 @@
     for (const p of kids) {
       const l = h('p', `fsl-l${p.classList.contains('seek') ? ' seek' : ''}${p.classList.contains('lp-nolyr') ? ' none' : ''}`);
       // Each word its own span: the karaoke fill goes word by word in reading order, so a line that
-      // wraps fills its first row before its second.
-      const sp = h('span');
-      for (const part of String(p.textContent).split(/(\s+)/)) { if (!part) continue; if (/^\s+$/.test(part)) sp.append(part); else sp.append(h('span', 'w', part)); }
+      // wraps fills its first row before its second. (Timed word by word when the lyrics are.)
+      const main = p.querySelector('.lp-ly-t');
+      const K = window.LyricsKaraoke;
+      const doc = box.ownerDocument;
+      let sp;
+      if (K && p._line) sp = K.span(doc, p._line);
+      else {
+        sp = doc.createElement('span');
+        for (const part of String(main ? main.textContent : p.textContent).split(/(\s+)/)) { if (!part) continue; if (/^\s+$/.test(part)) sp.append(part); else { const w = doc.createElement('span'); w.className = 'w'; w.textContent = part; sp.append(w); } }
+      }
       l.append(sp);
+      l._line = p._line || null;
+      // Its translation and romanization (lyrics-extra.js), smaller, under it.
+      for (const x of p.querySelectorAll('.lp-ly-x')) { const e = doc.createElement('span'); e.className = `fsl-tx ${x.className.replace('lp-ly-x', '').trim()}`; e.textContent = x.textContent; l.append(e); }
       if (p.dataset.t) l.dataset.t = p.dataset.t;
       if (p.classList.contains('seek')) l.addEventListener('click', () => p.click());
       lines.append(l);
@@ -59,12 +69,13 @@
     const reduce = window.NabbitLite && window.NabbitLite.reduceFx;
     lines.scrollTo({ top: l.offsetTop - lines.clientHeight / 2 + l.offsetHeight / 2, behavior: reduce || jump ? 'auto' : 'smooth' });
   }
-  // Karaoke: the line being sung fills from left to right, timed to reach its end as the next line
-  // starts (the last line: over a few seconds). Off with Reduce effects (the whole line lights at once).
+  // Karaoke: the line being sung fills word by word (lyrics-karaoke.js: each word at its time when the
+  // lyrics have them, else at a singing pace). Off with Reduce effects (the whole line lights at once).
   let kRaf = 0;
   // Fills a line's words up to k (0–1 of its letters): words before are lit, the one being sung part-lit
   // (--w), the rest dim. k < 0: back to plain.
   function fillTo(l, k) {
+    if (window.LyricsKaraoke) { window.LyricsKaraoke.fill(l, k); return; }
     const words = l.querySelectorAll('.w');
     if (k < 0) { for (const w of words) { w.classList.remove('f', 'p'); w.style.removeProperty('--w'); } l._k = null; return; }
     const total = [...words].reduce((n, w) => n + w.textContent.length, 0) || 1;
@@ -91,6 +102,8 @@
     const t0 = Number(l.dataset.t);
     let t1 = NaN;
     for (let i = at + 1; i < lines.children.length && !Number.isFinite(t1); i++) { const n = Number(lines.children[i].dataset.t); if (Number.isFinite(n) && n > t0) t1 = n; }
+    const K = window.LyricsKaraoke;
+    if (K) { fillTo(l, K.progress(l._line || { t: t0, text: l.textContent }, P.lyricTime, t1)); return; }
     if (!Number.isFinite(t1)) t1 = t0 + 5;
     const k = Math.max(0, Math.min(1, (P.lyricTime - t0) / Math.max(0.2, t1 - t0)));
     fillTo(l, k);

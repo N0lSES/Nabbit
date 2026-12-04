@@ -42,7 +42,25 @@
     }
     return undefined; // not ready yet (sent on a later tick)
   }
-  const coverNow = () => { const v = asData(coverSrc()); return v === undefined ? null : v; };
+  // The cover box shows nothing yet (still being found, a cover loop playing over it): the song's own
+  // cover from the player, asked once per song.
+  const songPics = new Map(); // song id → cover address ('' none), or a promise
+  function songPic(P) {
+    const id = P.songId, t = P.current;
+    if (!id || !t || !P.cover) return null;
+    const v = songPics.get(id);
+    if (typeof v === 'string') return v || null;
+    if (!v) {
+      songPics.set(id, Promise.resolve(P.cover(t)).then((u) => { songPics.set(id, u || ''); }).catch(() => songPics.set(id, '')));
+      if (songPics.size > 30) songPics.delete(songPics.keys().next().value);
+    }
+    return null;
+  }
+  const coverNow = () => {
+    const src = coverSrc() || (window.Player ? songPic(window.Player) : null);
+    const v = asData(src);
+    return v === undefined ? null : v;
+  };
   let sentKey = '', sentAt = 0, sentCover = null, sentFrames = '', sentId = '';
   setInterval(() => {
     const P = window.Player;

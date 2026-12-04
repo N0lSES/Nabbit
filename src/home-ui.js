@@ -297,6 +297,7 @@
   }
   function paintHome(v, data) {
     const P = PROVIDERS[v];
+    if (v === 'soundcloud' && data && data.tabs) { paintSoundCloud(v, data); return; }
     home.textContent = '';
     const acc = data.account || {};
     $('lp-pstats').textContent = acc.name ? `Signed in as ${acc.name}` : 'Signed in';
@@ -331,6 +332,139 @@
       : P.connect ? `Nothing on your server yet (or it's still scanning your music).` : `Nothing on your ${P.name} home yet: like some songs or follow some artists there.`);
     if (P.spotify) $('lp-pstats').textContent = acc.web && acc.web.libraryAt ? `Read ${new Date(acc.web.libraryAt).toLocaleString()}` : '';
     home.scrollTop = 0;
+  }
+  // ---------- The SoundCloud tab, laid out as on soundcloud.com ----------
+  // Home, Feed and Library along the top, the search box, and your profile's menu (Likes, Playlists,
+  // Refresh, Sign out). Everything is your account's own (main.js sc-home); songs play through Nabbit's
+  // player. The page you were on (and Library's list) is kept.
+  const scKeep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* not kept */ } };
+  const scRead = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
+  const agoText = (when) => {
+    const t = Date.parse(when || '');
+    if (!Number.isFinite(t)) return '';
+    const s = Math.max(0, (Date.now() - t) / 1000);
+    const [n, u] = s < 3600 ? [Math.max(1, Math.round(s / 60)), 'minute'] : s < 86400 ? [Math.round(s / 3600), 'hour'] : s < 86400 * 30 ? [Math.round(s / 86400), 'day'] : s < 86400 * 365 ? [Math.round(s / 86400 / 30), 'month'] : [Math.round(s / 86400 / 365), 'year'];
+    return `${n} ${u}${n === 1 ? '' : 's'} ago`;
+  };
+  const LIB = [['likes', 'Likes'], ['playlists', 'Playlists'], ['albums', 'Albums'], ['history', 'History'], ['following', 'Following']];
+  function paintSoundCloud(v, data) {
+    const P = PROVIDERS[v], T = data.tabs || {};
+    const acc = data.account || {};
+    home.textContent = '';
+    $('lp-pstats').textContent = acc.name ? `Signed in as ${acc.name}` : 'Signed in';
+    let tab = scRead('nabbit.scTab', 'home'), lib = scRead('nabbit.scLib', 'likes');
+    if (!['home', 'feed', 'library'].includes(tab)) tab = 'home';
+    if (!LIB.some(([k]) => k === lib)) lib = 'likes';
+    const bar = h('div', { className: 'sc-bar' });
+    const tabs = h('div', { className: 'sc-tabs', role: 'tablist' });
+    tabs.setAttribute('aria-label', 'SoundCloud');
+    const tabBtns = [['home', 'Home'], ['feed', 'Feed'], ['library', 'Library']].map(([k, label]) => {
+      const b = h('button', { type: 'button', className: 'sc-tab', textContent: label });
+      b.setAttribute('role', 'tab');
+      b.dataset.k = k;
+      b.onclick = () => show(k);
+      tabs.append(b);
+      return b;
+    });
+    const search = searchBox(v);
+    // Your profile: its menu.
+    const me = h('button', { type: 'button', className: 'sc-me' },
+      acc.avatar ? h('img', { src: acc.avatar, alt: '' }) : h('span', { className: 'sc-me-ph' }),
+      h('span', { className: 'sc-me-n', textContent: acc.name || 'You' }));
+    me.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>');
+    me.setAttribute('aria-haspopup', 'menu');
+    me.setAttribute('aria-expanded', 'false');
+    let menu = null;
+    const closeMenu = () => { if (menu) { menu.remove(); menu = null; me.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); } };
+    const away = (e) => { if (menu && !menu.contains(e.target) && !me.contains(e.target)) closeMenu(); };
+    me.onclick = () => {
+      if (menu) { closeMenu(); return; }
+      menu = h('div', { className: 'lp-ctx sc-menu', role: 'menu' });
+      const item = (label, fn, cls = '') => { const b = h('button', { type: 'button', className: `lp-ctx-i ${cls}`, textContent: label }); b.setAttribute('role', 'menuitem'); b.onclick = () => { closeMenu(); fn(); }; menu.append(b); };
+      item('Likes', () => { lib = 'likes'; show('library'); });
+      item('Playlists', () => { lib = 'playlists'; show('library'); });
+      if (acc.url) item('Your profile', () => openArtistHere(acc.url, { title: acc.name }));
+      menu.append(h('div', { className: 'sc-menu-sep' }));
+      item('Refresh', () => showProvider(v, { refresh: true }), 'dim');
+      item('Sign out of SoundCloud', async () => { await P.signOut().catch(() => {}); delete cache[v]; showProvider(v, { refresh: true }); }, 'dim');
+      bar.append(menu);
+      me.setAttribute('aria-expanded', 'true');
+      document.addEventListener('pointerdown', away, true);
+    };
+    bar.append(tabs, search, me);
+    const body = h('div', { className: 'hm-body sc-body' });
+    home.append(bar, body);
+    const empty = (text) => body.append(h('p', { className: 'hm-note', textContent: text }));
+    function show(k) {
+      tab = k; scKeep('nabbit.scTab', k); scKeep('nabbit.scLib', lib);
+      for (const b of tabBtns) { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
+      body.textContent = '';
+      if (k === 'home') {
+        const secs = [...((T.home && T.home.picks) || [])];
+        if (T.home && T.home.history && T.home.history.length) secs.unshift({ title: 'Recently played', kind: 'songs', items: T.home.history });
+        if (!secs.length) empty('Nothing here yet: play, like and follow some things on SoundCloud.');
+        for (const sec of secs) body.append(section(v, sec));
+      } else if (k === 'feed') feed(T.feed || []);
+      else library();
+      home.scrollTop = 0;
+    }
+    // Feed: who posted or reposted what, newest first; a song plays with the feed's songs after it.
+    function feed(posts) {
+      if (!posts.length) { empty('Your feed is empty: follow some artists on SoundCloud.'); return; }
+      const songs = posts.filter((p) => p.item.type === 'songs').map((p) => p.item);
+      const list = h('div', { className: 'sc-feed' });
+      for (const p of posts) {
+        const t = p.item, song = t.type === 'songs';
+        const who = p.by.url ? h('button', { type: 'button', className: 'link-btn sc-who', textContent: p.by.name }) : h('b', { textContent: p.by.name });
+        if (p.by.url) who.onclick = () => openArtistHere(p.by.url, { title: p.by.name });
+        const what = `${p.repost ? 'reposted' : 'posted'} ${song ? 'a track' : t.kind ? `a${/^[AEIOU]/.test(t.kind) ? 'n' : ''} ${t.kind.toLowerCase()}` : 'a playlist'}`;
+        const head = h('div', { className: 'sc-post-h' },
+          p.by.avatar ? h('img', { className: 'sc-av', src: p.by.avatar, alt: '', loading: 'lazy' }) : h('span', { className: 'sc-av' }),
+          who, h('span', { className: 'sc-dim', textContent: what }), h('span', { className: 'sc-dim sc-ago', textContent: agoText(p.at) }));
+        const art = h('span', { className: 'sc-art' }, pic(t));
+        const play = h('button', { type: 'button', className: 'sc-play' });
+        play.setAttribute('aria-label', `Play ${t.title}`);
+        play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+        play.onclick = (e) => { e.stopPropagation(); if (song) { const i = songs.indexOf(t); window.Player.play(asItem(t), songs.map(asItem), Math.max(0, i)); } else openTile(v, t); };
+        const info = h('div', { className: 'sc-post-i' },
+          h('div', { className: 'sc-post-t' }, play, h('div', { className: 'sc-post-n' },
+            h('span', { className: 'sc-dim', textContent: t.artist || '' }),
+            h('span', { className: 'sc-post-title', textContent: t.title }))),
+          h('div', { className: 'sc-dim', textContent: song ? [clock(t.duration), t.album].filter(Boolean).join(' · ') : [t.tracks ? `${t.tracks} tracks` : null, t.year].filter(Boolean).join(' · ') }));
+        const row = h('article', { className: 'sc-post' }, head, h('div', { className: 'sc-post-b' }, art, info));
+        if (song) {
+          const body2 = row.querySelector('.sc-post-b');
+          body2.dataset.playUrl = t.url;
+          if (window.StreamMenu) window.StreamMenu.attach(body2, t, songs);
+          body2.ondblclick = () => play.click();
+        } else row.querySelector('.sc-post-b').onclick = () => openTile(v, t);
+        list.append(row);
+      }
+      body.append(list);
+    }
+    // Library: your likes, playlists, albums, what you played, who you follow.
+    function library() {
+      const L = T.library || {};
+      const pills = h('div', { className: 'sc-pills', role: 'tablist' });
+      for (const [k, label] of LIB) {
+        const n = (L[k] || []).length;
+        const b = h('button', { type: 'button', className: `chip sc-pill${k === lib ? ' on' : ''}`, textContent: n ? `${label} ${n}` : label });
+        b.setAttribute('role', 'tab');
+        b.setAttribute('aria-selected', String(k === lib));
+        b.onclick = () => { lib = k; show('library'); };
+        pills.append(b);
+      }
+      body.append(pills);
+      const items = L[lib] || [];
+      if (!items.length) { empty({ likes: 'No liked tracks yet.', playlists: 'No playlists yet.', albums: 'No albums saved yet.', history: 'Nothing played yet.', following: "You don't follow anyone yet." }[lib]); return; }
+      const kind = lib === 'likes' || lib === 'history' ? 'songs' : 'tiles';
+      const sec = section(v, { title: LIB.find(([k]) => k === lib)[1], kind, items });
+      // (Library shows the whole list, not the first few)
+      for (const x of sec.querySelectorAll('.extra')) x.classList.remove('extra');
+      const m = sec.querySelector('.ap-more'); if (m) m.remove();
+      body.append(sec);
+    }
+    show(tab);
   }
   // The search box for a tab: Enter (or a pause in typing) opens the results as a page of their own,
   // so Back (the ← button, the mouse's back button, Alt+←) returns to where you were. Typing more on the

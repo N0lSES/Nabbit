@@ -2,6 +2,46 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.3.12
+
+After seeing how people use the app, it's clear most of you stream music more than you download it to your library. So streaming has been overhauled for seamless playback.
+
+### ⚡ Faster starts
+- **Plays while it downloads:** songs start as soon as their beginning arrives, instead of waiting for the whole file
+- **Looked up before you press play:** the songs on screen, the one you're pointing at and the top search results, so the one you pick is usually ready (Settings → Streaming → *Look up songs on screen ahead*)
+- **A faster yt-dlp:** Nabbit fetches yt-dlp's unpacked Windows build and keeps it up to date, so every lookup starts quicker
+- **Your own files first:** songs you already have play from your library, with nothing looked up
+- **Fixed** songs being refused by YouTube ("the site answered 403"): Nabbit now waits out YouTube's short pre-play wait properly, timed by YouTube's clock
+
+### 👀 Always know what's happening
+- **While a song loads,** the cover says what it's doing: looking it up, YouTube's wait (counted down), downloading
+- **Every song list** shows where each song stands: saved on this PC, ready to play, or a file in your library
+- **Explicit songs** are marked with an **E**, from YouTube Music, Spotify, SoundCloud and your own files' tags
+
+### 🎤 Better listening
+- **Word-by-word lyrics:** the line being sung fills word by word in the Lyrics panel too, exactly on time for lyrics timed by word
+- **Translation and romanization:** the **文A** button puts each line's translation or its Latin-letter spelling under it
+- **Music videos** skip their non-music intros, skits and outros (from SponsorBlock; Settings → Streaming)
+- **Optional:** the accent colour follows the album art of the song playing (Settings → Appearance)
+
+### ☁ SoundCloud and YouTube Music
+- **The SoundCloud tab, redesigned:** Home, Feed and Library along the top, search, and your profile's menu (Likes, Playlists). The feed shows who posted or reposted what
+- **Google Takeout import:** your YouTube Music playlists, library and listening history (Settings → Streaming → Google Takeout)
+
+### 📚 Mini library
+- Opens in the right-hand panel, sorted by **folder**, with album covers and album or folder sections
+- Click a song to play it; **◎** jumps to the song playing, which is highlighted with bouncing bars
+
+### 🆕 What's new
+- After an update, this window shows what changed (click the version number to see it again)
+
+### 🐛 Fixes
+- Album covers missing in the mini library, the visualizer and the mini player
+- An error flooding the console while songs downloaded
+- Icons piling up on long song titles
+- Discord: the song's time bar corrected for a PC clock that's off, and status problems written to the video log
+- Cover loops can be turned off (Settings → Streaming); DJ mode is marked as under construction
+
 ## 0.3.11
 
 ### 🪟 Pop-out windows

@@ -711,6 +711,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           <label class="st-pick" title="Any colour"><input type="color" id="st-accent" aria-label="Pick any accent colour" /></label>
           <button type="button" class="ghost small" id="st-accent-reset" title="Back to Nabbit red">Default</button>
         </div>
+        <label class="check" title="While a song plays, the accent takes the most vivid colour of its cover (a grey cover keeps yours). Off: always the colour above"><input id="st-artaccent" type="checkbox" /> Accent follows the album art of the song playing</label>
         <label class="check"><input id="st-smooth" type="checkbox" /> Smooth scrolling (the mouse wheel glides instead of jumping a step at a time)</label>
         <label class="check" title="For gaming: no animations or effects, nothing looked up online by itself, Nabbit takes a nap, and the meters and visualizers stop. Your settings stay as they are."><input id="st-perf" type="checkbox" /> Performance mode (for gaming: everything heavy off until you turn it off)</label>
         <label class="check"><input id="st-perf-auto" type="checkbox" /> Turn Performance mode on by itself while a game runs (Steam, Epic, Riot, Xbox, GOG, EA, Ubisoft and Battle.net games, well-known games, and your game playlists' games)</label>
@@ -929,9 +930,14 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           </select>
         </label>
         <p class="hint small" id="st-audiobuf-note">Crackles or dropouts when your PC is busy? Pick Large.</p>
+        <label class="check" title="A song that plays from a YouTube music video (not the album's track): the intros, skits and outros the SponsorBlock community marked as not music are skipped (once: going back into one plays it). Only the video's id goes out, hidden among others"><input id="st-sponsor" type="checkbox" /> Skip the non-music parts of music videos (SponsorBlock)</label>
+        <label class="check" title="The songs you can see in a list are looked up one after another (gently: a couple at a time, at most 40 a minute), so the one you pick usually starts at once. Off: only when you point at a song, and the top two search results"><input id="st-autolook" type="checkbox" /> Look up songs on screen ahead (they start at once)</label>
+        <label class="check" title="The short looping clip behind the cover (the song's canvas, from its music video). Off: just the cover, and nothing fetched for it. Music videos still play when you switch to one"><input id="st-loops" type="checkbox" /> Cover loops (the song's moving canvas behind the cover)</label>
         <label class="check"><input id="st-datasaver" type="checkbox" /> Data saver: nothing is looked up online by itself when the song changes (lyrics, the cover loop, music videos, Related, Comments, other versions, Nabbit reading comments, the Discord cover). Each loads when you ask</label>
-        <label class="check" title="Each song is downloaded whole to a temporary file, then played (deleted when the song changes). Off: it streams straight away"><input id="st-pd" type="checkbox" /> Download each song before it plays</label>
+        <label class="check" title="Each song is downloaded to a temporary file (deleted when the song changes) and starts playing as soon as its beginning is here, the rest coming in behind it, much faster than it plays: a hiccup on the line doesn't stop it. Off: it plays straight from the site"><input id="st-pd" type="checkbox" /> Download each song as it plays (starts at once)</label>
         <label class="check" title="A music video (or a fan upload) from YouTube plays as the same song from its album on YouTube Music, when it's there: no intros, skits or different edits"><input id="st-albumtracks" type="checkbox" /> Play album versions, not music videos</label>
+        <div class="st-accent st-takeout"><span class="st-accent-l">Google Takeout</span><button type="button" class="ghost small" id="st-takeout-zip">Import the .zip…</button><button type="button" class="ghost small" id="st-takeout-dir">Import an unpacked folder…</button></div>
+        <p class="hint small" id="st-takeout-note">Bring in your YouTube Music playlists, library and listening history from a Google Takeout export (pick “YouTube and YouTube Music”, and set its history to JSON). They become Nabbit playlists, and your plays count on Nabbit Home.</p>
         <label class="check" title="A song from YouTube Music, SoundCloud or your server that you have as a file (same title and artist, about the same length) plays from your library: your quality, no download"><input id="st-preferlocal" type="checkbox" /> Play my own copy when I have the song</label>
         <label>Keep up to
           <select id="st-scache">
@@ -1257,7 +1263,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
     </div>
     <div class="lp-bar-right">
       <button type="button" class="lp-ico" id="lp-vis" aria-label="Visualizer" aria-pressed="false" title="Visualizer (V)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z"/><path d="M6 16v-3M9 16V9M12 16v-5M15 16V7M18 16v-4"/></svg></button>
-      <button type="button" class="lp-ico lp-dj" id="lp-dj" aria-label="DJ mode" aria-pressed="false" aria-expanded="false" title="DJ mode (D): long crossfades, the beats held together"><span aria-hidden="true">DJ</span></button>
+      <button type="button" class="lp-ico lp-dj" id="lp-dj" aria-label="DJ mode" aria-pressed="false" aria-expanded="false" title="DJ mode (D), under construction: long crossfades, the beats held together. It may change, or not always mix well yet"><span aria-hidden="true">DJ</span></button>
       <button type="button" class="lp-ico hidden" id="lp-plug" aria-label="Plug-ins" title="Plug-ins" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></svg></button>
       <button type="button" class="lp-ico" id="lp-minilib" aria-label="Mini library" aria-expanded="false" title="Mini library (L): your songs, pulled up from here"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 10h16M4 15h9M4 20h9M15 14l3-3 3 3M18 11v9"/></svg></button>
       <button type="button" class="lp-ico" id="lp-lyr" aria-label="Full-screen lyrics" title="Full-screen lyrics (F)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 10h16M4 14h9M4 18h13"/></svg></button>
@@ -1330,6 +1336,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="recent.js"></script>
   <script src="batch.js"></script>
   <script src="../library.js"></script>
+  <script src="lyrics-karaoke.js"></script>
   <script src="player-mode.js"></script>
   <script src="discovery-ui.js"></script>
   <script src="genre-mix.js"></script>
@@ -1347,6 +1354,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="slsk-auto.js"></script>
   <script src="oneko.js"></script>
   <script src="lyrics-full.js"></script>
+  <script src="lyrics-extra.js"></script>
   <script src="related-ui.js"></script>
   <script src="samples-ui.js"></script>
   <script src="cover-finder.js"></script>
@@ -1384,5 +1392,9 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="selects.js"></script>
   <script src="popout.js"></script>
   <script src="minilib.js"></script>
+  <script src="stream-badges.js"></script>
+  <script src="art-accent.js"></script>
+  <script src="takeout-ui.js"></script>
+  <script src="whats-new.js"></script>
 </body>
 </html>

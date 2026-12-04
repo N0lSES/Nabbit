@@ -113,8 +113,11 @@
   // Loved or not, anywhere: every ♥ for that song follows.
   if (window.Loves) window.Loves.on((k) => { for (const b of document.querySelectorAll('.sm-heart')) if (b.dataset.love === k && b._paint) b._paint(); });
   // On a row or tile: right-click (or the menu key) opens it.
+  // Each row's song, for anything that only has the row (the lists' badges, looking it up on hover).
+  const items = window.SongItems || (window.SongItems = new WeakMap());
   function attach(node, t, list = null) {
     if (!node || !t || !t.url) return;
+    items.set(node, t);
     node.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); open(t, e.clientX, e.clientY, typeof list === 'function' ? list() : list); });
     if (node.matches('li, .result') && !node.closest('.lp-alt-menu')) acts(node, t, list);
     // Its title and album as links (song-links.js).

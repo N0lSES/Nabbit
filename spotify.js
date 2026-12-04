@@ -60,7 +60,7 @@ function apiTrack(t) {
   const artists = (t.artists || []).map((a) => str(a && a.name, 120)).filter(Boolean);
   return { url: urlOf('track', t.id), title: str(t.name), artist: artists.join(', '), artistLinks: artists.map((name) => ({ name })),
     album: t.album ? str(t.album.name) || null : null, thumbnail: t.album ? bestImage(t.album.images) : null,
-    duration: t.duration_ms ? Math.round(t.duration_ms / 1000) : null, isrc: (t.external_ids && t.external_ids.isrc) || null };
+    duration: t.duration_ms ? Math.round(t.duration_ms / 1000) : null, isrc: (t.external_ids && t.external_ids.isrc) || null, ...(t.explicit === true ? { explicit: true } : {}) };
 }
 /** GET /playlists/{id}/items (or the old /tracks) page → rows. */
 const playlistItems = (json) => ((json && json.items) || []).map((x) => apiTrack(x && (x.item || x.track))).filter(Boolean);
@@ -115,7 +115,7 @@ function cleanWebTrack(t) {
   const d = Number(t.duration);
   return { url: urlOf('track', ref.id), title: str(t.title) || 'Song', artist: artists.join(', '), artistLinks: artists.map((name) => ({ name })),
     album: str(t.album) || null, thumbnail: /^https:\/\/[\w.-]*(scdn\.co|spotifycdn\.com)\//.test(t.thumbnail || '') ? str(t.thumbnail, 400) : null,
-    duration: d > 0 && d < 36000 ? Math.round(d) : null };
+    duration: d > 0 && d < 36000 ? Math.round(d) : null, ...(t.explicit === true ? { explicit: true } : {}) };
 }
 function cleanWebList(l) {
   const ref = parseRef(l && l.uri);
@@ -148,7 +148,8 @@ function mergeWeb(store, payload, now = Date.now()) {
     if (!items.length) continue;
     const old = out.tracks[key];
     // A whole list replaces what was kept; a first page only fills in a list not kept whole yet.
-    if (v.complete || !old || !old.complete) out.tracks[key] = { items, total: Number(v.total) || null, complete: !!v.complete, at: now };
+    // ex: read since Nabbit keeps whether a song is explicit (older lists are read again: main.js spFresh)
+    if (v.complete || !old || !old.complete) out.tracks[key] = { items, total: Number(v.total) || null, complete: !!v.complete, at: now, ex: 1 };
   }
   out.at = now;
   return out;

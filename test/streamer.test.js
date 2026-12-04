@@ -251,3 +251,30 @@ test('a stalled range is dropped and asked again; a refusal is asked again after
   assert.equal(stalls, 0); assert.equal(refusals, 0);
   assert.equal(refreshed, 1); // the first refusal looks the address up again; the second just waits
 });
+
+test('download first: plays as soon as the beginning is here, the rest coming in behind it', async () => {
+  const data = Buffer.alloc(6 * 1024 * 1024); // three 2 MB ranges
+  for (let i = 0; i < data.length; i++) data[i] = i % 251;
+  const site = fakeSite(data);
+  // Everything after the first range comes slowly (a gate opened by the test).
+  let open = null;
+  const gate = new Promise((r) => { open = r; });
+  const slow = async (url, o = {}) => { const r = S.parseRange(o.headers && o.headers.Range, data.length); if (r && r.start > 0) await gate; return site.fetch(url, o); };
+  const temp = path.join(tmp(), 'play');
+  const st = S.createStreamer({ cacheDir: tmp(), tempDir: temp, ffmpeg: 'ffmpeg', fetch: slow,
+    resolve: async (u) => ({ url: `https://cdn/${encodeURIComponent(u)}`, protocol: 'https', ext: 'm4a', meta: { title: u } }) });
+  const a = await st.open('https://music.youtube.com/watch?v=ccccccccccc', 'normal', { download: true });
+  assert.equal(a.partial, true, 'started before it was whole');
+  // The beginning reads at once; a part further on waits until it arrives.
+  const head = Buffer.from(await (await fetch(a.src, { headers: { Range: 'bytes=0-999' } })).arrayBuffer());
+  assert.deepEqual(head, data.subarray(0, 1000));
+  const later = fetch(a.src, { headers: { Range: 'bytes=5000000-5000999' } }).then((r) => r.arrayBuffer());
+  setTimeout(open, 100);
+  assert.deepEqual(Buffer.from(await later), data.subarray(5000000, 5001000));
+  // Whole: it's the plain file from then on.
+  await waitFor(() => fs.readdirSync(temp).includes(`${a.key}.m4a`));
+  const all = Buffer.from(await (await fetch(a.src)).arrayBuffer());
+  assert.equal(all.length, data.length);
+  assert.ok(all.equals(data));
+  st.close();
+});

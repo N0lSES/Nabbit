@@ -70,6 +70,7 @@ function parseRow(item, type) {
       kind: 'Song',
       id: Number(item.id) || null,
       snip: item.policy === 'SNIP' || undefined, // a 30-second preview only (SoundCloud Go+)
+      explicit: meta.explicit === true || undefined, // (its label marked it explicit)
       album: meta.album_title || null,
       albumUrl: null,
       year: yearOf(item.release_date, item.display_date, item.created_at),
@@ -198,6 +199,7 @@ function parseHome(j = {}) {
     const items = uniqBy(coll(sel.items).map(rowFromSet).filter(Boolean));
     if (items.length) sections.push({ title: sel.title || 'For you', kind: 'tiles', items, sub: sel.description || null });
   }
+  const picks = sections.slice();
   const songs = (list, pick) => uniqBy(list.map(pick).filter(Boolean).map((t) => parseRow(t, 'songs')).filter(Boolean));
   const feed = songs(coll(j.stream), (x) => (/^track/.test(x.type || 'track') ? x.track : null)).slice(0, 30);
   if (feed.length) sections.push({ title: 'From your feed', kind: 'songs', items: feed });
@@ -209,7 +211,26 @@ function parseHome(j = {}) {
   if (likes.length) sections.push({ title: 'Your likes', kind: 'songs', items: likes });
   const lib = uniqBy(coll(j.library).map((x) => rowFromSet(x.playlist || x.system_playlist)).filter(Boolean));
   if (lib.length) sections.push({ title: 'Your playlists and albums', kind: 'tiles', items: lib });
-  return { sections };
+  // The SoundCloud tab's own pages (Home, Feed, Library: src/sc-tab.js).
+  // Home: SoundCloud's picks and what you played lately.
+  // Feed: who posted or reposted what, newest first.
+  const feedPosts = [];
+  for (const x of coll(j.stream)) {
+    const type = String(x.type || '');
+    const repost = /repost/.test(type);
+    const item = /^track/.test(type) ? (x.track ? parseRow(x.track, 'songs') : null) : /^playlist/.test(type) ? rowFromSet(x.playlist) : null;
+    if (!item) continue;
+    const u = x.user || (x.track || x.playlist || {}).user || {};
+    feedPosts.push({ repost, at: x.created_at || null, by: { name: u.username || u.full_name || item.artist || '', url: /^https:\/\/soundcloud\.com\//.test(u.permalink_url || '') ? u.permalink_url : null, avatar: bigArt(u.avatar_url) }, item });
+  }
+  const isAlbum = (r) => r.type === 'albums';
+  const follows = uniqBy(coll(j.followings).map((u) => parseRow(u, 'artists')).filter(Boolean));
+  const tabs = {
+    home: { picks, history: hist },
+    feed: feedPosts.slice(0, 60),
+    library: { likes, playlists: lib.filter((r) => !isAlbum(r)), albums: lib.filter(isAlbum), history: hist, following: follows },
+  };
+  return { sections, tabs };
 }
 /** A set's tracks: those that came whole, and the ids still to look up (api-v2 sends only the first few whole). */
 function setTracks(set) {

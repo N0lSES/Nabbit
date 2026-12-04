@@ -63,6 +63,8 @@ function trackFromProbe(file, json, stat = {}) {
     channels: Number(a.channels) || 0,
     hasCover: streams.some((s) => s.codec_type === 'video' && ((s.disposition && s.disposition.attached_pic) || /mjpeg|png/.test(s.codec_name || ''))),
     hasLyrics: !!lyrics,
+    // Explicit: iTunes' advisory tag (1 = explicit; 2 = clean), an EXPLICIT tag, or "(Explicit)" in the title.
+    explicit: (() => { const adv = get('itunesadvisory', 'itunes_advisory', 'rtng', 'contentrating', 'explicit'); return adv === '1' || adv === '4' || /^(yes|true|explicit)$/i.test(adv) || /[([]\s*explicit\s*[)\]]/i.test(get('title')); })(),
     // A real picture track (a music video), not just embedded cover art.
     hasVideo: streams.some((s) => s.codec_type === 'video' && !(s.disposition && s.disposition.attached_pic) && !/^(mjpeg|png|bmp|gif)$/.test(s.codec_name || '')),
     playable: PLAYABLE.includes(ext),
@@ -213,14 +215,37 @@ function pickMusicVideo(entries, { title, artist, duration, titles = [] }, skip 
   return { pick: { id: best.e.id, title: best.e.title || '', channel: best.e.channel || best.e.uploader || '', duration: best.e.duration || 0 }, synced: best.diff <= 10 };
 }
 
-// Synced lyrics ("[mm:ss.xx] line") → [{ t, text }]; plain lyrics → null.
+// Synced lyrics ("[mm:ss.xx] line") → [{ t, text }]; plain lyrics → null. Word-timed lines (enhanced
+// LRC: "[00:12.00] <00:12.00>Hello <00:12.48>world <00:13.10>") also get words: [{ t, text }] (each
+// word from its time; a time with no word after it is when the line ends: end).
+const STAMP = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>/;
+const secs = (m) => Number(m[1]) * 60 + Number(m[2]) + (m[3] ? Number(`0.${m[3]}`) : 0);
 function parseLrc(text) {
   const out = [];
   for (const line of String(text || '').split(/\r?\n/)) {
     const stamps = [...line.matchAll(/\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
     if (!stamps.length) continue;
-    const words = line.replace(/\[[^\]]*\]/g, '').trim();
-    for (const m of stamps) out.push({ t: Number(m[1]) * 60 + Number(m[2]) + (m[3] ? Number(`0.${m[3]}`) : 0), text: words });
+    const rest = line.replace(/\[[^\]]*\]/g, '');
+    const words = rest.replace(new RegExp(STAMP.source, 'g'), '').replace(/\s+/g, ' ').trim();
+    let timed = null, end = null;
+    if (STAMP.test(rest)) {
+      timed = [];
+      let at = null;
+      for (const part of rest.split(new RegExp(`(${STAMP.source.replace(/\((?!\?)/g, '(?:')})`))) {
+        const m = STAMP.exec(part);
+        if (m && part === m[0]) { at = secs(m); continue; }
+        if (at == null || !part.trim()) continue;
+        timed.push({ t: at, text: part.replace(/\s+/g, ' ') });
+        at = null;
+      }
+      if (at != null) end = at;
+      if (!timed.length) { timed = null; end = null; }
+    }
+    for (const m of stamps) {
+      const o = { t: secs(m), text: words };
+      if (timed) { o.words = timed; if (end != null) o.end = end; }
+      out.push(o);
+    }
   }
   return out.length >= 2 ? out.sort((a, b) => a.t - b.t) : null;
 }
