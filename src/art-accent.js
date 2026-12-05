@@ -5,7 +5,8 @@
 // already shows (no extra looking up); kept per cover.
 (() => {
   const KEY = 'nabbit.artAccent';
-  const on = () => { try { return localStorage.getItem(KEY) === '1'; } catch { return false; } };
+  // On unless you've turned it off.
+  const on = () => { try { return localStorage.getItem(KEY) !== '0'; } catch { return true; } };
   const cover = document.getElementById('lp-cover');
   if (!cover) return;
   const picked = new Map(); // cover address → '#rrggbb' or '' (no clear colour)

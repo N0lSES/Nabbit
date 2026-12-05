@@ -35,7 +35,7 @@ const DEFAULT_SETTINGS = {
 };
 
 const CATEGORIES = {
-  audio: ['aac', 'aiff', 'ape', 'flac', 'mp3', 'm4a', 'm4b', 'oga', 'ogg', 'opus', 'wav', 'wma'],
+  audio: ['aac', 'aiff', 'ape', 'cda', 'flac', 'mp3', 'm4a', 'm4b', 'oga', 'ogg', 'opus', 'wav', 'wma'],
   video: ['3gp', '3gpp', 'avi', 'bik', 'flv', 'm4v', 'mp4', 'mpg', 'mpeg', 'mov', 'mkv', 'ogv', 'rm', 'ts', 'vob', 'webm', 'wmv'],
   image: ['arw', 'avif', 'bmp', 'cr2', 'dds', 'dng', 'exr', 'heic', 'ico', 'jfif', 'jpg', 'jpeg', 'nef', 'png', 'psd', 'raf', 'tga', 'tif', 'tiff', 'svg', 'xcf', 'webp'],
   animatedImage: ['gif'],
@@ -43,14 +43,12 @@ const CATEGORIES = {
 };
 const categoryOf = (ext) => Object.keys(CATEGORIES).find((c) => CATEGORIES[c].includes(ext)) || 'misc';
 
-// File Converter decodes these through ImageMagick plugins that ffmpeg doesn't have.
-const UNSUPPORTED_INPUTS = ['cr2', 'nef', 'arw', 'raf', 'svg', 'xcf'];
 
 function normalize(p) {
   return {
     name: String(p.name),
     outputType: String(p.outputType).toLowerCase(),
-    inputTypes: (p.inputTypes || []).map((t) => String(t).toLowerCase()).filter((t) => !UNSUPPORTED_INPUTS.includes(t)),
+    inputTypes: (p.inputTypes || []).map((t) => String(t).toLowerCase()),
     inputPostConversionAction: p.inputPostConversionAction || 'None',
     outputFileNameTemplate: p.outputFileNameTemplate || '(p)(f)',
     settings: { ...(DEFAULT_SETTINGS[String(p.outputType).toLowerCase()] || {}), ...(p.settings || {}) },
@@ -160,4 +158,41 @@ const setting = {
   bool: (preset, key) => String(preset.settings[key]).toLowerCase() === 'true',
 };
 
-module.exports = { loadPresets, resetPresets, userPresetsFile, categoryOf, setting, CATEGORIES };
+// The preset editor's list, checked before it replaces presets.json (a bad entry never gets in).
+const ACTIONS = ['None', 'MoveInArchiveFolder', 'Delete'];
+function cleanPreset(p) {
+  if (!p || typeof p !== 'object') throw new Error('A preset is missing.');
+  const name = String(p.name || '').trim().slice(0, 120);
+  if (!name) throw new Error('Every preset needs a name.');
+  const outputType = String(p.outputType || '').toLowerCase();
+  if (!DEFAULT_SETTINGS[outputType]) throw new Error(`"${name}": unknown output type .${outputType}`);
+  const inputTypes = [...new Set((Array.isArray(p.inputTypes) ? p.inputTypes : []).map((t) => String(t).toLowerCase().replace(/^\./, '').trim()).filter((t) => /^[a-z0-9]{1,8}$/.test(t)))];
+  if (!inputTypes.length) throw new Error(`"${name}": pick at least one kind of file it converts.`);
+  const outputFileNameTemplate = String(p.outputFileNameTemplate || '(p)(f)').slice(0, 400);
+  if (!/^\((p|path|p:[a-z]+)\)|^[a-z]:[\\/]|^\\\\/i.test(outputFileNameTemplate)) throw new Error(`"${name}": the file name must start with a folder, like (p) (the original's folder) or C:\\…`);
+  const inputPostConversionAction = ACTIONS.includes(p.inputPostConversionAction) ? p.inputPostConversionAction : 'None';
+  const settings = {};
+  for (const [k, v] of Object.entries(p.settings && typeof p.settings === 'object' ? p.settings : {})) {
+    if (/^[A-Za-z][A-Za-z0-9]{0,40}$/.test(k) && v != null) settings[k] = String(v).slice(0, 2000);
+  }
+  return { name, outputType, inputTypes, inputPostConversionAction, outputFileNameTemplate, settings };
+}
+function savePresets(userDataDir, list) {
+  if (!Array.isArray(list) || !list.length) throw new Error('Keep at least one preset.');
+  const clean = list.slice(0, 500).map(cleanPreset);
+  const seen = new Set();
+  for (const p of clean) {
+    const k = p.name.toLowerCase();
+    if (seen.has(k)) throw new Error(`Two presets are called "${p.name}". Give each its own name.`);
+    seen.add(k);
+  }
+  const file = userPresetsFile(userDataDir);
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(clean, null, 2) + '\n');
+  fs.renameSync(tmp, file);
+  return loadPresets(userDataDir);
+}
+// What the editor needs to know: the output types and each one's default settings.
+const editorInfo = () => ({ outputTypes: Object.keys(DEFAULT_SETTINGS), defaults: DEFAULT_SETTINGS, categories: CATEGORIES, actions: ACTIONS });
+
+module.exports = { loadPresets, resetPresets, savePresets, cleanPreset, editorInfo, userPresetsFile, categoryOf, setting, CATEGORIES };

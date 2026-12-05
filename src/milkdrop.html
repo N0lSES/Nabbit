@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <!-- MilkDrop presets (Butterchurn), sealed off: opened by src/visualizers/milkdrop.js in a sandboxed frame. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0Lcznm8/KII7aKzBwCtTnUNa+RstAiQbpqnrjvRHkvU=' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-EBTUR8/M4dgtEkvVVVwFqjhAvip4b8o80O14miKv6cI=' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:" />
 <style>html, body { margin: 0; height: 100%; background: #000; overflow: hidden; } canvas { display: block; width: 100%; height: 100%; }</style>
 </head>
 <body>
@@ -37,12 +37,95 @@
     eff = effective(want, edits);
     viz.loadPreset(eff, blend);
   }
+  // ---------- The person from the music video (Nabbit's page finds them: person-mask.js) ----------
+  // Each frame Butterchurn draws, the person goes into its feedback picture (so the preset warps and
+  // trails them like the rest) and/or over the finished picture. The frame and its mask arrive about
+  // 15 times a second. (Based on VisualizerMask, made for Nabbit by a friend of the project.)
+  const P = { on: false, show: false, opts: {}, bmp: null, mask: null, mw: 0, mh: 0, vw: 1, vh: 1, gl: null, prog: null, vao: null, vtex: null, mtex: null, u: {}, t0: performance.now() };
+  const PVS = '#version 300 es\nlayout(location=0) in vec2 p; out vec2 uv; void main(){ uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }';
+  const PFS = `#version 300 es
+precision highp float;
+uniform sampler2D vt, mt; uniform float va, ta, flip, lo, hi, op, tm; uniform int st;
+in vec2 uv; out vec4 o;
+vec3 pal(float t){ return 0.5 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67))); }
+void main(){
+  vec2 q = uv; if (flip < 0.5) q.y = 1.0 - q.y;
+  if (ta > va) q.y = (q.y - 0.5) * (va / ta) + 0.5; else q.x = (q.x - 0.5) * (ta / va) + 0.5;
+  if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) discard;
+  float m = texture(mt, q).r, a = smoothstep(lo, hi, m) * op;
+  vec3 c = texture(vt, q).rgb;
+  if (st == 1) c = pal(tm * 0.2 + q.y * 0.6 + q.x * 0.3);
+  else if (st == 2) {
+    vec2 px = 2.0 / vec2(textureSize(mt, 0));
+    float e = clamp(length(vec2(texture(mt, q + vec2(px.x, 0)).r - texture(mt, q - vec2(px.x, 0)).r, texture(mt, q + vec2(0, px.y)).r - texture(mt, q - vec2(0, px.y)).r)) * 4.5, 0.0, 1.0);
+    c = mix(c * 0.25, pal(tm * 0.35 + q.y) * 1.4, e); a = max(e * op, a * 0.35);
+  } else if (st == 3) { float l = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(c, pal(tm * 0.25 + l * 0.8) * (0.4 + 0.9 * l), 0.75); }
+  if (a < 0.005) discard;
+  o = vec4(c, a);
+}`;
+  function personGl(gl) {
+    if (P.gl === gl && P.prog) return true;
+    const sh = (type, src) => { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, PVS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, PFS)); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    const vao = gl.createVertexArray(), vbo = gl.createBuffer();
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    const tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
+    Object.assign(P, { gl, prog, vao, vtex: tex(), mtex: tex(), u: {} });
+    for (const n of ['vt', 'mt', 'va', 'ta', 'flip', 'lo', 'hi', 'op', 'tm', 'st']) P.u[n] = gl.getUniformLocation(prog, n);
+    P.bmpNew = !!P.bmp; P.maskNew = !!P.mask;
+    return true;
+  }
+  function personDraw(gl, fb, width, height, flip) {
+    const O = P.opts || {};
+    const op = Math.max(0, Math.min(1, Number(O.opacity) || 0));
+    if (op < 0.005) return;
+    if (P.bmpNew && P.bmp) { gl.bindTexture(gl.TEXTURE_2D, P.vtex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, P.bmp); P.bmpNew = false; }
+    if (P.maskNew && P.mask) { gl.bindTexture(gl.TEXTURE_2D, P.mtex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, P.mw, P.mh, 0, gl.RED, gl.UNSIGNED_BYTE, P.mask); P.maskNew = false; }
+    const sure = Number(O.sure) || 0.45, soft = Number(O.soft) || 0;
+    const lo = Math.max(0, Math.min(0.99, sure - soft)), hi = Math.max(lo + 0.01, Math.min(1, sure + soft));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.viewport(0, 0, width, height);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
+    gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(P.prog); gl.bindVertexArray(P.vao);
+    gl.bindSampler(0, null); gl.bindSampler(1, null);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, P.vtex); gl.uniform1i(P.u.vt, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, P.mtex); gl.uniform1i(P.u.mt, 1);
+    gl.uniform1f(P.u.va, P.vw / Math.max(1, P.vh)); gl.uniform1f(P.u.ta, width / Math.max(1, height));
+    gl.uniform1f(P.u.flip, flip ? 1 : 0); gl.uniform1f(P.u.lo, lo); gl.uniform1f(P.u.hi, hi); gl.uniform1f(P.u.op, op);
+    gl.uniform1f(P.u.tm, (performance.now() - P.t0) / 1000);
+    gl.uniform1i(P.u.st, ({ video: 0, neon: 1, glow: 2, tint: 3 })[O.style] || 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null); gl.disable(gl.BLEND); gl.activeTexture(gl.TEXTURE0);
+  }
+  // Butterchurn's renderer: the person drawn into its feedback picture just before it draws the screen,
+  // and over the screen after (its own drawing is otherwise untouched).
+  function personHook() {
+    const r = viz && viz.renderer;
+    if (!r || r._nbPerson) return;
+    r._nbPerson = true;
+    const own = r.renderToScreen;
+    r.renderToScreen = function () {
+      const go = P.on && P.show && P.bmp && P.mask, mode = (P.opts && P.opts.mode) || 'feedback';
+      if (go) { try { if (personGl(r.gl) && mode !== 'overlay') personDraw(r.gl, r.targetFrameBuffer, r.texsizeX, r.texsizeY, true); } catch (e) { P.on = false; oops(e); } }
+      const out = own.apply(this, arguments);
+      if (go && mode !== 'feedback') { try { personDraw(r.gl, null, cv.width, cv.height, false); } catch (e) { P.on = false; oops(e); } }
+      return out;
+    };
+  }
   function make() {
     if (!lib || !w || !h) return;
     try {
       if (!actx) actx = new AudioContext();
       cv.width = w; cv.height = h;
       viz = lib.createVisualizer(actx, cv, { width: w, height: h, pixelRatio: 1, textureRatio: 1, meshWidth: opts.meshWidth || 48, meshHeight: opts.meshHeight || 36, outputFXAA: !!opts.fxaa });
+      P.gl = null; P.prog = null; // (a new renderer: its own copy, made when first needed)
+      personHook();
       load(0);
       if (!raf) raf = requestAnimationFrame(frame);
     } catch (e) { viz = null; oops(e); }
@@ -94,6 +177,13 @@
           clearTimeout(again);
           again = setTimeout(() => { try { load(0); } catch (err) { oops(err); } }, 120);
         }
+      } else if (m.type === 'person') {
+        if (m.off) { P.on = false; if (P.bmp && P.bmp.close) P.bmp.close(); P.bmp = null; P.mask = null; return; }
+        if (P.bmp && P.bmp.close && P.bmp !== m.frame) P.bmp.close();
+        P.bmp = m.frame || null; P.mask = m.mask || null; P.mw = m.mw | 0; P.mh = m.mh | 0;
+        P.vw = (m.frame && m.frame.width) || 1; P.vh = (m.frame && m.frame.height) || 1;
+        P.show = !!m.show; P.opts = m.opts || {}; P.on = !!(P.bmp && P.mask && P.mw && P.mh);
+        P.bmpNew = true; P.maskNew = true;
       } else if (m.type === 'audio') {
         levels = { timeByteArray: m.mono, timeByteArrayL: m.left, timeByteArrayR: m.right };
       }

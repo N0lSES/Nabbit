@@ -22,10 +22,16 @@
     return `rgb(${v.join(',')})`;
   }
 
+  // His fur (Settings → Nabbit → Fur): the paw is filled with it; his own paper white when it isn't set.
+  function furColour() {
+    const fur = window.NabbitPet && window.NabbitPet.look && window.NabbitPet.look.fur;
+    return /^#[0-9a-f]{6}$/i.test(fur || '') ? fur : '#f4f1ea';
+  }
+
   // ---------- The pictures (each pixel doubled; the outline is added round them) ----------
   // w: white, a: the accent, o / d: carrot orange / darker, g: leaf green.
   const ART = {
-    // Nabbit's paw: one of the balls he has for hands (his paper-white fill, outlined in his colour).
+    // Nabbit's paw: one of the balls he has for hands (filled with his fur colour, outlined in his colour).
     paw: ['...www...', '.wwwwwww.', '.wwwwwww.', 'wwwwwwwww', 'wwwwwwwww', 'wwwwwwwww', '.wwwwwww.', '.wwwwwww.', '...www...'],
     arrow: [
       'w.........', 'ww........', 'www.......', 'wwww......', 'wwwww.....', 'wwwwww....', 'wwwwwww...', 'wwwwwwww..',
@@ -58,7 +64,7 @@
     const cv = document.createElement('canvas');
     cv.width = (w + pad * 2) * S; cv.height = (h + pad * 2) * S;
     const g = cv.getContext('2d');
-    const col = { w: fill === 'accent' ? accent() : fill === 'paper' ? '#f4f1ea' : fill === 'nabbit' ? nabbitLine() : fill, a: accent(), o: '#ff8a1f', d: '#c45f0a', g: '#3ac46a', p: '#f4a6b8' };
+    const col = { w: fill === 'accent' ? accent() : fill === 'paper' ? furColour() : fill === 'nabbit' ? nabbitLine() : fill, a: accent(), o: '#ff8a1f', d: '#c45f0a', g: '#3ac46a', p: '#f4a6b8' };
     const on = (x, y) => y >= 0 && y < h && x >= 0 && x < rows[y].length && rows[y][x] !== '.';
     // The outline: every empty pixel next to a filled one (and diagonally), dark (or Nabbit's colour).
     g.fillStyle = line === 'nabbit' ? nabbitLine() : '#0b0b0c';

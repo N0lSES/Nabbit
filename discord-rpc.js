@@ -114,7 +114,6 @@ function activity(song, tools, o = {}) {
       const start = Math.round(now - (Number(song.position) || 0) * 1000 / rate);
       a.timestamps = { start, end: Math.round(start + Number(song.duration) * 1000 / rate) };
     }
-    if (!song.playing) a.state = text(`${song.artist || song.title} (paused)`);
     if (o.play !== false && song.stream) { const b = playLink(song); if (b) buttons.push(b); }
     if (https(o.getUrl)) buttons.push({ label: 'Get Nabbit', url: o.getUrl });
     if (buttons.length) a.buttons = buttons.slice(0, 2);

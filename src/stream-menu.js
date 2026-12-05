@@ -33,19 +33,79 @@
     else window.Sources.openArtistNamed(a ? a.name : String(t.artist || '').split(/\s*(?:,|&| x | feat\.?)\s*/i)[0]);
   }
 
+  // An artist credit split into names ("A, B & C feat. D" → A, B, C, D).
+  const splitNames = (s) => String(s || '').split(/\s*(?:,|;|&|\s(?:x|feat\.?|ft\.?|featuring|with)\s)\s*/i).map((x) => x.trim()).filter(Boolean);
+  // The song's album link: its own, else YouTube Music's album of that name by that artist.
+  async function albumLink(t) {
+    if (t.albumUrl) return t.albumUrl;
+    if (!t.album) return null;
+    let rows = [];
+    try { rows = await window.api.musicSearch(`${splitNames(t.artist)[0] || ''} ${t.album}`.trim(), 'albums', 'ytmusic'); } catch { rows = []; }
+    const norm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    const hit = (rows || []).find((r) => r.url && norm(r.title) === norm(t.album)) || (rows || []).find((r) => r.url);
+    if (!hit && window.Player && window.Player.toast) window.Player.toast(`${t.album} wasn't found on YouTube Music.`);
+    return hit ? hit.url : null;
+  }
+  // The Music Downloader's song or album, with "Soulseek · lossless FLAC" picked once its formats are there.
+  async function pickSoulseek(selId) {
+    for (let i = 0; i < 60; i++) {
+      const sel = document.getElementById(selId);
+      if (sel && !sel.closest('.hidden') && [...sel.options].some((o) => o.value === 'slsk:flac')) {
+        if (sel.value !== 'slsk:flac') {
+          sel.value = 'slsk:flac';
+          try { if (selId === 'dl-afmt') audioTouched = true; } catch { /* (the page's own) */ }
+          sel.dispatchEvent(new Event('change'));
+        }
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  const openAlbumInDownloader = (url, t) => (typeof musicOpen === 'function' ? musicOpen(url, { kind: 'Album', type: 'albums', title: t.album || 'Album', artist: t.artist, artistLinks: t.artistLinks || [], thumbnail: t.thumbnail, url }, false) : null);
+
   /** t: the song ({ url, title, artist, artistLinks, album, albumUrl, thumbnail, duration }); list: the songs around it (for Play). */
   function open(t, x, y, list = null) {
     close();
     if (!t || !t.url) return;
     const m = h('div', { className: 'lp-ctx sm-ctx', role: 'menu' });
-    const item = (label, fn, { disabled = false, cls = '' } = {}) => {
+    let flyout = null;
+    const shut = () => { if (flyout) { flyout.remove(); flyout = null; } for (const b of m.querySelectorAll('.sm-more.open')) b.classList.remove('open'); };
+    const item = (label, fn, { disabled = false, cls = '', host = m } = {}) => {
       const b = h('button', { type: 'button', className: `lp-ctx-i ${cls}`, textContent: label, disabled });
       b.setAttribute('role', 'menuitem');
       b.onclick = () => { close(); fn(); };
-      m.append(b);
+      if (host === m) b.addEventListener('pointerenter', shut);
+      host.append(b);
       return b;
     };
     const sep = () => m.append(h('div', { className: 'lp-ctx-sep' }));
+    const head = (text) => m.append(h('div', { className: 'lp-ctx-h sm-sec', textContent: text }));
+    // A row that opens a list beside the menu (on hover, or a click / → key).
+    const more = (label, build, { title = '' } = {}) => {
+      const b = h('button', { type: 'button', className: 'lp-ctx-i sm-more', textContent: label });
+      b.setAttribute('role', 'menuitem'); b.setAttribute('aria-haspopup', 'menu');
+      if (title) b.title = title;
+      const show = () => {
+        if (flyout && flyout._from === b) return;
+        shut();
+        const f = h('div', { className: 'lp-ctx sm-ctx sm-fly', role: 'menu' });
+        f._from = b;
+        build(f);
+        document.body.append(f);
+        const r = b.getBoundingClientRect(), mr = m.getBoundingClientRect(), fr = f.getBoundingClientRect();
+        const right = mr.right + fr.width + 6 < innerWidth;
+        f.style.left = `${right ? mr.right - 2 : Math.max(4, mr.left - fr.width + 2)}px`;
+        f.style.top = `${Math.max(4, Math.min(r.top - 5, innerHeight - fr.height - 8))}px`;
+        flyout = f;
+        b.classList.add('open');
+      };
+      b.addEventListener('pointerenter', show);
+      b.onclick = () => { show(); const first = flyout && flyout.querySelector('input, button'); if (first) first.focus(); };
+      b.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') { e.preventDefault(); b.onclick(); } });
+      m.append(b);
+      return b;
+    };
+
     m.append(h('div', { className: 'lp-ctx-h', textContent: t.title || 'Song' }));
     const one = asItem(t);
     item('Play', () => {
@@ -55,25 +115,81 @@
     });
     item('Play next', () => window.Player.queueItems([one], true));
     item('Add to queue', () => window.Player.queueItems([one], false));
-    if (window.SongInfo) item('Song info', () => window.SongInfo.open(one));
-    // Add to playlist: one of yours, or a new one.
+    // Add to playlist ▸ : find one of yours, or make a new one.
     if (window.Player && window.Player.addSongsToPlaylist) {
-      sep();
-      m.append(h('div', { className: 'lp-ctx-h', textContent: 'Add to playlist' }));
       const song = { url: t.url, title: t.title, artist: t.artist, album: t.album, albumUrl: t.albumUrl, thumbnail: t.thumbnail, duration: t.duration, artistLinks: t.artistLinks };
-      for (const pl of (window.Player.playlistList || []).slice(0, 30)) item(pl.name, () => window.Player.addSongsToPlaylist(pl.id, [song]), { cls: 'sub' });
-      item('+ New playlist', () => window.Player.addSongsToPlaylist(null, [song]), { cls: 'sub' });
+      more('Add to playlist', (f) => {
+        const find = h('input', { type: 'text', className: 'sm-find', placeholder: 'Find a playlist', spellcheck: false });
+        find.setAttribute('aria-label', 'Find a playlist');
+        f.append(find);
+        item('+ New playlist', () => window.Player.addSongsToPlaylist(null, [song]), { host: f, cls: 'sm-new' });
+        f.append(h('div', { className: 'lp-ctx-sep' }));
+        const box = h('div', { className: 'sm-pls' });
+        f.append(box);
+        const paint = () => {
+          box.innerHTML = '';
+          const q = find.value.trim().toLowerCase();
+          const pls = (window.Player.playlistList || []).filter((pl) => !q || String(pl.name).toLowerCase().includes(q));
+          for (const pl of pls) item(pl.name, () => window.Player.addSongsToPlaylist(pl.id, [song]), { host: box });
+          if (!pls.length) box.append(h('div', { className: 'sm-none', textContent: q ? 'No playlist by that name' : 'No playlists yet' }));
+        };
+        find.addEventListener('input', paint);
+        find.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { const b = box.querySelector('button'); if (b) b.click(); }
+          if (e.key === 'ArrowDown') { e.preventDefault(); const b = f.querySelector('.sm-new, .sm-pls button'); if (b) b.focus(); }
+          e.stopPropagation();
+        });
+        paint();
+      });
     }
-    sep();
-    if (typeof window.quickDownloadSong === 'function') item('Download', () => window.quickDownloadSong(t)).title = 'Download the song now, in the format and folder you used last';
-    if (!isSrv(t.url)) item('Download…', () => window.Player.toMusic(() => { if (typeof musicOpen === 'function') musicOpen(t.url, { ...t, type: 'songs' }, false); })).title = 'Open the song in the Music Downloader, to download it';
-    item('Find on Soulseek', () => { if (window.FileActions) window.FileActions.soulseek(t); });
-    sep();
-    // Its artists (each one, when there are several) and its album.
+    if (window.SongInfo) item('Song info', () => window.SongInfo.open(one));
+
+    // ---------- Song ----------
+    sep(); head('Song');
+    if (typeof window.quickDownloadSong === 'function') {
+      const fmt = typeof window.quickDownloadLabel === 'function' ? window.quickDownloadLabel(t) : '';
+      item(fmt ? `Download ${fmt}` : 'Download', () => window.quickDownloadSong(t)).title = 'Download the song now, in this format, to the folder you used last';
+    }
+    if (!isSrv(t.url)) {
+      item('Download with options…', () => window.Player.toMusic(() => { if (typeof musicOpen === 'function') musicOpen(t.url, { ...t, type: 'songs' }, false); })).title = 'Open the song in the Music Downloader: pick the format, quality and folder';
+      // The song in the Music Downloader, "Soulseek · lossless FLAC" picked: the best copy on Soulseek,
+      // else that FLAC from YouTube Music.
+      item('Find on Soulseek (other people\'s copies)', () => window.Player.toMusic(async () => {
+        if (typeof musicOpen !== 'function') { if (window.FileActions) window.FileActions.soulseek(t); return; }
+        try { await musicOpen(t.url, { ...t, type: 'songs' }, false); } catch { /* the card says why */ }
+        await pickSoulseek('dl-afmt');
+      })).title = 'Open the song in the Music Downloader with "Soulseek · lossless FLAC" picked: the best copy on Soulseek, else the FLAC from YouTube Music';
+    } else item('Find on Soulseek (other people\'s copies)', () => { if (window.FileActions) window.FileActions.soulseek(t); }).title = 'Search Soulseek for this song: other people\'s files, often lossless';
+
+    // ---------- Album ----------
+    if ((t.album || t.albumUrl) && !isSrv(t.url)) {
+      sep(); head(t.album ? `Album · ${t.album}` : 'Album');
+      item('View album', () => viewAlbum(t));
+      if (typeof window.quickDownloadAlbum === 'function') {
+        item('Download album', async () => { const u = await albumLink(t); if (u) window.quickDownloadAlbum(u, t.album || t.title); }).title = 'Download the whole album now, in the format used last, into its Artist\\Album folder';
+      }
+      item('Download album with options…', () => window.Player.toMusic(async () => { const u = await albumLink(t); if (u) openAlbumInDownloader(u, t); })).title = 'Open the album in the Music Downloader: pick its tracks, format and quality';
+      item('Find album on Soulseek', () => window.Player.toMusic(async () => {
+        const u = await albumLink(t);
+        if (!u) return;
+        try { await openAlbumInDownloader(u, t); } catch { /* the page says why */ }
+        await pickSoulseek('mu-afmt');
+      })).title = 'Open the album in the Music Downloader with "Soulseek · lossless FLAC" picked: the best copy on Soulseek, else YouTube Music for what it can\'t send';
+    }
+
+    // ---------- Artist ----------
     const links = (t.artistLinks || []).filter((a) => a && a.name);
-    if (links.length > 1) { m.append(h('div', { className: 'lp-ctx-h', textContent: 'View artist' })); for (const a of links.slice(0, 6)) item(a.name, () => viewArtist(t, a), { cls: 'sub' }); }
-    else item(`View artist${links[0] ? `: ${links[0].name}` : t.artist ? `: ${String(t.artist).split(/\s*(?:,|&)\s*/)[0]}` : ''}`, () => viewArtist(t, links[0]), { disabled: !links.length && !t.artist });
-    item(`View album${t.album ? `: ${t.album}` : ''}`, () => viewAlbum(t), { disabled: !t.albumUrl && !t.album });
+    const names = links.length ? links.map((a) => a.name) : splitNames(t.artist);
+    if (names.length) {
+      sep(); head('Artist');
+      const main = links[0] || null;
+      item(`View artist: ${names[0]}`, () => viewArtist(t, main || { name: names[0] }));
+      const feats = names.slice(1, 8);
+      const linkOf = (n) => links.find((a) => a.name === n) || { name: n };
+      if (feats.length === 1) item(`View feature: ${feats[0]}`, () => viewArtist(t, linkOf(feats[0])));
+      else if (feats.length > 1) more(`View features: ${feats.join('; ')}`, (f) => { for (const n of feats) item(n, () => viewArtist(t, linkOf(n)), { host: f }); });
+    }
+
     sep();
     if (isSrv(t.url)) { document.body.append(m); place(m, x, y); return; }
     item(`Open on ${where(t.url)} ↗`, () => window.api.openExternal(t.url));

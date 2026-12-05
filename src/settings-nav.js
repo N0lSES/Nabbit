@@ -11,7 +11,7 @@
     { id: 'look', name: 'Look & Nabbit', hint: 'Theme, accent, your Nabbit', titles: ['Appearance', 'Plug-ins & themes', 'Nabbit'] },
     { id: 'play', name: 'Playback', hint: 'Loudness, streaming, mini player', titles: ['Loudness', 'Streaming', 'Mini player & song popup', 'In-game overlay', 'Game playlists'] },
     { id: 'connect', name: 'Connections', hint: 'Discord, stream widget, Last.fm, lights', titles: ['Discord', 'Stream widget', 'Last.fm', 'Share links', 'Lights & screens', 'Browser extension'] },
-    { id: 'files', name: 'Files & downloads', hint: 'Where things go, Soulseek', titles: ['Where results go', 'Downloads', 'Soulseek', 'Converter', 'File Explorer'] },
+    { id: 'files', name: 'Files & downloads', hint: 'Where things go, Soulseek', titles: ['Where results go', 'Downloads', 'Video Downloader', 'Soulseek', 'Converter', 'File Explorer'] },
   ];
   // One line under each section's name: what you'll find in it.
   const ABOUT = {
@@ -34,6 +34,7 @@
     'In-game overlay': 'The player over your game, on a shortcut',
     'Where results go': 'Nabbit folders, one folder, or next to the original',
     Downloads: 'Downloads and the Downloader',
+    'Video Downloader': 'SponsorBlock, chapters, pauses, copied links',
     Soulseek: 'Your account, sharing, what to look for',
     Converter: 'Converting files',
     'Browser extension': 'Send links from your browser',

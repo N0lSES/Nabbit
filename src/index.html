@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self' blob:; media-src 'self' file: http://127.0.0.1:*; img-src 'self' https: data: nbcover: nbtheme:; font-src 'self' data: nbtheme:" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; connect-src 'self' blob:; media-src 'self' file: http://127.0.0.1:*; img-src 'self' https: data: nbcover: nbtheme:; font-src 'self' data: nbtheme:" />
   <title>Nabbit</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -77,15 +77,21 @@
     <section class="panel active" id="download">
             <div class="hud-tag" aria-hidden="true"><span>■ <b class="v-code">01</b><b class="m-code">02</b>* ——— Downloader</span><span class="sys">SYS.READY <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
       <div class="hud-title"><h1 id="dl-heading">Video Downloader</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
-      <p class="hint" id="dl-hint">Paste a link to a video.</p>
+      <p class="hint" id="dl-hint">Paste a link to a video, or search YouTube.</p>
 
       <form id="dl-form" class="searchbar" autocomplete="off">
         <img class="sb-ico hud-ink" src="assets/hud/crosshair.svg" alt="" />
-        <input id="dl-url" type="text" value="https://" placeholder="https://" spellcheck="false" />
+        <input id="dl-url" type="text" value="" placeholder="Paste a link, or search YouTube" spellcheck="false" />
         <button type="button" class="icon-btn" id="dl-clear" title="Clear" aria-label="Clear"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
         <button type="submit" class="search-btn" id="dl-search">Search</button>
       </form>
 
+      <!-- A link copied in another app (Settings → Video Downloader → Links you copy) -->
+      <div class="dl-clip video-only hidden" id="dl-clip" role="status">
+        <span class="dl-clip-lab">Copied link</span><span class="dl-clip-url" id="dl-clip-url"></span>
+        <button type="button" class="ghost" id="dl-clip-go">Look it up</button>
+        <button type="button" class="icon-btn" id="dl-clip-x" title="Not this one" aria-label="Dismiss"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+      </div>
       <!-- Video Downloader: one link, or a batch of links (and playlists) downloaded as a queue -->
       <div class="dl-modes video-only" role="radiogroup" aria-label="Links">
         <button type="button" class="dl-mode on" data-bmode="one" role="radio" aria-checked="true">One link</button>
@@ -150,6 +156,11 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
       </section>
 
       <div id="dl-state" class="dl-state hidden"></div>
+
+      <!-- Video Downloader: YouTube search results (video-search.js) -->
+      <div id="dl-results" class="vs-grid video-only hidden"></div>
+      <button type="button" id="dl-more" class="ghost vs-more video-only hidden">More results</button>
+      <button type="button" id="dl-back" class="link-btn mu-back video-only hidden">← Back to results</button>
 
       <!-- Music: results on the left, the opened album beside them -->
       <div id="mu-split" class="mu-split">
@@ -1065,11 +1076,59 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <div class="st-folders" id="st-folders"></div>
       </div>
 
+      <div class="set-group" id="vds">
+        <h2>Video Downloader</h2>
+        <label class="check"><input id="vds-prefer" type="checkbox" /> A link to a video in a playlist gets the video, not the whole playlist</label>
+        <label class="check"><input id="vds-chap" type="checkbox" /> Put the video's chapters in the file</label>
+        <label>Links you copy
+          <select id="vds-clip">
+            <option value="off">Leave them</option>
+            <option value="suggest">Offer them when you come back to Nabbit</option>
+            <option value="paste">Paste them in and look them up</option>
+          </select>
+        </label>
+        <h3 class="set-sub">SponsorBlock</h3>
+        <p class="hint small">Sponsor reads, intros, reminders to subscribe and more, as marked by <a href="https://sponsor.ajay.app/" target="_blank" rel="noopener">SponsorBlock</a>'s users. YouTube videos only.</p>
+        <label class="check"><input id="vds-sb" type="checkbox" /> Use SponsorBlock</label>
+        <div class="vds-sub" id="vds-sb-more">
+          <div class="vds-nums vds-two">
+            <label>What to do with them
+              <select id="vds-sbmode"><option value="remove">Cut them out</option><option value="mark">Mark them as chapters</option></select>
+            </label>
+            <label>Which parts
+              <select id="vds-sbset"><option value="default">Default</option><option value="all">All of them</option><option value="custom">Let me choose</option></select>
+            </label>
+          </div>
+          <div class="vds-chips" id="vds-cats"></div>
+        </div>
+        <h3 class="set-sub">Pauses between downloads</h3>
+        <p class="hint small">A wait before each download, so a long batch doesn't get you rate-limited or blocked for a while.</p>
+        <label class="check"><input id="vds-delay" type="checkbox" /> Pause between downloads</label>
+        <div class="vds-sub" id="vds-delay-more">
+          <label class="check"><input id="vds-delay-batch" type="checkbox" /> Only in batches and playlists (single videos start right away)</label>
+          <div class="vds-nums">
+            <label>At least (s) <input id="vds-min" type="number" min="1" max="3600" /></label>
+            <label>At most (s) <input id="vds-max" type="number" min="1" max="3600" /></label>
+            <label>Per request (s) <input id="vds-req" type="number" min="0" max="60" /></label>
+          </div>
+          <p class="hint small">Default: 10 to 20 seconds, and 1 second between requests.</p>
+        </div>
+        <h3 class="set-sub">Your own yt-dlp and FFmpeg</h3>
+        <p class="hint small">Use a copy you keep yourself instead of Nabbit's (which updates itself). For downloads only.</p>
+        <div class="vds-tool"><span class="vds-tool-name">yt-dlp</span><span class="hint small" id="vds-ytdlp">Nabbit's own</span><button type="button" class="ghost" id="vds-ytdlp-pick">Choose…</button><button type="button" class="ghost hidden" id="vds-ytdlp-reset">Use Nabbit's</button></div>
+        <div class="vds-tool"><span class="vds-tool-name">FFmpeg</span><span class="hint small" id="vds-ffmpeg">Nabbit's own</span><button type="button" class="ghost" id="vds-ffmpeg-pick">Choose…</button><button type="button" class="ghost hidden" id="vds-ffmpeg-reset">Use Nabbit's</button></div>
+        <p class="hint small vds-err" id="vds-tool-err" role="status"></p>
+      </div>
+
       <div class="set-group">
         <h2>Downloads</h2>
         <label class="check" title="Songs, albums and playlists you start wait their turn and download one after the other, in the order you started them: line up as many as you like and leave it"><input id="st-dl-one" type="checkbox" /> One download at a time (the rest wait in line)</label>
         <label class="check"><input id="st-ytm" type="checkbox" /> Check YouTube Music for a higher-quality copy of SoundCloud songs and albums</label>
         <p class="hint small">When you open a SoundCloud song or album, Nabbit looks for the same release on YouTube Music and tells you if its audio is better.</p>
+        <h3 class="set-sub">Your music folder</h3>
+        <label class="check"><input id="st-mlayout" type="checkbox" /> Put downloaded songs in Artist\Album folders</label>
+        <p class="hint small">Music\Nabbit\Music\<i>Artist</i>\<i>Album (Year)</i>\, from each song's tags; a song that isn't on an album goes straight in its artist's folder. Downloaded playlists are also listed in Music\Nabbit\Music\Playlists (.m3u8).</p>
+        <div class="row"><button type="button" class="ghost" id="st-tidy">Tidy up the music folder…</button><span class="hint small">Files what's already there the same way: you see the list first.</span></div>
       </div>
 
       <div class="set-group">
@@ -1125,6 +1184,20 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
             <option value="amf">AMD (AMF)</option>
           </select>
         </label>
+        <label>Conversions at once
+          <select id="st-conv-n">
+            <option value="0">Automatic</option>
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+            <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+          </select>
+        </label>
+        <label class="check"><input id="st-conv-win" type="checkbox" /> Show conversions in their own window (each file's progress and time left)</label>
+        <label class="check"><input id="st-conv-clip" type="checkbox" /> Copy the converted files to the clipboard when they're done (paste them in File Explorer)</label>
+        <label class="check"><input id="st-cd-look" type="checkbox" /> Name and tag audio CD tracks from MusicBrainz (title, artist, album, cover)</label>
+        <p class="hint small">To rip a CD, add its tracks (Track01.cda…) from the CD drive in File Explorer, or right-click them there, and pick an "Extract CDA" preset (any audio preset works).</p>
+        <h3 class="set-sub">ImageMagick</h3>
+        <p class="hint small">Pictures are converted with ImageMagick, like in File Converter. It also reads camera RAW photos, SVG, GIMP (XCF), HEIC and JPEG XL. Nabbit fetches the official portable build from ImageMagick's GitHub the first time you convert a picture, and checks for a newer one once a week.</p>
+        <div class="row"><p class="hint small" id="st-magick">Checking…</p><button type="button" class="ghost" id="st-magick-get">Get it now</button><button type="button" class="ghost hidden" id="st-magick-rm">Remove</button></div>
       </div>
 
       <div class="set-group">
@@ -1377,6 +1450,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="visualizer-core.js"></script>
   <script src="visualizer.js"></script>
   <!-- The visualizers (each registers itself with window.Visualizer) -->
+  <script src="person-mask.js"></script>
   <script src="visualizers/milkdrop.js"></script>
   <script src="visualizers/nation.js"></script>
   <script src="../drop-detect.js"></script>
@@ -1396,5 +1470,9 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="art-accent.js"></script>
   <script src="takeout-ui.js"></script>
   <script src="whats-new.js"></script>
+  <script src="preset-editor.js"></script>
+  <script src="video-settings.js"></script>
+  <script src="video-search.js"></script>
+  <script src="music-tidy.js"></script>
 </body>
 </html>

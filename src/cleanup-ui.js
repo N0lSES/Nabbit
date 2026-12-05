@@ -151,7 +151,52 @@
     const note = h('p', { className: 'hm-note small te-note' });
     const save = h('button', { type: 'button', className: 'primary', textContent: 'Save' });
     const cancel = h('button', { type: 'button', className: 'ghost', textContent: 'Cancel' });
-    dlg.append(note, h('div', { className: 'te-acts' }, cancel, save));
+    // Track number(s) from the album on YouTube Music: filled in for one song; for several, each looked
+    // up and saved.
+    const find = h('button', { type: 'button', className: 'ghost te-find', textContent: one ? 'Find track number' : 'Find track numbers',
+      title: "Where the song is on its album, from YouTube Music (a song with no album gets its album, year, title and cover from there too)" });
+    find.onclick = async () => {
+      if (!window.api.libTrackFind) return;
+      find.disabled = save.disabled = true;
+      if (one) {
+        note.textContent = 'Looking on YouTube Music…';
+        try {
+          const r = await window.api.libTrackFind(paths[0]);
+          if (r.saved) {
+            // (No album before: its details from YouTube Music, already written.)
+            for (const [k, v] of [['title', r.title], ['artist', r.artist], ['albumArtist', r.albumArtist], ['album', r.album], ['year', r.year], ['track', r.track]]) if (inputs[k] && v) { inputs[k].value = v; inputs[k].dataset.was = v; }
+            note.textContent = `Found on YouTube Music: ${r.album}, track ${r.track}. Saved, with its cover.`;
+            if (typeof done === 'function') done();
+          } else {
+            inputs.track.value = r.track;
+            // (The album's own album artist, "Various Artists" for a compilation: every song of an album
+            // has the same one, so they stay one album.)
+            const fixAa = r.albumArtist && inputs.albumArtist && inputs.albumArtist.value.trim() !== r.albumArtist;
+            if (fixAa) inputs.albumArtist.value = r.albumArtist;
+            note.textContent = `Track ${r.track}${fixAa ? `, album artist ${r.albumArtist}` : ''}. Save to keep it.`;
+          }
+        } catch (e) { note.textContent = errText(e); }
+        find.disabled = save.disabled = false;
+        return;
+      }
+      let ok = 0;
+      const bad = [];
+      for (const p of paths) {
+        note.textContent = `Looking up ${ok + bad.length + 1} of ${paths.length}…`;
+        try {
+          const r = await window.api.libTrackFind(p);
+          if (!r.saved) {
+            const t = lib.get(p) || {};
+            await window.api.libTags(p, { track: r.track, ...(r.albumArtist && String(t.albumArtist || '').trim() !== r.albumArtist ? { albumArtist: r.albumArtist } : {}) });
+          }
+          ok++;
+        } catch (e) { bad.push(nameOf(p)); }
+      }
+      note.textContent = `${ok} track number${ok === 1 ? '' : 's'} saved${bad.length ? ` · not found: ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? '…' : ''}` : ''}.`;
+      find.disabled = save.disabled = false;
+      if (ok && typeof done === 'function') done();
+    };
+    dlg.append(note, h('div', { className: 'te-acts' }, find, cancel, save));
     const close = () => { shade.remove(); dlg.remove(); removeEventListener('keydown', key, true); };
     const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); save.click(); } };
     addEventListener('keydown', key, true);

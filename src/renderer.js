@@ -350,7 +350,7 @@ $('cv-go').onclick = () => {
   renderFiles();
 };
 
-$('cv-edit').onclick = () => window.api.convEditPresets();
+$('cv-edit').onclick = () => (window.PresetEditor ? window.PresetEditor.open($('cv-preset').value) : window.api.convEditPresets());
 $('cv-reload').onclick = () => loadPresets();
 $('cv-reset').onclick = async () => {
   if (confirm('Replace your presets with the built-in defaults?')) loadPresets(await window.api.convResetPresets());
@@ -359,7 +359,7 @@ $('cv-reset').onclick = async () => {
 document.querySelector('[data-tool="convert"]').addEventListener('click', () => loadPresets());
 loadPresets();
 window.api.convEngine().then((e) => {
-  $('cv-engine').textContent = `Engine: ${e.ffmpeg}` + (e.ghostscript ? ' · Ghostscript' : ' · no Ghostscript (PDF input disabled)') +
+  $('cv-engine').textContent = `Engine: ${e.ffmpeg}` + (e.magick ? ` · ImageMagick ${e.magick}` : ' · ImageMagick when you first convert a picture') + (e.ghostscript ? ' · Ghostscript' : ' · no Ghostscript (PDF input disabled)') +
     (e.office ? ' · Office documents need Microsoft Office' : '');
 });
 
@@ -510,17 +510,24 @@ function renderCard(info) {
   updateDlBar();
 }
 
-const URL_PREFIX = 'https://';
+const URL_PREFIX = ''; // (the box starts empty: a link, or words to search YouTube)
 // "https://https://site/x" (prefix + pasted link) → "https://site/x"
 const cleanUrl = (v) => v.trim().replace(/^(https?:\/\/)+(?=https?:\/\/)/i, '');
 
 async function dlSearch() {
-  const url = cleanUrl($('dl-url').value);
+  let url = cleanUrl($('dl-url').value);
   $('dl-url').value = url;
   if (!url || /^https?:\/\/$/i.test(url)) return $('dl-url').focus();
   // Music Downloader: words → search; a link → song card or album view.
   if (dlMode === 'music' && muProvider === 'soulseek') return slskInput(url);
   if (dlMode === 'music') return /^https?:\/\//i.test(url) ? musicOpen(url) : musicSearch(url);
+  // Words, not a link: a YouTube search (video-search.js).
+  if (window.VideoSearch && window.VideoSearch.isWords(url)) return window.VideoSearch.search(url);
+  // A link typed without its start ("youtube.com/watch?v=…"): https:// added.
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) { url = `https://${url}`; $('dl-url').value = url; }
+  if (window.VideoSearch) window.VideoSearch.leave();
+  // A video in a playlist, with Settings → Video Downloader set to the whole playlist: to Batch.
+  if (window.VideoDl && window.VideoDl.toBatch(url)) { $('dl-url').value = URL_PREFIX; return; }
   const seq = ++dlSearchSeq;
   $('dl-card').classList.add('hidden');
   $('dl-options').classList.add('hidden');
@@ -564,11 +571,6 @@ $('dl-url').addEventListener('paste', (e) => {
   } else {
     setTimeout(() => { if (/^https?:\/\/\S+\.\S+$/i.test($('dl-url').value.trim())) dlSearch(); }, 0);
   }
-});
-// Clicking into the box puts the cursor after "https://"
-$('dl-url').addEventListener('focus', () => {
-  const el = $('dl-url');
-  if (el.value === URL_PREFIX) setTimeout(() => el.setSelectionRange(el.value.length, el.value.length), 0);
 });
 $('dl-clear').onclick = () => {
   dlSearchSeq++;
@@ -645,13 +647,27 @@ $('dl-go').onclick = async () => {
 };
 
 // One click (right-click a streamed song → Download): the song in the format picked for albums last
-// (else FLAC from YouTube Music, the original file from SoundCloud), to the folder music was saved to
+// (else MP3 320 from YouTube Music, the original file from SoundCloud), to the folder music was saved to
 // your music folder, with cover art and lyrics as set in the Music Downloader. No folder prompt.
+// What that one click makes, for its menu item: "MP3 320", "FLAC", "Original file" …
+function quickDownloadLabel(t) {
+  const sc = /soundcloud\.com/i.test((t && t.url) || '');
+  let format = muAfmtTouched ? $('mu-afmt').value : '';
+  if (!format || /^slsk:/.test(format) || (sc && /^best:/.test(format))) format = sc ? 'orig:best' : 'best:mp3';
+  // Says what you get: "MP3 (320 kbps) (Re-encoded)", "FLAC (Re-encoded)", "Original file".
+  const fixed = { 'best:mp3': 'MP3 (320 kbps) (Re-encoded)', 'best:flac': 'FLAC (Re-encoded)' }[format];
+  if (fixed) return fixed;
+  if (/^orig:/.test(format)) return 'Original file';
+  const opt = [...$('mu-afmt').options].find((o) => o.value === format);
+  const text = (opt ? opt.textContent : '').replace(/^(highest quality|best)\s*·\s*/i, '').replace(/\s*\(.*\)\s*$/, '').replace(/\s+if offered$/i, '').trim();
+  const kbps = muAfmtTouched && /^kbps:/.test($('mu-aqual') ? $('mu-aqual').value : '') ? ` (${$('mu-aqual').value.slice(5)} kbps)` : '';
+  return text ? `${text}${kbps}${/^convert:/.test(format) ? ' (Re-encoded)' : /^remux:/.test(format) ? ' (Remuxed)' : ''}` : '';
+}
 async function quickDownloadSong(t) {
   if (!t || !t.url) return;
   const sc = /soundcloud\.com/i.test(t.url);
   let format = muAfmtTouched ? $('mu-afmt').value : '';
-  if (!format || /^slsk:/.test(format) || (sc && /^best:/.test(format))) format = sc ? 'orig:best' : 'best:flac';
+  if (!format || /^slsk:/.test(format) || (sc && /^best:/.test(format))) format = sc ? 'orig:best' : 'best:mp3';
   const outDir = await musicOutDir();
   if (!outDir) return;
   const name = [t.artist, t.title].filter(Boolean).join(' - ') || 'song';
@@ -659,7 +675,21 @@ async function quickDownloadSong(t) {
     `Music · ${t.title || name}`);
   if (window.Player && window.Player.toast) window.Player.toast(`Downloading ${name}`);
 }
+// Right-click a song → Album → Download album: the whole album now, in the format used last (as a
+// song's one-click download), into the music folder (filed into its Artist\\Album folder).
+async function quickDownloadAlbum(url, name) {
+  if (!url) return;
+  const sc = /soundcloud\.com/i.test(url);
+  let format = muAfmtTouched ? $('mu-afmt').value : '';
+  if (!format || /^slsk:/.test(format) || (sc && /^best:/.test(format))) format = sc ? 'orig:best' : 'best:mp3';
+  const outDir = await musicOutDir();
+  if (!outDir) return;
+  await start('quick', { url, mode: 'music', options: { format }, outDir }, `Album · ${name || 'Album'}`);
+  if (window.Player && window.Player.toast) window.Player.toast(`Downloading ${name || 'the album'}`);
+}
+window.quickDownloadAlbum = quickDownloadAlbum;
 window.quickDownloadSong = quickDownloadSong;
+window.quickDownloadLabel = quickDownloadLabel;
 
 // ---------- Thumbnail download (hover icon on the card's thumbnail) ----------
 function closeThumbMenu() {
@@ -862,8 +892,8 @@ function cascadeAudio() {
   if (!videoNone && !gif && groups.length) groups.push({ value: NONE, label: 'None (video only)' });
   if (!groups.length) return disableSelects(['dl-afmt', ...ids], 'No audio');
   let auto = audioTouched ? undefined : (Formats.matchingAudioKey(p, vc.kind === 'original' ? videoValue : null) || undefined);
-  // Music from YouTube: start on "Highest quality" (FLAC).
-  if (!audioTouched && dlMode === 'music' && videoNone && groups.some((g) => (g.items || []).some((i) => i.value === 'best:flac'))) auto = window.SlskAuto ? 'slsk:flac' : 'best:flac';
+  // Music from YouTube: start on "Highest quality · MP3 320".
+  if (!audioTouched && dlMode === 'music' && videoNone && groups.some((g) => (g.items || []).some((i) => i.value === 'best:mp3'))) auto = 'best:mp3';
   if (dlMode === 'music' && videoNone && window.SlskAuto) groups = slskGroups(groups);
   const value = fillSelect($('dl-afmt'), groups, auto);
   if (value === NONE) return disableSelects(ids, '—');
@@ -1009,9 +1039,9 @@ const isYouTubeUrl = (u) => /(^|\.)(youtube\.com|youtu\.be)\//i.test(String(u ||
 // Soulseek, else that FLAC from YouTube Music. (Videos keep the YouTube one.)
 const slskOn = (value) => dlMode === 'music' && /^slsk:(flac|mp3)$/.test(value || '') && !!window.SlskAuto;
 const slskKind = (value) => (/mp3$/.test(value || '') ? 'mp3' : 'flac');
-// The Soulseek choices on top; YouTube's "Highest quality · FLAC" goes (Soulseek's FLAC replaces it).
-const slskGroups = (groups) => [{ group: 'Soulseek', items: Formats.SLSK_ITEMS },
-  ...groups.map((g) => (g.items && g.group === 'Best' ? { ...g, items: g.items.filter((i) => i.value !== 'best:flac') } : g)).filter((g) => !g.items || g.items.length)];
+// The Soulseek choices on top, to pick yourself; YouTube's "Highest quality" choices stay (music starts
+// on its MP3 320).
+const slskGroups = (groups) => [{ group: 'Soulseek', items: Formats.SLSK_ITEMS }, ...groups];
 // Albums only: a playlist isn't one folder anyone shares (it keeps YouTube Music's FLAC).
 const slskAlbum = () => !!muAlbum && /^album$/i.test(muAlbum.kind || (/playlist/i.test(muAlbum.webpageUrl || '') && !/OLAK5uy_/.test(muAlbum.webpageUrl || '') ? 'Playlist' : 'Album'));
 const slskAlbumOn = () => slskAlbum() && slskOn($('mu-afmt').value);
@@ -1088,7 +1118,7 @@ let dlMode = 'video';
 const dlSaved = { video: null, music: null };
 const SEL_IDS = ['dl-vfmt', 'dl-vres', 'dl-vfps', 'dl-vbr', 'dl-afmt', 'dl-asr', 'dl-abr', 'dl-abits'];
 const MODE_TEXT = {
-  video: ['Video Downloader', 'Paste a link to a video.'],
+  video: ['Video Downloader', 'Paste a link to a video, or search YouTube.'],
   music: ['Music Downloader', 'Search YouTube Music, SoundCloud or Soulseek for songs, albums or playlists, or paste a link. Only the audio is saved, tagged with cover art and lyrics.'],
 };
 
@@ -1113,7 +1143,7 @@ function setDlMode(mode) {
 
   const saved = dlSaved[mode];
   $('dl-url').value = saved ? saved.url : mode === 'music' ? '' : URL_PREFIX;
-  $('dl-url').placeholder = mode === 'music' ? 'Search songs, albums, playlists… or paste a link' : 'https://';
+  $('dl-url').placeholder = mode === 'music' ? 'Search songs, albums, playlists… or paste a link' : 'Paste a link, or search YouTube';
   showMusicView(null);
   if (mode === 'music' && saved && saved.music && saved.music.view && saved.music.view !== 'card') {
     dlInfo = null;
@@ -1746,7 +1776,7 @@ function renderAlbum(album, keep = null) {
   const prev = $('mu-afmt').value;
   const ss = slskAlbum() && !!window.SlskAuto;
   { const groups = yt ? ALBUM_FORMATS : ALBUM_FORMATS.filter((g) => g.group !== 'Best'); fillSelect($('mu-afmt'), ss ? slskGroups(groups) : groups, prev || undefined); }
-  if (!keep && (!muAfmtTouched || ($('mu-afmt').value !== prev))) $('mu-afmt').value = yt ? (ss ? 'slsk:flac' : 'best:flac') : 'orig:best';
+  if (!keep && (!muAfmtTouched || ($('mu-afmt').value !== prev))) $('mu-afmt').value = yt ? 'best:mp3' : 'orig:best';
   $('mu-afmt').disabled = false;
   albumQuality();
   updateAlbumSelection();
@@ -1886,6 +1916,8 @@ async function downloadAlbum() {
     sampleRate: /^\d+$/.test($('mu-asr').value) ? Number($('mu-asr').value) : null,
     package: $('mu-pack').value,
     folderName,
+    // A playlist (not an album): its songs filed by artist and album, and listed in Playlists\\<name>.m3u8.
+    playlist: muAlbum.isAlbum === false ? (muAlbum.title || 'Playlist') : undefined,
     cover: $('mu-cover-on').checked,
     lyrics: $('mu-lyrics-on').checked,
     outDir,
@@ -2026,6 +2058,12 @@ function showSettings(st) {
   renderObs(st);
   renderOverlay(st);
   $('st-hw').value = st.hwAccel;
+  $('st-conv-n').value = String(st.convertAtOnce || 0);
+  $('st-conv-n').options[0].textContent = `Automatic (${st.convertAuto || 1})`;
+  $('st-conv-clip').checked = !!st.convertClipboard;
+  $('st-mlayout').checked = st.musicLayout !== 'flat';
+  $('st-conv-win').checked = st.convertWindow !== false;
+  $('st-cd-look').checked = st.cdLookup !== false;
   $('st-sq').value = st.streamQuality || 'normal';
   $('st-ahead').value = String(st.aheadSongs ?? 2);
   $('st-bglimit').value = String(st.bgLimitKB ?? 1000);
@@ -2105,6 +2143,34 @@ $('st-blur').onchange = (e) => saveSetting({ windowBlur: e.target.checked }, e.t
 $('st-ytm').onchange = (e) => { saveSetting({ ytmCompare: e.target.checked }, e.target); if (!e.target.checked) hideBetter(); };
 $('st-shell').onchange = (e) => saveSetting({ shellMenu: e.target.checked }, e.target);
 $('st-hw').onchange = (e) => saveSetting({ hwAccel: e.target.value });
+$('st-conv-n').onchange = (e) => saveSetting({ convertAtOnce: Number(e.target.value) });
+$('st-conv-clip').onchange = (e) => saveSetting({ convertClipboard: e.target.checked }, e.target);
+$('st-mlayout').onchange = (e) => saveSetting({ musicLayout: e.target.checked ? 'artist' : 'flat' }, e.target);
+$('st-conv-win').onchange = (e) => saveSetting({ convertWindow: e.target.checked }, e.target);
+$('st-cd-look').onchange = (e) => saveSetting({ cdLookup: e.target.checked }, e.target);
+// Settings → Converter → ImageMagick: what's there, fetching it, taking it away.
+let magickTick = null;
+async function magickPaint() {
+  const st = await window.api.magickStatus().catch(() => null);
+  if (!st) return;
+  const busy = st.phase && st.phase !== 'idle';
+  $('st-magick').textContent = st.unsupported ? 'ImageMagick is fetched on Windows only.'
+    : busy ? (st.phase === 'downloading' ? `Downloading ImageMagick ${st.tag || ''} · ${st.percent}%` : st.phase === 'unpacking' ? 'Unpacking…' : 'Checking for the newest version…')
+    : st.installed ? `ImageMagick ${st.installed} is ready.${st.error ? ` (Last check: ${st.error})` : ''}`
+    : st.error ? `Not fetched: ${st.error}` : 'Not fetched yet. It comes the first time you convert a picture.';
+  $('st-magick-get').textContent = st.installed ? 'Check for a newer one' : 'Get it now';
+  $('st-magick-get').disabled = !!busy || !!st.unsupported;
+  $('st-magick-rm').classList.toggle('hidden', !st.installed || !!busy);
+  clearTimeout(magickTick);
+  if (busy) magickTick = setTimeout(magickPaint, 500);
+}
+$('st-magick-get').onclick = () => { window.api.magickGet().catch(() => {}).finally(magickPaint); setTimeout(magickPaint, 300); };
+$('st-magick-rm').onclick = async () => {
+  if (!confirm('Remove ImageMagick? It comes back the next time you convert a picture.')) return;
+  try { await window.api.magickRemove(); } catch (e) { alert(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
+  magickPaint();
+};
+magickPaint();
 $('st-sq').onchange = (e) => saveSetting({ streamQuality: e.target.value });
 $('st-ahead').onchange = (e) => saveSetting({ aheadSongs: Number(e.target.value) });
 $('st-bglimit').onchange = (e) => saveSetting({ bgLimitKB: Number(e.target.value) });

@@ -2,6 +2,54 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.4.0
+
+A big one: your music folder sorts itself, the converter is all there (and then some), and the Video Downloader is a search bar now.
+
+### 📁 A tidy music folder
+- **Artist \ Album:** downloaded songs are filed into `Music\Nabbit\Music\Artist\Album (Year)\` from their tags, with the album cover beside them. Songs that aren't on an album go straight into their artist's folder
+- **The album artist decides:** compilations go under *Various Artists*, so an album always stays one album
+- **Downloaded playlists** are also listed in `Playlists\<name>.m3u8`
+- **Tidy up:** sorts the songs you already have the same way, showing you the list before anything moves. Your loves, ratings, play counts and playlists follow the songs (Settings → Downloads)
+- **Your library starts from Nabbit's music folder,** not the whole Music folder
+
+### 🎵 Songs come out right
+- **Real track numbers** from the song's album, instead of every song being track 1
+- **A plain YouTube video downloaded as music** ("Artist - Song (Official Audio)") gets the album version's details from YouTube Music: title, artists, album, year, track and cover
+- **Edit details → Find track number(s):** fixes songs you already have
+- **Right-click a song:** now has Song, Album and Artist sections. Download the whole album, find it on Soulseek, view the featured artists, and add to a playlist from a searchable list
+- **Find on Soulseek** opens the song with *Soulseek · lossless FLAC* picked
+- **Clearer downloads:** *Download MP3 (320 kbps) (Re-encoded)* says exactly what you'll get. High quality now means MP3 320 by default
+
+### 🎬 Video Downloader
+- **Search YouTube** right from the link box, with results as a grid of videos
+- **SponsorBlock:** cut out or mark sponsors, intros, reminders to subscribe and more
+- **Chapters** embedded in the video, **pauses between downloads** for long batches, **your own yt-dlp and FFmpeg**
+- **Links you copy** are offered when you come back to Nabbit
+- **A link to a video in a playlist:** get the video, or the whole playlist in Batch (your choice)
+
+### 🔄 Converter
+- **A preset editor:** File Converter's settings window, with every setting, range and file name tag
+- **ImageMagick for pictures:** camera RAW photos, SVG, GIMP files, HEIC and JPEG XL convert too. Fetched the first time you convert a picture
+- **Rip audio CDs:** convert CD tracks with any audio preset, named and tagged from MusicBrainz, with the album cover
+- **A conversion window** showing each file's progress and time left
+- **Conversions at once** and **copy the results to the clipboard** (Settings → Converter)
+
+### ✨ Also new
+- **MilkDrop:** you can stand in front of the visualizer, with your webcam's background swapped for the visuals
+- **Music videos** stay in sync with streamed songs
+- **The player says what it's streaming:** format, bitrate and sample rate
+- **Full-screen lyrics** pick the right side automatically, so covers and videos don't overlap
+- **The paw cursor** wears your Nabbit's fur colour
+- **The accent follows the album art** by default now
+
+### 🐛 Fixes
+- The Video Downloader and Music Downloader no longer cancel each other's lookups
+- Two conversions at once could write to the same file name
+- Discord: no more "(paused)", and the status clears after 5 minutes paused
+- Spotify Liked Songs now says why it can't load, instead of failing silently
+- Built on Electron 45, with a year of Chromium security fixes
+
 ## 0.3.12
 
 After seeing how people use the app, it's clear most of you stream music more than you download it to your library. So streaming has been overhauled for seamless playback.

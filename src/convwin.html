@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+  <title>Nabbit · Converting</title>
+  <style>
+    @font-face { font-family: 'Space Mono'; src: local('Space Mono'), url('assets/fonts/SpaceMono-Regular.ttf') format('truetype'); font-weight: 400; }
+    @font-face { font-family: 'Space Mono'; src: local('Space Mono Bold'), url('assets/fonts/SpaceMono-Bold.ttf') format('truetype'); font-weight: 700; }
+    @font-face { font-family: 'Silkscreen'; src: local('Silkscreen'), url('assets/fonts/Silkscreen-Regular.ttf') format('truetype'); }
+    :root { color-scheme: dark; --bg: #0c0c0c; --panel: #151514; --line: #3a3a38; --text: #e9e9e6; --muted: #9c9c98; --hover: #20201f;
+      --err: #ff5a4f; --red: #ff2a1f; --shadow: rgba(0,0,0,.5); --ink-filter: invert(1);
+      --mono: 'Space Mono', Consolas, 'Cascadia Mono', ui-monospace, monospace; --pixel: Silkscreen, 'Space Mono', Consolas, monospace; }
+    @media (prefers-color-scheme: light) {
+      :root { color-scheme: light; --bg: #e8e8e5; --panel: #f3f3f1; --line: #b9b9b6; --text: #0e0e0e; --muted: #5e5e5e; --hover: #dcdcd9;
+        --err: #c62828; --shadow: rgba(0,0,0,.18); --ink-filter: none; }
+    }
+    @property --bg { syntax: '<color>'; inherits: true; initial-value: #0c0c0c; }
+    @property --panel { syntax: '<color>'; inherits: true; initial-value: #151514; }
+    @property --line { syntax: '<color>'; inherits: true; initial-value: #3a3a38; }
+    @property --text { syntax: '<color>'; inherits: true; initial-value: #e9e9e6; }
+    @property --muted { syntax: '<color>'; inherits: true; initial-value: #9c9c98; }
+    @property --hover { syntax: '<color>'; inherits: true; initial-value: #20201f; }
+    @property --err { syntax: '<color>'; inherits: true; initial-value: #ff5a4f; }
+    :root { transition: --bg .3s ease, --panel .3s ease, --line .3s ease, --text .3s ease, --muted .3s ease, --hover .3s ease, --err .3s ease; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 12px/1.45 var(--mono); overflow: hidden; user-select: none; }
+    body { display: flex; flex-direction: column; border: 1px solid var(--text); }
+    header { flex: none; display: flex; align-items: center; gap: 8px; height: 34px; padding-left: 12px; background: var(--text); color: var(--bg);
+      font-size: 10px; letter-spacing: .16em; text-transform: uppercase; -webkit-app-region: drag; }
+    header img { width: 14px; height: 14px; }
+    header b { font-weight: 400; }
+    header .count { opacity: .7; }
+    header button { -webkit-app-region: no-drag; height: 34px; border: 0; border-left: 1px solid var(--muted); background: transparent; color: var(--bg); font: inherit; cursor: pointer; }
+    header .first { margin-left: auto; }
+    header .min, header .open { padding: 0 12px; }
+    header button:hover { background: var(--bg); color: var(--text); }
+    header #close { width: 40px; font-size: 13px; }
+    header #close:hover { color: var(--red); }
+    #total { flex: none; padding: 10px 14px 8px; border-bottom: 1px solid var(--line); }
+    #total .bar { margin: 6px 0 0; }
+    #list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 14px 6px; }
+    #list::-webkit-scrollbar { width: 8px; } #list::-webkit-scrollbar-thumb { background: var(--line); }
+    .job { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 4px 10px; padding: 10px 0; border-bottom: 1px dashed var(--line); }
+    .job:last-child { border-bottom: 0; }
+    .ico { grid-row: 1 / 4; width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--line); font-size: 8.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); align-self: start; }
+    .job.ok .ico { border-color: var(--text); color: var(--text); } .job.err .ico { border-color: var(--err); color: var(--err); }
+    .title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+    .title .nm { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .title .to { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .bar { height: 10px; border: 1px solid var(--text); padding: 1px; }
+    .bar > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--text) 0 6px, transparent 6px) 0 0 / 8px 100% repeat-x; transition: width .35s cubic-bezier(.2,.8,.2,1); }
+    .job.err .bar { border-color: var(--err); }
+    .row { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+    .status { flex: 1; min-width: 0; font-size: 10px; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .job.ok .status { color: var(--text); } .job.err .status { color: var(--err); white-space: normal; text-transform: none; letter-spacing: 0; }
+    button.act { font: inherit; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; padding: 3px 8px; border: 1px solid var(--text); color: var(--text); cursor: pointer; background: none; }
+    button.act:hover { background: var(--text); color: var(--bg); }
+    footer { flex: none; display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-top: 1px solid var(--line); font-size: 11px; }
+    footer label { display: flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; margin-right: auto; }
+    footer input { accent-color: var(--red); margin: 0; }
+    .empty { padding: 30px 0; text-align: center; color: var(--muted); }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="assets/icon.png" alt="" />
+    <b>Converting ▸</b><span class="count" id="count"></span>
+    <button class="open first" id="open" title="Open Nabbit">Open app</button>
+    <button class="min" id="min" title="Minimize" aria-label="Minimize">_</button>
+    <button id="close" title="Close" aria-label="Close">✕</button>
+  </header>
+  <div id="total"><div class="row"><span class="status" id="total-text">Waiting</span></div><div class="bar"><div id="total-bar"></div></div></div>
+  <div id="list"><p class="empty">Nothing converting.</p></div>
+  <footer>
+    <label><input type="checkbox" id="auto" /> Close this window when everything's done</label>
+    <button class="act" id="clear" title="Take finished conversions off the list">Clear finished</button>
+    <button class="act" id="stop" title="Cancel every conversion still running or waiting">Cancel all</button>
+  </footer>
+  <script src="convwin.js"></script>
+</body>
+</html>

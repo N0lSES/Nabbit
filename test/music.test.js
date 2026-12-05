@@ -43,7 +43,7 @@ test('track / disc numbering and the per-file report line', () => {
   assert.ok(args.includes('%(playlist_index|1)02d:%(meta_track)s'));
   assert.ok(args.includes('%(nabbit_none|01)s:%(meta_disc)s'));
   assert.ok(args.includes('%(album,playlist_title,title)s:%(meta_album)s'));
-  assert.ok(args.includes('%(uploader,channel,artist,creator)s:%(meta_album_artist)s'));
+  assert.ok(args.includes('%(album_artist,artists.0,artist,creator,uploader,channel)s:%(meta_album_artist)s'));
   assert.ok(args.includes(':(?P<meta_comment>)'));
   assert.ok(args.includes('%(release_year,release_date>%Y,upload_date>%Y|)s:%(meta_date)s'));
   const one = M.musicTagArgs();

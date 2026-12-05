@@ -11,6 +11,7 @@ const { buildPasses } = require('./ffmpeg-args');
 const { STREAM_TAG_INPUTS, writeFfmetadata } = require('./tags');
 const { audioToMidi, settingsOf: midiSettings } = require('./midi');
 const { convertImage, convertPdfToImages } = require('./image');
+const { cdaTrack, trackInfo, safeName } = require('./cd');
 
 const OFFICE = {
   word: ['doc', 'docx', 'odt'],
@@ -122,6 +123,12 @@ async function convertToImage(ctx, preset, input, ext) {
 
 async function convertMedia(ctx, preset, input, opts) {
   const [output] = reserveOutputs(ctx, preset, input, 1);
+  await convertMediaTo(ctx, preset, input, output, opts);
+  return [output];
+}
+
+// `input` → `output` with an FFmpeg preset, its progress between from and to.
+async function convertMediaTo(ctx, preset, input, output, opts, from = 0, to = 100) {
   const info = await ctx.probe(input);
   const ext = path.extname(input).slice(1).toLowerCase();
   const media = { cover: info.cover || null, tagsOnStream: STREAM_TAG_INPUTS.includes(ext) };
@@ -139,9 +146,51 @@ async function convertMedia(ctx, preset, input, opts) {
         METADATA_BLOCK_PICTURE: pictureBlock(jpeg, info.cover.width, info.cover.height),
       });
     }
-    await runPasses(ctx, buildPasses(preset, input, output, { ...opts, media, metaFile }), info.duration);
+    await runPasses(ctx, buildPasses(preset, input, output, { ...opts, media, metaFile }), info.duration, from, to);
   } finally {
     for (const f of [metaFile, coverJpg]) if (f) fs.rmSync(f, { force: true });
+  }
+}
+
+// An audio CD track (ConversionJob_ExtractCDA): the sound read from the drive into a WAV file, then
+// converted with the preset. When MusicBrainz knows the disc, the file is named "03 Title" in an
+// "Artist - Album" folder, and tagged (with the album's cover where the format holds one).
+async function convertCda(ctx, preset, input, opts) {
+  const where = cdaTrack(input);
+  if (!where) throw new Error("Couldn't tell which CD track this is (the name should end in a number, like Track03.cda).");
+  if (!ctx.cd) throw new Error('Audio CDs can only be read on Windows.');
+  ctx.status('Reading the CD');
+  const toc = await ctx.cd.toc(where.drive);
+  ctx.status('Looking the CD up on MusicBrainz');
+  const rel = await ctx.cd.lookup(toc).catch(() => null);
+  const info = trackInfo(rel, where.track);
+  let out = preset;
+  let named = input;
+  if (info) {
+    named = path.join(path.dirname(input), `${info.name}.cda`);
+    const folder = safeName([rel.albumArtist, rel.album].filter(Boolean).join(' - '));
+    if (folder && /\(f\)$/i.test(preset.outputFileNameTemplate)) out = { ...preset, outputFileNameTemplate: preset.outputFileNameTemplate.replace(/\(f\)$/i, `${folder}${path.sep}(f)`) };
+  }
+  const [output] = reserveOutputs(ctx, out, named, 1);
+  const wav = tmpFile(`${path.parse(output).name}.wav`);
+  const flac = tmpFile(`${path.parse(output).name}.flac`);
+  try {
+    ctx.status(`Reading track ${where.track} from the CD`);
+    await ctx.cd.read(where.drive, where.track, wav, [0, 60]);
+    let source = wav;
+    if (info) {
+      // Tags (and the cover) go on a lossless copy first; the preset's conversion keeps them.
+      ctx.status('Tagging');
+      const cover = rel.releaseId ? await ctx.cd.cover(rel.releaseId).catch(() => null) : null;
+      const tags = Object.entries(info.tags).flatMap(([k, v]) => ['-metadata', `${k}=${v}`]);
+      await ctx.exec(ctx.ffmpeg, ['-hide_banner', '-nostdin', '-y', '-i', wav, ...(cover ? ['-i', cover] : []), '-map', '0:a',
+        ...(cover ? ['-map', '1:v', '-c:v', 'copy', '-disposition:v:0', 'attached_pic'] : []), '-c:a', 'flac', ...tags, flac], { range: [60, 64] });
+      source = flac;
+    }
+    ctx.status('Converting');
+    await convertMediaTo(ctx, preset, source, output, opts, info ? 64 : 60, 100);
+  } finally {
+    for (const f of [wav, flac]) fs.rmSync(f, { force: true });
   }
   return [output];
 }
@@ -196,6 +245,7 @@ async function convertFile(ctx, preset, input, opts = {}) {
   let outputs = [];
   try {
     if (app) outputs = await convertOffice(ctx, preset, input, app);
+    else if (ext === 'cda') outputs = await convertCda(ctx, preset, input, opts);
     else if (preset.outputType === 'mid') outputs = await convertToMidi(ctx, preset, input);
     else if (preset.outputType === 'ico') outputs = await convertIco(ctx, preset, input);
     else if (preset.outputType === 'gif') outputs = await convertGif(ctx, preset, input, ext, opts);
@@ -209,6 +259,9 @@ async function convertFile(ctx, preset, input, opts = {}) {
 
   const missing = outputs.filter((p) => !fs.existsSync(p));
   if (missing.length) throw new Error(`Output file was not created: ${missing[0]}`);
+
+  // A CD track isn't a file to keep dates from, move or delete (File Converter: no post action either).
+  if (ext === 'cda') { ctx.progress(100); return outputs; }
 
   // Match the original file's timestamps.
   const stat = fs.statSync(input);

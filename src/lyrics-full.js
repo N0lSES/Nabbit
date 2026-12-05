@@ -129,9 +129,18 @@
   // A copy whose picture has stopped (its source changed under it).
   const stale = (vid) => !!(vid && vid.srcObject && vid.srcObject.getVideoTracks().some((t) => t.readyState === 'ended'));
   const loopNow = () => { const l = $('lp-loop'), c = $('lp-cover'); return l && c && c.classList.contains('loop') && l.videoWidth && l.readyState >= 2 ? l : null; };
+  // What the right side shows now: Auto → none while a music video plays (it's behind the words, unless
+  // the background isn't the video: then it goes on the right), else the cover.
+  function sideNow() {
+    if (opts.side !== 'auto') return opts.side;
+    if (!videoNow()) return 'canvas';
+    return opts.bg === 'video' ? 'off' : 'video';
+  }
   function followSide() {
     if (!side) return;
-    const want = opts.side === 'off' ? null : opts.side === 'video' ? (videoNow() || loopNow()) : loopNow();
+    const sn = sideNow();
+    if (box && box.dataset.side !== sn) box.dataset.side = sn;
+    const want = sn === 'off' ? null : sn === 'video' ? (videoNow() || loopNow()) : loopNow();
     // (The same element with a new song in it: copied again; a copy of the last song's would stay frozen.)
     const isLoop = !!want && want.id === 'lp-loop';
     if (keyOf(want) !== sideKey || (!isLoop && stale(sideVid))) {
@@ -191,17 +200,21 @@
 
   // ---------- Your look (the ⚙ in the corner; kept on this PC) ----------
   // side: what shows on the right (the cover / its loop, the music video, or nothing: lyrics centred).
-  const DEF = { v: 2, size: 1, karaoke: true, bg: 'video', blur: 6, dim: 55, align: 'left', side: 'canvas', font: 'mono', fill: 'text', player: true };
+  // side 'auto' (the default): picked by what the song has. A music video playing: it fills the screen
+  // behind the words, nothing on the right (a cover there sat over the video). Else the cover's loop, or
+  // the cover, on the right.
+  const DEF = { v: 3, size: 1, karaoke: true, bg: 'video', blur: 6, dim: 55, align: 'left', side: 'auto', font: 'mono', fill: 'text', player: true };
   let opts = { ...DEF };
   try { opts = { ...DEF, ...(JSON.parse(localStorage.getItem('nabbit.fsl') || '{}') || {}) }; } catch { /* defaults */ }
-  if (opts.v !== 2) opts = { ...opts, v: 2, align: 'left', side: 'canvas' }; // (the new layout: lyrics left, the cover right)
+  if (opts.v !== 2 && opts.v !== 3) opts = { ...opts, v: 2, align: 'left', side: 'canvas' }; // (the new layout: lyrics left, the cover right)
+  if (opts.v === 2) opts = { ...opts, v: 3, side: opts.side === 'canvas' ? 'auto' : opts.side }; // (Cover, the old default: now Auto)
   const save = () => { try { localStorage.setItem('nabbit.fsl', JSON.stringify(opts)); } catch { /* not kept */ } };
   function style() {
     if (!box) return;
     box.style.setProperty('--fsl-size', String(opts.size));
     box.style.setProperty('--fsl-blur', `${opts.blur}px`);
     box.style.setProperty('--fsl-dim', String(opts.dim / 100));
-    box.dataset.bg = opts.bg; box.dataset.align = 'left'; box.dataset.font = opts.font; box.dataset.fill = opts.fill; box.dataset.side = opts.side;
+    box.dataset.bg = opts.bg; box.dataset.align = 'left'; box.dataset.font = opts.font; box.dataset.fill = opts.fill; box.dataset.side = sideNow();
     box.classList.toggle('no-karaoke', !opts.karaoke);
     box.classList.toggle('no-player', !opts.player);
     placeBar();
@@ -234,7 +247,7 @@
     panel.append(
       row('Text size', slider('size', 0.6, 2, 0.05, (v) => `${Math.round(v * 100)}%`)),
       row('Font', seg('font', [['mono', 'Mono'], ['display', 'Wide'], ['sans', 'Plain']])),
-      row('Right side', seg('side', [['canvas', 'Cover'], ['video', 'Video'], ['off', 'None']])),
+      row('Right side', seg('side', [['auto', 'Auto'], ['canvas', 'Cover'], ['video', 'Video'], ['off', 'None']])),
       row('Karaoke', seg('karaoke', [[true, 'On'], [false, 'Off']])),
       row('Fill', seg('fill', [['text', 'White'], ['accent', 'Accent']])),
       row('Background', seg('bg', [['video', 'Video'], ['cover', 'Cover'], ['plain', 'Plain']])),

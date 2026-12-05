@@ -18,6 +18,7 @@ const pickThumb = (thumbs) => {
 const artistOf = (e) => (Array.isArray(e.artists) && e.artists.length ? e.artists.join(', ')
   : e.artist || e.creator || e.uploader || e.channel || null);
 const stripTopic = (s) => (s ? s.replace(/\s+-\s+Topic$/i, '') : s);
+const NOT_ARTIST = /^(release|album|single|ep|playlist|music|youtube music|unknown|na)$/i;
 
 // Search result entries (from `yt-dlp -J --flat-playlist`) → rows for the results list.
 function searchResults(json, type) {
@@ -88,8 +89,17 @@ function albumInfo(json) {
     || trackArt.find((u) => !isAvatar(u))
     || setArt || trackArt[0] || null;
   const year = json.release_year || (raw[0] && raw[0].release_year) || null;
-  const artist = stripTopic(json.album_artist || (Array.isArray(json.album_artists) && json.album_artists[0])
-    || artistOf(json) || entries.find((t) => t.artist)?.artist || null);
+  // (YouTube Music album pages can name their uploader after the kind of release: "Release", "Album",
+  // "Single", "EP". Not an artist: the songs' artist instead.)
+  const real = (x) => (x && !NOT_ARTIST.test(String(x).trim()) ? x : null);
+  // No album artist given: the songs' own. One artist on every song (features aside): them; songs by
+  // different artists (a compilation): "Various Artists", so the album stays one album.
+  const first = (a) => String(a).split(/\s*(?:,|;|&|\bfeat\.?|\bft\.?|\bfeaturing\b|\bx\b)\s*/i)[0].trim();
+  const songArtists = entries.map((t) => real(t.artist)).filter(Boolean).map((a) => stripTopic(first(a)));
+  const distinct = [...new Set(songArtists.map((a) => a.toLowerCase()))];
+  const fromSongs = distinct.length > 1 ? 'Various Artists' : songArtists[0] || null;
+  const artist = stripTopic(real(json.album_artist) || real(Array.isArray(json.album_artists) && json.album_artists[0])
+    || real(artistOf(json)) || fromSongs);
   return {
     title,
     artist,
@@ -156,8 +166,11 @@ const SINGLE_ALBUM_RULE = '%(album|)s\t%(track,title)s:(?i)^(?P<meta_album>)(?P<
 
 function musicTagArgs({ album = false } = {}) {
   return [
-    '--parse-metadata', '%(uploader,channel,artist,creator)s:%(meta_album_artist)s',
+    // The album artist: the release's own, else the song's first artist; the uploader only when there's
+    // neither (an auto-made "Release - Topic" channel isn't anyone, so it's last).
+    '--parse-metadata', '%(album_artist,artists.0,artist,creator,uploader,channel)s:%(meta_album_artist)s',
     '--replace-in-metadata', 'meta_album_artist', ' - Topic$', '',
+    '--replace-in-metadata', 'meta_album_artist', '^(?i:release|album|single|ep)$', '',
     // Album: an album download uses its album (or playlist) name. A song on its own keeps the album
     // only when it's on one; singles get none (no album, or an "album" named like the song).
     ...(album ? ['--parse-metadata', '%(album,playlist_title,title)s:%(meta_album)s'] : [

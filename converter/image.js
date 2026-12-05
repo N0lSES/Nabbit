@@ -80,8 +80,92 @@ async function encodeArgs(ctx, preset) {
   }
 }
 
+// ---------- With ImageMagick (as File Converter does, through Magick.NET) ----------
+// Inputs only ImageMagick reads (ffmpeg has no decoder for them).
+const MAGICK_ONLY = ['cr2', 'nef', 'arw', 'raf', 'orf', 'rw2', 'pef', 'srw', 'nrw', 'crw', '3fr', 'svg', 'svgz', 'xcf', 'heic', 'heif', 'jxl', 'eps'];
+
+// The picture to read: the first frame (GIFs, multi-page TIFFs, icons); a PSD's [0] is the whole
+// picture. GIMP files are layers: flattened onto their canvas.
+function magickInput(input) {
+  const ext = path.extname(input).slice(1).toLowerCase();
+  if (ext === 'xcf') return ['-background', 'none', input, '-layers', 'flatten'];
+  return ['-background', 'none', `${input}[0]`];
+}
+
+// Size after scale → rotate → power of 2 → maximum size (ConvertImage's order). Any angle works here
+// (ImageMagick widens the canvas to fit); 90 turns left like the video presets.
+function planMagick(preset, width, height, { ignoreScale = false, clampPowerOf2, maxSize } = {}) {
+  const s = preset.settings;
+  let w = width;
+  let h = height;
+  if (!ignoreScale && s.ImageScale !== undefined) {
+    const scale = setting.float(preset, 'ImageScale') || 1;
+    if (!nearly(scale, 1, 0.005)) [w, h] = [Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))];
+  }
+  const angle = s.ImageRotation !== undefined ? setting.float(preset, 'ImageRotation') : 0;
+  const turn = nearly(angle, 0, 0.05) ? 0 : angle;
+  if (turn) {
+    const r = (turn * Math.PI) / 180;
+    const c = Math.abs(Math.cos(r)), n = Math.abs(Math.sin(r));
+    [w, h] = [Math.max(1, Math.round(w * c + h * n)), Math.max(1, Math.round(w * n + h * c))];
+  }
+  const pow2 = clampPowerOf2 ?? (s.ImageClampSizePowerOf2 !== undefined && setting.bool(preset, 'ImageClampSizePowerOf2'));
+  if (pow2) {
+    const ref = Math.min(w, h);
+    let size = 2;
+    while (size * 2 <= ref) size *= 2;
+    [w, h] = fitInside(w, h, size, size);
+  }
+  const max = maxSize ?? (s.ImageMaximumSize !== undefined ? setting.int(preset, 'ImageMaximumSize') : 0);
+  if (max > 0) [w, h] = fitInside(w, h, Math.min(w, max), Math.min(h, max));
+  return { width: w, height: h, turn };
+}
+
+// What to write: the preset's format and quality (ConvertImage's switch).
+function magickOutput(preset) {
+  const q = String(Math.max(1, Math.min(100, setting.int(preset, 'ImageQuality') || 90)));
+  const white = ['-background', 'white', '-alpha', 'remove', '-alpha', 'off'];
+  switch (preset.outputType) {
+    case 'png': return ['-quality', '95'];
+    case 'jpg': return [...white, '-quality', q];
+    case 'webp': return ['-quality', q];
+    case 'avif': return ['-quality', q];
+    case 'pdf': return [...white, '-units', 'PixelsPerInch', '-density', String(BASE_DPI_FOR_PDF)];
+    default: throw new Error(`Unsupported image output format: ${preset.outputType}`);
+  }
+}
+
+async function magickSize(ctx, input) {
+  const out = await ctx.run(ctx.magick, [...magickInput(input), '-auto-orient', '-format', '%w %h', 'info:']);
+  const [w, h] = String(out).trim().split(/\s+/).map(Number);
+  if (!(w > 0 && h > 0)) throw new Error(`Can't read image: ${path.basename(input)}`);
+  return { width: w, height: h };
+}
+
+async function convertWithMagick(ctx, preset, input, output, opts) {
+  const { width, height } = await magickSize(ctx, input);
+  const plan = planMagick(preset, width, height, opts);
+  const args = [...magickInput(input), '-auto-orient'];
+  if (plan.turn) args.push('-rotate', String(-plan.turn));
+  args.push('-filter', 'Lanczos', '-resize', `${plan.width}x${plan.height}!`, ...magickOutput(preset), output);
+  await ctx.exec(ctx.magick, args, { errors: {} });
+}
+
 // Converts one still image (or the first frame of a GIF) to the preset's image format.
 async function convertImage(ctx, preset, input, output, opts = {}) {
+  const ext = path.extname(input).slice(1).toLowerCase();
+  if (ctx.magick) {
+    try {
+      await convertWithMagick(ctx, preset, input, output, opts);
+      return;
+    } catch (e) {
+      fs.rmSync(output, { force: true });
+      if (MAGICK_ONLY.includes(ext)) throw e;
+      if (ctx.log) ctx.log(`ImageMagick couldn't (${String(e.message).split('\n')[0]}); trying ffmpeg.`);
+    }
+  } else if (MAGICK_ONLY.includes(ext)) {
+    throw new Error(`.${ext} pictures need ImageMagick (Settings → Converter → ImageMagick).`);
+  }
   const info = await ctx.probe(input);
   if (!info.width || !info.height) throw new Error(`Can't read image: ${path.basename(input)}`);
   const plan = planImage(preset, info.width, info.height, opts);
@@ -137,4 +221,4 @@ async function convertPdfToImages(ctx, preset, pdf, outputsFor) {
   }
 }
 
-module.exports = { convertImage, convertPdfToImages, planImage };
+module.exports = { convertImage, convertPdfToImages, planImage, planMagick, magickOutput, magickInput, MAGICK_ONLY };

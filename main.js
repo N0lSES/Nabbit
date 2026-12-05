@@ -31,6 +31,10 @@ function moveFile(from, to) {
 }
 const converter = require('./converter');
 const presets = require('./converter/presets');
+const magickLib = require('./magick');
+const musicLayout = require('./music-layout');
+const cdLib = require('./converter/cd');
+const { MAGICK_ONLY } = require('./converter/image');
 const downloaderInfo = require('./downloader/info');
 const music = require('./downloader/music');
 const drm = require('./downloader/drm');
@@ -258,6 +262,9 @@ let quitting = false; // true once Quit is chosen: closing the window then reall
 // ---------- Binary locations ----------
 const unpacked = (p) => p.replace('app.asar', 'app.asar.unpacked');
 const FFMPEG = unpacked(require('ffmpeg-static'));
+// The FFmpeg yt-dlp merges and cuts with (your own, if you set one).
+const dlFfmpeg = () => customTool('ffmpegCustom') || FFMPEG;
+const videoOpts = require('./video-opts');
 const FFPROBE = unpacked(require('ffprobe-static').path);
 const isWin = process.platform === 'win32';
 
@@ -270,7 +277,9 @@ function bundled(dir, name) {
 // yt-dlp: on Windows, its unpacked build when Nabbit has fetched one (ytUnpacked below: it starts much
 // quicker than the single-file yt-dlp.exe, which unpacks itself into a temporary folder every run), else
 // the one in bin.
-const ytDlpPath = () => { try { const u = ytUnpackedExe(); if (u) return u; } catch { /* not set up yet */ } return bundled('bin', isWin ? 'yt-dlp.exe' : 'yt-dlp') || 'yt-dlp'; };
+// Settings → Video Downloader → Your own yt-dlp / FFmpeg: a copy you chose, used in place of Nabbit's.
+const customTool = (k) => { const p = readSettings()[k]; return typeof p === 'string' && p && fs.existsSync(p) && fs.statSync(p).isFile() ? p : null; };
+const ytDlpPath = () => { const c = customTool('ytdlpCustom'); if (c) return c; try { const u = ytUnpackedExe(); if (u) return u; } catch { /* not set up yet */ } return bundled('bin', isWin ? 'yt-dlp.exe' : 'yt-dlp') || 'yt-dlp'; };
 // The tools in bin (Deno, for yt-dlp's YouTube challenges) found by everything Nabbit starts: yt-dlp
 // looks for Deno beside itself or on PATH, and the unpacked build lives elsewhere.
 {
@@ -283,6 +292,7 @@ const ytDlpPath = () => { try { const u = ytUnpackedExe(); if (u) return u; } ca
 const converterFfmpeg = () => bundled(path.join('vendor', 'engines'), isWin ? 'ffmpeg.exe' : 'ffmpeg') || FFMPEG;
 const ghostscript = () => bundled(path.join('vendor', 'engines'), isWin ? 'gswin64c.exe' : 'gs') || (isWin ? null : 'gs');
 const OFFICE_SCRIPT = unpacked(path.join(__dirname, 'converter', 'office-to-pdf.ps1'));
+const CD_SCRIPT = unpacked(path.join(__dirname, 'converter', 'cd-audio.ps1'));
 
 // ---------- Refresh with Ctrl+R ----------
 // UI files (src/) only need the window reloaded. Main-process files (main.js, preload.js, converter/,
@@ -458,7 +468,8 @@ function createWindow() {
   });
 }
 let shownOnce = false;
-app.whenReady().then(() => {
+// (Saved sign-ins opened first: secretsWarm.)
+app.whenReady().then(() => secretsWarm()).then(() => {
   // A hidden menu whose only job is the keyboard shortcuts. It backs up the before-input-event
   // handler below (which handles them first and stops the menu from firing twice).
   Menu.setApplicationMenu(Menu.buildFromTemplate([{
@@ -657,6 +668,14 @@ function settingsView() {
     saveLayout: saveLayout(),
     saveRoot: saveRoot(),
     hwAccel: ['off', 'cuda', 'amf'].includes(s.hwAccel) ? s.hwAccel : 'off',
+    convertAtOnce: Number.isInteger(Number(s.convertAtOnce)) && Number(s.convertAtOnce) >= 1 && Number(s.convertAtOnce) <= 8 ? Number(s.convertAtOnce) : 0, // 0: automatic
+    convertAuto: CONVERT_AUTO,
+    convertClipboard: s.convertClipboard === true,
+    cdLookup: s.cdLookup !== false, // audio CD tracks named and tagged from MusicBrainz
+    convertWindow: s.convertWindow !== false, // conversions show in the conversion window
+    musicLayout: s.musicLayout === 'flat' ? 'flat' : 'artist', // music downloads filed into Artist\\Album folders
+    videoDl: videoOpts.normalize(s.videoDl), // Settings → Video Downloader
+    ytdlpCustom: typeof s.ytdlpCustom === 'string' ? s.ytdlpCustom : '', ffmpegCustom: typeof s.ffmpegCustom === 'string' ? s.ffmpegCustom : '',
     theme: nativeTheme.themeSource,
     accent: /^#[0-9a-f]{6}$/i.test(readSettings().accent || '') ? readSettings().accent : '',
     extClients: extBridge ? extBridge.clients() : [],
@@ -744,6 +763,12 @@ ipcMain.handle('settings-set', async (_e, patch = {}) => {
     if (stream) stream.prune();
   }
   if ('hwAccel' in p && ['off', 'cuda', 'amf'].includes(p.hwAccel)) writeSettings({ hwAccel: p.hwAccel });
+  if ('convertAtOnce' in p) { const n = Number(p.convertAtOnce); writeSettings({ convertAtOnce: Number.isInteger(n) && n >= 1 && n <= 8 ? n : 0 }); convertPump(); }
+  if ('convertClipboard' in p) writeSettings({ convertClipboard: !!p.convertClipboard });
+  if ('cdLookup' in p) writeSettings({ cdLookup: !!p.cdLookup });
+  if ('convertWindow' in p) writeSettings({ convertWindow: !!p.convertWindow });
+  if ('musicLayout' in p) writeSettings({ musicLayout: p.musicLayout === 'flat' ? 'flat' : 'artist' });
+  if (p.videoDl && typeof p.videoDl === 'object') writeSettings({ videoDl: videoOpts.normalize({ ...readSettings().videoDl, ...p.videoDl }) });
   if ('shellMenu' in p && isWin && !!p.shellMenu !== !!readSettings().shellMenu) await setShellMenu(!!p.shellMenu);
   if ('theme' in p && THEMES.includes(p.theme)) { nativeTheme.themeSource = p.theme; writeSettings({ theme: p.theme }); }
   if ('accent' in p && (p.accent === '' || /^#[0-9a-f]{6}$/i.test(String(p.accent)))) { writeSettings({ accent: String(p.accent).toLowerCase() }); accentToJobs(); accentToSmall(); }
@@ -940,7 +965,7 @@ ipcMain.handle('ext-chrome-folder', async () => {
   try { dir = syncChromeExt(); } catch { dir = ''; }
   if (!dir) dir = isDir(chromeExtSrc()) ? chromeExtSrc() : '';
   if (!dir) throw new Error('The Chrome extension folder is missing (run npm run pack:chrome).');
-  require('electron').clipboard.writeText(dir);
+  clipCopy(dir);
   const err = await shell.openPath(dir);
   if (err) throw new Error(err);
   return dir;
@@ -1085,10 +1110,18 @@ async function hasEncoderList(bin) {
   return new Set([...out.matchAll(/^\s*[VAS][^\s]*\s+(\S+)/gm)].map((m) => m[1]));
 }
 
+// Names handed out while jobs run: two tools working at once (say, two compresses of the same file)
+// would otherwise both pick "name_small.mp4", since neither has written it yet. Cleared when nothing runs.
+const pathsTaken = new Set();
+// Electron 44+: the clipboard answers with a promise (older versions return nothing).
+function clipCopy(text) { try { Promise.resolve(require('electron').clipboard.writeText(String(text))).catch(() => {}); } catch { /* no clipboard */ } }
+
 function uniquePath(dir, base, ext) {
+  if (!jobs.size) pathsTaken.clear(); // (nothing running: the disk alone says what's taken)
   let candidate = path.join(dir, `${base}.${ext}`);
   let i = 1;
-  while (fs.existsSync(candidate)) candidate = path.join(dir, `${base} (${i++}).${ext}`);
+  while (fs.existsSync(candidate) || pathsTaken.has(candidate.toLowerCase())) candidate = path.join(dir, `${base} (${i++}).${ext}`);
+  pathsTaken.add(candidate.toLowerCase());
   return candidate;
 }
 
@@ -1107,6 +1140,8 @@ function send(channel, payload) {
   if (channel.startsWith('job-')) {
     trackJob(channel, payload);
     if (jobsWin && !jobsWin.isDestroyed()) jobsWin.webContents.send(channel, payload);
+    const j = payload && jobInfo.get(payload.id);
+    if (j && CONV_TYPES.has(j.type) && convWin && !convWin.isDestroyed()) convWin.webContents.send(channel, payload);
   }
 }
 
@@ -1230,31 +1265,151 @@ const FF_GENERIC = /^(conversion failed!?|error opening output files?: .*|error 
 const INPUT_FAULT = /invalid data found|no such file|moov atom not found|does not contain any stream|input file not found/i;
 
 // Conversions run a few at a time so a big batch doesn't start dozens of ffmpeg processes at once.
-const CONVERT_SLOTS = Math.max(1, Math.min(4, Math.floor(os.cpus().length / 4)));
+// Settings → Converter → Conversions at once (File Converter's "maximum number of simultaneous
+// conversions"); Automatic: a quarter of the processor's threads, 1 to 4.
+const CONVERT_AUTO = Math.max(1, Math.min(4, Math.floor(os.cpus().length / 4)));
+const convertSlots = () => { const n = Number(readSettings().convertAtOnce); return Number.isInteger(n) && n >= 1 && n <= 8 ? n : CONVERT_AUTO; };
 let convertRunning = 0;
 const convertQueue = [];
 function convertSlot() {
-  if (convertRunning < CONVERT_SLOTS) {
+  if (convertRunning < convertSlots()) {
     convertRunning++;
     return Promise.resolve();
   }
   return new Promise((resolve) => convertQueue.push(resolve));
 }
+function convertPump() {
+  while (convertQueue.length && convertRunning < convertSlots()) { convertRunning++; convertQueue.shift()(); }
+}
 function releaseConvertSlot() {
-  const next = convertQueue.shift();
-  if (next) next();
-  else convertRunning--;
+  convertRunning = Math.max(0, convertRunning - 1);
+  convertPump();
+}
+
+// Settings → Converter → Copy the converted files to the clipboard (File Converter's setting): once
+// every conversion has finished, the files they made are on the clipboard, ready to paste in Explorer.
+let convertMade = [];
+let convertClipT = null;
+function convertFinished(outputs) {
+  if (readSettings().convertClipboard !== true || !isWin) return;
+  convertMade.push(...(outputs || []).filter((f) => typeof f === 'string'));
+  clearTimeout(convertClipT);
+  convertClipT = setTimeout(() => {
+    if (convertRunning || convertQueue.length || [...jobInfo.values()].some((j) => !j.done && (j.type === 'convert' || j.type === 'chain'))) return;
+    const files = [...new Set(convertMade)].filter(isFile);
+    convertMade = [];
+    if (!files.length) return;
+    // (A list of files, as Explorer copies them: Windows PowerShell's Set-Clipboard.) The paths go in
+    // through the environment, never the command line.
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -LiteralPath ($env:NABBIT_CLIP -split "`n")'],
+      { windowsHide: true, timeout: 20000, env: { ...process.env, NABBIT_CLIP: files.join('\n') } }, (e) => { if (e) console.warn('Copy converted files:', e.message); });
+  }, 1200);
+}
+
+// ImageMagick (magick.js): fetched the first time a picture is converted.
+let magickInst = null;
+function magick() {
+  if (!magickInst) magickInst = magickLib.createMagick({
+    root: path.join(app.getPath('userData'), 'imagemagick'),
+    fetch: (u, o) => net.fetch(u, o),
+    execFile,
+    tarExe: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'),
+    tmpDir: app.getPath('temp'),
+    log: (m) => console.log(m),
+  });
+  return magickInst;
+}
+// Before converting a picture: ImageMagick ready (fetched now if it never was; checked for a newer one
+// in the background once a week). Without it, pictures ffmpeg can read still convert with ffmpeg.
+async function magickFor(job, input) {
+  const ext = path.extname(String(input)).slice(1).toLowerCase();
+  const cat = presets.categoryOf(ext);
+  if (!isWin || !(MAGICK_ONLY.includes(ext) || cat === 'image' || cat === 'animatedImage')) return;
+  const m = magick();
+  if (m.exe()) { m.ensure().catch(() => {}); return; }
+  job.status('Getting ImageMagick');
+  const tick = setInterval(() => { const st = m.status(); if (st.phase === 'downloading') job.status(`Getting ImageMagick · ${st.percent}%`); else if (st.phase === 'unpacking') job.status('Unpacking ImageMagick'); }, 400);
+  try { await m.ensure(); } catch (e) {
+    if (MAGICK_ONLY.includes(ext)) throw new Error(`.${ext} pictures need ImageMagick, and it couldn't be fetched: ${e.message}`);
+    job.log(`ImageMagick couldn't be fetched (${e.message}); converting with ffmpeg.`);
+  } finally { clearInterval(tick); }
 }
 
 // Context for the converter engine. `span` maps its 0-100% progress into part of the job's bar.
+// ---------- Audio CDs (converter/cd.js, converter/cd-audio.ps1) ----------
+// One read at a time per drive (a CD drive seeking between two tracks is slow and wears it); the
+// disc's table of contents and its MusicBrainz release remembered while the same disc is in.
+const cdChains = new Map(); // drive -> the last read's promise
+function cdQueue(drive, fn) {
+  const prev = cdChains.get(drive) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  cdChains.set(drive, next.catch(() => {}));
+  return next;
+}
+const CD_PS = (args) => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', CD_SCRIPT, ...args];
+const cdTocs = new Map(); // drive -> { at, toc }
+const cdReleases = new Map(); // disc ID -> release | null
+function cdToc(drive) {
+  const had = cdTocs.get(drive);
+  if (had && Date.now() - had.at < 20000) return Promise.resolve(had.toc); // (a batch of tracks: read once)
+  return cdQueue(drive, () => new Promise((ok, no) => execFile('powershell.exe', CD_PS(['-Drive', drive, '-Toc']), { windowsHide: true, timeout: 60000 }, (e, out, err) => {
+    if (e) return no(new Error(String(err || e.message).split(/\r?\n/).map((l) => l.trim()).find((l) => l && !/^(At |\+|CategoryInfo|FullyQualifiedErrorId)/.test(l)) || "Couldn't read the CD."));
+    try {
+      const toc = JSON.parse(String(out).trim().split(/\r?\n/).pop());
+      toc.tracks = [].concat(toc.tracks || []);
+      cdTocs.set(drive, { at: Date.now(), toc });
+      ok(toc);
+    } catch { no(new Error("Couldn't read the CD's track list.")); }
+  })));
+}
+async function cdLookup(toc) {
+  if (readSettings().cdLookup === false) return null;
+  const id = cdLib.discId(toc);
+  if (cdReleases.has(id)) return cdReleases.get(id);
+  const count = toc.tracks.filter((t) => t.audio !== false).length;
+  let rel = null;
+  try {
+    const r = await net.fetch(`https://musicbrainz.org/ws/2/discid/${encodeURIComponent(id)}?toc=${cdLib.tocParam(toc)}&inc=artist-credits+recordings&fmt=json`,
+      { headers: { 'User-Agent': MB_UA, Accept: 'application/json' }, signal: AbortSignal.timeout(20000) });
+    if (r.ok) rel = cdLib.pickRelease(await r.json(), id, count);
+  } catch { /* offline: plain track names */ }
+  cdReleases.set(id, rel);
+  return rel;
+}
+// The release's front cover (Cover Art Archive), once per release.
+const cdCovers = new Map();
+function cdCover(releaseId) {
+  if (!cdCovers.has(releaseId)) cdCovers.set(releaseId, (async () => {
+    const r = await net.fetch(`https://coverartarchive.org/release/${encodeURIComponent(releaseId)}/front-500`, { headers: { 'User-Agent': MB_UA }, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) return null;
+    const file = path.join(app.getPath('temp'), `nabbit-cd-${releaseId.replace(/[^\w-]/g, '')}.jpg`);
+    fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+    return file;
+  })().catch(() => null));
+  return cdCovers.get(releaseId);
+}
+
 function converterCtx(job, span = [0, 100]) {
   const ffmpeg = converterFfmpeg();
   const map = (p) => span[0] + ((span[1] - span[0]) * p) / 100;
+  const exec = (bin, args, opts = {}) => job.exec(bin, args, { ...opts, range: (opts.range || [0, 100]).map(map) });
   return {
     ffmpeg,
     gs: ghostscript(),
     officeScript: OFFICE_SCRIPT,
-    exec: (bin, args, opts = {}) => job.exec(bin, args, { ...opts, range: (opts.range || [0, 100]).map(map) }),
+    exec,
+    cd: isWin ? {
+      toc: cdToc,
+      lookup: cdLookup,
+      cover: cdCover,
+      read: (drive, track, out, range) => cdQueue(drive, () => exec('powershell.exe', CD_PS(['-Drive', drive, '-Track', String(track), '-OutputPath', out]), {
+        range, percent: (l) => { const m = /^PROGRESS ([\d.]+)/.exec(l); return m ? Number(m[1]) : null; },
+        onLine: (l) => { const m = /^UNREADABLE (\d+)/.exec(l); if (m) job.log(`${m[1]} sector(s) of track ${track} couldn't be read (a scratch?): silence there.`); },
+      })),
+    } : null,
+    magick: isWin ? magick().exe() : null,
+    run: (bin, args) => new Promise((ok, no) => execFile(bin, args, { windowsHide: true, timeout: 120000, maxBuffer: 16 << 20 }, (e, out, err) => (e ? no(new Error(String(err || e.message).trim().split(/\r?\n/).pop())) : ok(String(out || ''))))),
+    log: (t) => job.log(t),
     probe,
     hasEncoder: (name) => hasEncoder(ffmpeg, name),
     status: (t) => job.status(t),
@@ -1527,6 +1682,11 @@ const tools = {
     }
     const post = parsePost(o.post || (quick && quick.post));
     const extras = o.music ? musicExtras(o) : null;
+    // A YouTube (Music) song: its place on its album looked up while it downloads (written in after).
+    const vidOf = o.music && !o.noTrackLookup ? ytVideoId(o.url) : null;
+    const trackP = vidOf ? albumTrackOf({ videoId: vidOf }).catch(() => null) : null;
+    // (And for a plain YouTube video: the same song on YouTube Music, for its album and details.)
+    const detailsP = vidOf ? ytmSongDetails({ videoId: vidOf }).catch(() => null) : null;
     const fileList = path.join(os.tmpdir(), `nabbit-dl-${job.id}-${Date.now()}.txt`);
     // With a remux/convert step, download to a temporary name first: the intermediate file is deleted
     // afterwards, so it must never be a file that already existed in the folder.
@@ -1534,7 +1694,7 @@ const tools = {
     // Music Downloader: name files "Artist - Title" and write title / artist / album tags into the file.
     const baseName = o.music ? '%(artist,creator,uploader)s - %(track,title)s' : '%(title)s';
     const outName = (post ? `${baseName}${tmpTag}` : baseName) + '.%(ext)s';
-    const args = ['--newline', '--no-playlist', '--ffmpeg-location', FFMPEG, '-P', o.outDir, '-o', outName];
+    const args = ['--newline', '--no-playlist', '--ffmpeg-location', dlFfmpeg(), '-P', o.outDir, '-o', outName];
     if (o.music) args.push('--embed-metadata', ...music.musicTagArgs(), ...extras.args);
     if (videoId && audioId) args.push('-f', `${videoId}+${audioId}`, '--merge-output-format', container || 'mkv');
     else if (videoId || audioId) args.push('-f', videoId || audioId);
@@ -1545,6 +1705,8 @@ const tools = {
     }
     else if (o.music) args.push('-f', 'ba/b', '-x', '--audio-format', 'mp3'); // no separate audio: extract it as MP3
     else args.push('-f', 'bv*+ba/b'); // site offered no format list: best available
+    // Video downloads: Settings → Video Downloader (SponsorBlock, chapters, pauses between downloads).
+    if (!o.music) args.push(...videoOpts.args(readSettings().videoDl, { batch: o.batch === true }));
     // Report each finished file (for the remux / convert / music steps).
     args.push('--print-to-file', o.music ? music.PRINT_TEMPLATE : 'after_move:filepath', fileList, '--no-simulate');
     args.push('--', o.url); // '--' stops a URL from being parsed as an option
@@ -1594,6 +1756,34 @@ const tools = {
         for (const f of outputs) extra.push(...(await finishMusic(job, f, meta, extras, [92, 100])));
         outputs = outputs.concat(extra);
       }
+      // Its track number on its album (not 1 for every song). A song with no album (a plain YouTube
+      // video): the same song on YouTube Music gives its album, track, year, title and cover.
+      if (trackP) {
+        const wait = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), 30000))]);
+        for (const f of outputs) {
+          if (typeof f !== 'string' || !musicLayout.isAudio(f) || !isFile(f)) continue;
+          try {
+            const { tags, duration } = await musicTagsOf(f);
+            // On an album YouTube Music knows (it plays the song from it): just its track number.
+            const tr = tags.album ? await wait(trackP) : null;
+            if (tr) {
+              job.status('Writing its track number');
+              // (With the album's own album artist: a compilation's songs stay one album.)
+              const aa = tr.albumArtist && musicLayout.albumArtistOf(tags) !== tr.albumArtist ? { albumArtist: tr.albumArtist } : {};
+              await writeTrackTag(f, `${tr.n}/${tr.total}`, aa);
+            } else {
+              job.status('Finding it on YouTube Music');
+              let d = await wait(detailsP);
+              // (Not by its video: by its artist and title, as YouTube Music lists the song.)
+              if (!d) d = await wait(ytmSongDetails({ title: tags.title || '', artist: tags.artist || '', duration }));
+              if (!d) { job.log("Not found on YouTube Music: it keeps the video's details."); continue; }
+              job.status('Writing its album details');
+              await writeSongDetails(job, f, d);
+              job.log(`From YouTube Music: ${d.artist} · ${d.album} · track ${d.track}${d.year ? ` · ${d.year}` : ''}`);
+            }
+          } catch (e) { job.log(`Album details not written: ${e.message}`); }
+        }
+      }
       job.progress(100);
       return outputs;
     } finally {
@@ -1607,14 +1797,19 @@ const tools = {
   async playlist(job, o) {
     const rows = (Array.isArray(o.rows) ? o.rows : []).filter((r) => r && typeof r.url === 'string' && /^https:\/\//.test(r.url)).slice(0, 10000);
     if (!rows.length) throw new Error('No songs to download.');
-    const outDir = path.join(musicDownloadDir(), 'Playlist', music.safeName(o.name, 'Playlist'));
+    // Into the music folder (then filed into Artist\\Album folders, and listed in Playlists\\<name>.m3u8);
+    // with that turned off, a folder of its own as before.
+    const oldDir = path.join(musicDownloadDir(), 'Playlist', music.safeName(o.name, 'Playlist'));
+    const outDir = musicLayoutOn() ? musicDownloadDir() : oldDir;
     fs.mkdirSync(outDir, { recursive: true });
     const n = rows.length, files = [], failed = [];
-    // Picks up where it left off: each song saved is noted in the folder (.nabbit-playlist.json), so
-    // running the same playlist again (after a cancel, a crash, more songs added) skips those.
-    const notes = path.join(outDir, '.nabbit-playlist.json');
+    // Picks up where it left off: each song saved is noted (Nabbit's data folder), so running the same
+    // playlist again (after a cancel, a crash, more songs added) skips those. (Notes from before were
+    // kept in the playlist's own folder: read from there too.)
+    const notes = playlistNotesFile(o.name);
     let done = {};
-    try { done = JSON.parse(fs.readFileSync(notes, 'utf8')) || {}; } catch { done = {}; }
+    try { done = JSON.parse(fs.readFileSync(notes, 'utf8')) || {}; } catch { try { done = JSON.parse(fs.readFileSync(path.join(oldDir, '.nabbit-playlist.json'), 'utf8')) || {}; } catch { done = {}; } }
+    try { fs.mkdirSync(path.dirname(notes), { recursive: true }); } catch { /* written next to nothing */ }
     let skipped = 0;
     for (let i = 0; i < n; i++) {
       if (job.cancelled) throw new Error('Cancelled');
@@ -1672,7 +1867,7 @@ const tools = {
     const tmpTag = `.nabbit-part-${job.id}-${Date.now()}`;
     // "01 - Album Artist - Title.ext" (album artist = the uploader, set by musicTagArgs before the name is made).
     const name = `${urls ? '%(autonumber)02d' : '%(playlist_index)02d'} - %(meta_album_artist,uploader)s - %(track,title)s${post ? tmpTag : ''}.%(ext)s`;
-    const args = ['--newline', ...(urls ? ['--no-playlist'] : ['--yes-playlist', '--playlist-items', items.join(',')]), '--ffmpeg-location', FFMPEG,
+    const args = ['--newline', ...(urls ? ['--no-playlist'] : ['--yes-playlist', '--playlist-items', items.join(',')]), '--ffmpeg-location', dlFfmpeg(),
       '-P', albumDir, '-o', name, '-f', fmt.selector, '--embed-metadata', ...music.musicTagArgs({ album: true }),
       // --no-write-playlist-metafiles: no "00 - Album - … .jpg" playlist thumbnail; cover.jpg is written below.
       ...extras.args, '--no-write-playlist-metafiles',
@@ -1784,7 +1979,7 @@ const tools = {
     const mode = o.mode === 'music' ? 'music' : 'video';
     const opts = quick.normalize(mode, o.options);
     const outDir = typeof o.outDir === 'string' && fs.existsSync(o.outDir) ? o.outDir : downloadDir();
-    if (mode === 'video') return tools.download(job, { url: o.url, outDir, ...quick.videoArgs(opts) });
+    if (mode === 'video') return tools.download(job, { url: o.url, outDir, ...quick.videoArgs(opts), batch: o.batch === true });
     // Music: an album / playlist downloads as one, numbered and in its own folder (or zip).
     job.status('Looking up');
     const single = /[?&]v=|youtu\.be\//i.test(o.url) && !/\/playlist\?/i.test(o.url);
@@ -1833,9 +2028,12 @@ const tools = {
     await convertSlot();
     try {
       if (job.cancelled) throw new Error('Cancelled');
+      await magickFor(job, o.input);
       // Into Music / Videos / Documents\\Nabbit (by what it makes), unless results stay beside the original.
       const out = saveLayout() !== 'beside' ? { ...preset, outputFileNameTemplate: folders.retarget(preset.outputFileNameTemplate, resultDir(o.input, preset.outputType || 'x', 'convert')) } : preset;
-      return await converter.convert(converterCtx(job), out, o.input, { hwAccel });
+      const made = await converter.convert(converterCtx(job), out, o.input, { hwAccel });
+      convertFinished(made);
+      return made;
     } finally {
       releaseConvertSlot();
     }
@@ -1856,6 +2054,7 @@ const tools = {
       job.status('Queued');
       await convertSlot();
       try {
+        await magickFor(job, o.input);
         for (let i = 0; i < r.steps.length; i++) {
           if (job.cancelled) throw new Error('Cancelled');
           const step = r.steps[i];
@@ -1884,12 +2083,14 @@ const tools = {
       // In the Nabbit folder for what it made (or next to the original), named after the original.
       const dir = resultDir(o.input, path.extname(files[0]).slice(1), 'convert');
       const name = path.parse(o.input).name;
-      return files.map((f) => {
+      const made = files.map((f) => {
         const p = path.parse(f);
         const dest = files.length > 1 ? uniquePath(dir, p.name, p.ext.slice(1)) : uniquePath(dir, name, p.ext.slice(1));
         fs.copyFileSync(f, dest);
         return dest;
       });
+      convertFinished(made);
+      return made;
     } finally {
       fs.rm(tmp, { recursive: true, force: true }, () => {});
     }
@@ -2089,11 +2290,19 @@ function startJob(type, opts, title, { fromBrowser = false } = {}) {
   const job = new Job(nextId++);
   jobs.set(job.id, job);
   jobInfo.set(job.id, { id: job.id, type, title: String(title || 'Job').slice(0, 200), status: 'Starting', percent: 0, done: false });
-  if (jobInfo.size > 50) jobInfo.delete(jobInfo.keys().next().value);
+  if (jobInfo.size > 200) { const old = [...jobInfo.values()].find((j) => j.done); jobInfo.delete(old ? old.id : jobInfo.keys().next().value); }
   updateTray();
+  // Conversions: in the conversion window (File Converter's), from the Converter and from File Explorer.
+  const conv = CONV_TYPES.has(type) && readSettings().convertWindow !== false;
+  if (conv) {
+    const j = jobInfo.get(job.id);
+    Object.assign(j, { input: opts && typeof opts.input === 'string' ? opts.input : '', to: String((opts && (opts.preset || (opts.to && String(opts.to).toUpperCase()))) || '') });
+    showConvWin();
+    if (convWin && !convWin.isDestroyed()) convWin.webContents.send('conv-added', convView(j));
+  }
   if (fromBrowser) {
     send('job-added', { id: job.id, title: jobInfo.get(job.id).title });
-    showJobsPopup();
+    if (!conv) showJobsPopup();
   }
   // Downloads (songs, albums, playlists, Soulseek) wait their turn: one at a time, in the order you
   // started them (Settings → Music downloader → One download at a time; on unless you turn it off), so
@@ -2116,7 +2325,8 @@ function startJob(type, opts, title, { fromBrowser = false } = {}) {
     run = Promise.race([turn, gaveUp]);
   } else run = tool(job, opts || {});
   run
-    .then((outputs) => {
+    .then(async (outputs) => {
+      try { outputs = await musicArrange(job, type, opts, outputs); } catch (e) { job.log(`Couldn't file the songs into Artist\\Album folders: ${e.message}`); }
       recentAdd(outputs, { title: jobInfo.get(job.id) && jobInfo.get(job.id).title, type, url: opts && typeof opts.url === 'string' ? opts.url : null });
       // New music in a library folder: into Local Files now (not only when the folder watch sees it).
       try { if (lib && (outputs || []).some((f) => typeof f === 'string' && libCovers(lib.folders, f))) libWatchSoon(); } catch { /* later */ }
@@ -2124,7 +2334,7 @@ function startJob(type, opts, title, { fromBrowser = false } = {}) {
       xpEvent({ kind: 'tool', type, files: (outputs || []).length });
     })
     .catch((err) => send('job-done', { id: job.id, ok: false, error: err.message === 'Cancelled' ? err.message : dagnabbit(err.message) }))
-    .finally(() => { jobs.delete(job.id); updateTray(); dcUpdate(); });
+    .finally(() => { jobs.delete(job.id); if (!jobs.size) pathsTaken.clear(); updateTray(); dcUpdate(); });
   dcUpdate();
   return job.id;
 }
@@ -2141,11 +2351,27 @@ function libLoad() {
   try { lib = JSON.parse(fs.readFileSync(libFile(), 'utf8')); } catch { lib = null; }
   if (!lib || typeof lib !== 'object') lib = {};
   if (!Array.isArray(lib.folders)) {
-    // Music, and your music download folder if it isn't in there already.
+    // Nabbit's music folder (Music\\Nabbit\\Music): what you download and make. Windows' whole Music
+    // folder only if you add it (Local Files → Add folder).
     const m = musicDownloadDir();
-    lib.folders = [app.getPath('music')].filter((d) => fs.existsSync(d));
-    if (!libCovers(lib.folders, m)) lib.folders.push(m);
+    lib.folders = [m];
     lib.autoMusic = m;
+    lib.foldersV = 2;
+  }
+  // Before: Windows' Music folder was added by default. Swapped for Nabbit's music folder once (a Music
+  // folder you added yourself, or any other folder, stays).
+  if (lib.foldersV !== 2) {
+    lib.foldersV = 2;
+    const music = path.resolve(app.getPath('music')).toLowerCase();
+    const i = lib.folders.findIndex((d) => typeof d === 'string' && path.resolve(d).toLowerCase() === music);
+    if (i >= 0 && lib.autoMusic && libCovers([lib.folders[i]], lib.autoMusic)) {
+      const m = musicDownloadDir();
+      lib.folders.splice(i, 1);
+      lib.off = (lib.off || []).filter((d) => path.resolve(d).toLowerCase() !== music);
+      if (!libCovers(lib.folders, m)) lib.folders.push(m);
+      lib.autoMusic = m;
+      setTimeout(() => { libSave(); libScan(); }, 0);
+    }
   }
   // The old "Save downloads to" folder (now replaced by Where results go) stays in your library.
   const old = readSettings().downloadDir;
@@ -2608,6 +2834,15 @@ parentPort.postMessage(A.align(new Float32Array(workerData.a), new Float32Array(
   avJobs.set(out, job);
   return job;
 }
+// A streamed song and its music video: the same, once the song is whole on this PC (it downloads as it
+// plays: waited for, up to 5 minutes).
+ipcMain.handle('stream-yt-align', async (_e, key, videoFile) => {
+  if (typeof key !== 'string' || !isFile(videoFile) || path.dirname(path.resolve(videoFile)) !== path.resolve(ytTempDir())) throw new Error('Not a music video here.');
+  let file = null;
+  for (let i = 0; i < 300 && !(file = getStreamer().fileOf(key)); i++) await new Promise((ok) => setTimeout(ok, 1000));
+  if (!file) throw new Error("The song didn't finish downloading.");
+  return avAlign(file, videoFile);
+});
 ipcMain.handle('lib-yt-align', async (_e, p, videoFile) => {
   if (!libKnown(p) || !isFile(videoFile) || path.dirname(path.resolve(videoFile)) !== path.resolve(ytTempDir())) throw new Error('Not a music video here.');
   return avAlign(p, videoFile);
@@ -2649,7 +2884,7 @@ async function ytVideoFile(rawId, progKey) {
     if (ytvChild && ytvFor !== id) { try { ytvChild.kill(); } catch { /* gone */ } }
     ytvFor = id;
     await ytWithSignin((extra) => new Promise((resolve, reject) => {
-      const child = bgSpawn(ytDlpPath(), ['--newline', '--no-playlist', '--ffmpeg-location', FFMPEG, '-N', '4', '--http-chunk-size', '10M', ...extra,
+      const child = bgSpawn(ytDlpPath(), ['--newline', '--no-playlist', '--ffmpeg-location', dlFfmpeg(), '-N', '4', '--http-chunk-size', '10M', ...extra,
         '-f', 'bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720]+ba/b[height<=720]/b',
         '--merge-output-format', 'mp4', '-P', dir, '-o', `${id}.%(ext)s`, '--', `https://www.youtube.com/watch?v=${id}`], { windowsHide: true });
       ytvChild = child;
@@ -2708,7 +2943,7 @@ function ytSection(id, from, to, dir) {
   return new Promise((resolve, reject) => {
     // (480p at most: the loop is 480 × 640; held to the background speed limit)
     const lim = bgRate();
-    const child = bgSpawn(ytDlpPath(), ['--no-playlist', '--no-part', '--ffmpeg-location', FFMPEG, ...(lim ? ['--limit-rate', String(lim)] : []),
+    const child = bgSpawn(ytDlpPath(), ['--no-playlist', '--no-part', '--ffmpeg-location', dlFfmpeg(), ...(lim ? ['--limit-rate', String(lim)] : []),
       '-f', 'bv*[height<=480][vcodec^=avc1]/bv*[height<=480]/bv*[height<=720]/b', '--download-sections', `*${from}-${to}`,
       '-P', dir, '-o', 'clip.%(ext)s', '--', `https://www.youtube.com/watch?v=${id}`], { windowsHide: true });
     let err = '';
@@ -3075,6 +3310,221 @@ function recentAdd(outputs, { title, type, url }) {
   send('recent-changed');
 }
 const recentKnown = (p) => typeof p === 'string' && recentLoad().some((r) => r.path === p);
+
+// ---------- The music folder, laid out <Artist>\<Album (Year)>\ (music-layout.js) ----------
+// Every music download is filed there by its tags when it's done; Settings → Downloads → Tidy up
+// does the same for what's already in the folder.
+function musicTagsOf(file) {
+  return new Promise((resolve) => execFile(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration:format_tags:stream_tags', '-of', 'json', file], { windowsHide: true, timeout: 20000, maxBuffer: 8 << 20 }, (err, out) => {
+    const tags = {};
+    let duration = 0;
+    if (!err) {
+      try {
+        const j = JSON.parse(out);
+        duration = Number(j.format && j.format.duration) || 0;
+        // (Stream tags first, the file's own over them: Ogg/Opus keep theirs on the stream.)
+        for (const t of [...((j.streams || []).map((x) => x.tags)), j.format && j.format.tags]) for (const [k, v] of Object.entries(t || {})) if (v !== '') tags[k.toLowerCase()] = String(v);
+      } catch { /* no tags */ }
+    }
+    resolve({ tags, duration });
+  }));
+}
+function moveFile(a, b) {
+  try { fs.renameSync(a, b); } catch (e) {
+    if (e.code !== 'EXDEV') throw e;
+    fs.copyFileSync(a, b);
+    fs.rmSync(a, { force: true });
+  }
+}
+// A song into a folder (its lyrics file beside it goes too). → its new path.
+function moveSongInto(file, dir) {
+  if (path.dirname(file).toLowerCase() === dir.toLowerCase()) return file;
+  fs.mkdirSync(dir, { recursive: true });
+  const p = path.parse(file);
+  let dest = path.join(dir, p.base);
+  if (fs.existsSync(dest)) dest = uniquePath(dir, p.name, p.ext.slice(1));
+  moveFile(file, dest);
+  const lrc = path.join(p.dir, `${p.name}.lrc`);
+  if (isFile(lrc)) { const d = path.join(dir, `${path.parse(dest).name}.lrc`); if (!fs.existsSync(d)) { try { moveFile(lrc, d); } catch { /* left */ } } }
+  return dest;
+}
+// The folders songs left: their cover goes to where the songs went (when that has none), and a folder
+// with no songs left in it goes (only its cover / Nabbit's notes / Windows' desktop.ini: nothing else).
+const LEFTOVERS = /^(cover|folder|front|albumart[\w{}-]*)\.(jpe?g|png|webp)$|^desktop\.ini$|^thumbs\.db$|^\.nabbit-playlist\.json$/i;
+function tidyLeftFolders(root, from) {
+  const dirs = [...from.keys()].sort((a, b) => b.length - a.length);
+  for (const dir of dirs) {
+    if (!musicLayout.inside(root, dir) || !isDir(dir)) continue;
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { continue; }
+    // (Only when its songs all went to one album: a playlist's picture isn't any one album's cover.)
+    const went = from.get(dir) || new Set();
+    const listFolder = /^playlists?[\\/]/i.test(path.relative(root, dir));
+    for (const n of names) {
+      if (went.size !== 1 || listFolder || !/^(cover|folder|front)\.(jpe?g|png|webp)$/i.test(n)) continue;
+      for (const to of went) {
+        try { if (!fs.readdirSync(to).some((x) => /^(cover|folder|front)\.(jpe?g|png|webp)$/i.test(x))) fs.copyFileSync(path.join(dir, n), path.join(to, n)); } catch { /* not copied */ }
+      }
+    }
+    if (names.some((n) => musicLayout.isAudio(n) || (!LEFTOVERS.test(n) && !isDir(path.join(dir, n))))) continue;
+    if (names.some((n) => isDir(path.join(dir, n)))) continue;
+    for (const n of names) fs.rmSync(path.join(dir, n), { force: true });
+    try { fs.rmdirSync(dir); } catch { /* still in use */ }
+    // (Its parent may be empty now too: an old "Playlist" folder.)
+    const up = path.dirname(dir);
+    if (up !== dir && musicLayout.inside(root, up) && !from.has(up)) { try { if (!fs.readdirSync(up).length) fs.rmdirSync(up); } catch { /* kept */ } }
+  }
+}
+// Songs in the music folder filed by their tags. → { moved: Map(old → new), songs: [{ path, artist, title, duration }], left: [paths with no artist] }
+async function fileSongs(files, root, onEach) {
+  const moved = new Map(), from = new Map(), songs = [], left = [];
+  // All read first: an album's songs share the album artist one of them has (musicLayout.sharedAlbumArtists).
+  const read = [];
+  for (const f of files) {
+    if (typeof f !== 'string' || !isFile(f) || !musicLayout.isAudio(f) || !musicLayout.inside(root, f)) continue;
+    read.push({ file: f, ...(await musicTagsOf(f)) });
+  }
+  const shared = musicLayout.sharedAlbumArtists(read);
+  for (const { file: f, tags, duration } of read) {
+    const dir = musicLayout.dirFor(root, tags, path.basename(f), shared.get(f));
+    let to = f;
+    if (!dir) left.push(f);
+    else {
+      try { to = moveSongInto(f, dir); } catch (e) { left.push(f); console.warn('File song:', f, e.message); }
+    }
+    if (to !== f) {
+      moved.set(f, to);
+      const old = path.dirname(f);
+      if (!from.has(old)) from.set(old, new Set());
+      from.get(old).add(path.dirname(to));
+    }
+    songs.push({ path: to, artist: tags.artist || '', title: tags.title || '', duration });
+    if (onEach) onEach(f, to);
+  }
+  tidyLeftFolders(root, from);
+  // An album folder with no cover: the one in its songs (the first that has one) saved as cover.jpg.
+  const albums = new Set(songs.map((x) => path.dirname(x.path)).filter((d) => path.relative(root, d).split(/[\\/]/).length === 2));
+  for (const d of albums) {
+    let names = [];
+    try { names = fs.readdirSync(d); } catch { continue; }
+    if (names.some((x) => /^(cover|folder|front)\.(jpe?g|png|webp)$/i.test(x))) continue;
+    for (const n of names.filter((x) => musicLayout.isAudio(x))) {
+      const ok = await new Promise((r) => execFile(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-y', '-i', path.join(d, n), '-an', '-map', '0:v:0', '-frames:v', '1', '-q:v', '2', path.join(d, 'cover.jpg')], { windowsHide: true, timeout: 20000 }, (e) => r(!e)));
+      if (ok && isFile(path.join(d, 'cover.jpg')) && fs.statSync(path.join(d, 'cover.jpg')).size > 0) break;
+      fs.rmSync(path.join(d, 'cover.jpg'), { force: true });
+    }
+  }
+  return { moved, songs, left };
+}
+// Songs that moved keep what Nabbit knows about them: library details, loves and ratings, playlists,
+// Recent downloads (and, in the page, play counts: 'paths-moved').
+function repointPaths(moved) {
+  if (!moved.size) return;
+  const L = libLoad();
+  for (const [a, b] of moved) {
+    if (L.user && L.user[a]) { L.user[b] = { ...(L.user[b] || {}), ...L.user[a] }; delete L.user[a]; }
+    if (L.tracks && L.tracks[a]) { L.tracks[b] = { ...L.tracks[a], ...(L.tracks[a].path ? { path: b } : {}) }; delete L.tracks[a]; }
+  }
+  libSave();
+  try {
+    const pls = playerCore.normalizePlaylists(JSON.parse(fs.readFileSync(plFile(), 'utf8')));
+    const next = pls.map((pl) => (pl && Array.isArray(pl.items) && pl.items.some((x) => moved.has(x)) ? { ...pl, items: pl.items.map((x) => moved.get(x) || x) } : pl));
+    fs.writeFileSync(plFile(), JSON.stringify(next));
+  } catch { /* no playlists yet */ }
+  const list = recentLoad();
+  let changed = false;
+  for (const r of list) if (moved.has(r.path)) { r.path = moved.get(r.path); r.name = path.basename(r.path); changed = true; }
+  if (changed) { recentSave(); send('recent-changed'); }
+  send('paths-moved', [...moved.entries()]);
+  send('lib-changed');
+}
+// Settings → Downloads → Tidy up: what's in the music folder and where each song would go (read first,
+// shown, then moved when you say so).
+let tidyPlan = null;
+function walkAudio(dir, out, depth = 0) {
+  if (depth > 8 || out.length >= 30000) return;
+  let ents = [];
+  try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of ents) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { if (!(depth === 0 && /^playlists$/i.test(e.name)) && !e.name.startsWith('.')) walkAudio(p, out, depth + 1); }
+    else if (e.isFile() && musicLayout.isAudio(e.name)) out.push(p);
+  }
+}
+ipcMain.handle('music-tidy-plan', async () => {
+  const root = musicDownloadDir();
+  const files = [];
+  walkAudio(root, files);
+  const moves = [], left = [], read = [];
+  let i = 0, inPlace = 0;
+  const next = async () => {
+    while (i < files.length) {
+      const f = files[i++];
+      read.push({ file: f, tags: (await musicTagsOf(f)).tags });
+      if (i % 20 === 0) send('music-tidy-progress', { done: i, total: files.length });
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, next));
+  const shared = musicLayout.sharedAlbumArtists(read);
+  for (const { file: f, tags } of read) {
+    const dir = musicLayout.dirFor(root, tags, path.basename(f), shared.get(f));
+    if (!dir) left.push(path.relative(root, f));
+    else if (path.dirname(f).toLowerCase() === dir.toLowerCase()) inPlace++;
+    else moves.push({ from: f, to: path.join(dir, path.basename(f)) });
+  }
+  moves.sort((a, b) => a.to.localeCompare(b.to));
+  tidyPlan = { root, at: Date.now(), files: moves.map((m) => m.from) };
+  return { root, total: files.length, inPlace, moves: moves.map((m) => ({ from: path.relative(root, m.from), to: path.relative(root, m.to) })), left };
+});
+ipcMain.handle('music-tidy-run', async () => {
+  if (!tidyPlan || Date.now() - tidyPlan.at > 30 * 60e3) throw new Error('Look again first: the list is out of date.');
+  if (jobs.size) throw new Error('Wait for the downloads and conversions running now to finish first.');
+  const { root, files } = tidyPlan;
+  tidyPlan = null;
+  let n = 0;
+  const { moved, left } = await fileSongs(files, root, () => { n++; if (n % 10 === 0) send('music-tidy-progress', { done: n, total: files.length, moving: true }); });
+  repointPaths(moved);
+  return { moved: moved.size, left: left.length, root };
+});
+ipcMain.handle('music-tidy-open', () => shell.openPath(musicDownloadDir()));
+
+// A downloaded playlist's list: <music folder>\Playlists\<name>.m3u8 (written again when downloaded again).
+function writePlaylistList(root, name, songs) {
+  const n = musicLayout.folderName(name, 120);
+  if (!n || !songs.length) return null;
+  const file = path.join(root, 'Playlists', `${n}.m3u8`);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, musicLayout.m3u8(file, songs), 'utf8');
+    return file;
+  } catch (e) { console.warn('Playlist list:', e.message); return null; }
+}
+// Settings → Downloads → "Put songs in Artist\Album folders" (on unless turned off).
+const musicLayoutOn = () => readSettings().musicLayout !== 'flat';
+const MUSIC_JOBS = new Set(['download', 'album', 'slsk', 'slsk-batch', 'slsk-auto', 'quick', 'playlist']);
+// After a music download: its songs filed, its playlist listed. → the outputs with their new paths.
+async function musicArrange(job, type, opts, outputs) {
+  if (!MUSIC_JOBS.has(type) || !Array.isArray(outputs) || !musicLayoutOn()) return outputs;
+  if (type === 'download' && !(opts && opts.music)) return outputs;
+  if (type === 'quick' && !(opts && opts.mode === 'music')) return outputs;
+  const root = musicDownloadDir();
+  job.status('Filing into Artist\\Album folders');
+  const { moved, songs } = await fileSongs(outputs, root);
+  const listName = type === 'playlist' ? opts.name : type === 'album' && opts && typeof opts.playlist === 'string' ? opts.playlist : null;
+  if (listName) writePlaylistList(root, listName, songs);
+  if (type === 'playlist' && moved.size) playlistNotesRepoint(opts.name, moved);
+  return outputs.map((f) => moved.get(f) || f).filter((f) => typeof f !== 'string' || isFile(f) || isDir(f));
+}
+// The Playlist Converter's notes (which songs of a playlist are saved, so a second run skips them).
+const playlistNotesFile = (name) => path.join(app.getPath('userData'), 'playlist-notes', `${musicLayout.folderName(name, 120) || 'Playlist'}.json`);
+function playlistNotesRepoint(name, moved) {
+  const f = playlistNotesFile(name);
+  try {
+    const done = JSON.parse(fs.readFileSync(f, 'utf8')) || {};
+    for (const k of Object.keys(done)) if (moved.has(done[k])) done[k] = moved.get(done[k]);
+    fs.writeFileSync(f, JSON.stringify(done));
+  } catch { /* none */ }
+}
 ipcMain.handle('recent-list', () => recentLoad().map((r) => ({ ...r, exists: isFile(r.path) })));
 ipcMain.handle('recent-remove', (_e, p) => { recentCache = recentLoad().filter((r) => r.path !== p); recentSave(); return true; });
 ipcMain.handle('recent-clear', () => { recentCache = []; recentSave(); return true; });
@@ -3466,6 +3916,7 @@ function dcUpdate() {
 // Settings shows whether Discord is connected.
 setInterval(() => { if (presence.ready !== dcWasReady) { dcWasReady = presence.ready; settingsChanged(); } }, 3000).unref();
 // The song in Player mode: { title, artist, album, year, duration, position, playing, rate, stream, url, art } or null.
+let dcPauseTimer = 0;
 ipcMain.on('discord-song', (_e, song) => {
   if (song && typeof song === 'object' && song.title) {
     const keep = (v, n = 300) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -3473,6 +3924,9 @@ ipcMain.on('discord-song', (_e, song) => {
     dcSong = { title: keep(song.title), artist: keep(song.artist), album: keep(song.album), year: Number(song.year) || 0, duration: Number(song.duration) || 0, position: Number(song.position) || 0,
       playing: !!song.playing, rate: Number(song.rate) || 1, speed: Number(song.speed) > 0 ? Number(song.speed) : 1, stream: !!song.stream, url: keep(song.url, 1000), art: /^https:/i.test(song.art || '') ? keep(song.art, 1000) : '' };
     dcSong.pausedAt = dcSong.playing ? 0 : (was && !was.playing && was.title === dcSong.title && was.pausedAt) || Date.now();
+    // Paused: the song comes off Discord after 5 minutes (discord-rpc.js), so Discord's told again then.
+    clearTimeout(dcPauseTimer);
+    if (!dcSong.playing) dcPauseTimer = setTimeout(() => dcUpdate(), Math.max(1000, dcSong.pausedAt + 5 * 60e3 + 1000 - Date.now()));
     // Your own file: its cover, once found (below).
     const p = !dcSong.stream && typeof song.path === 'string' && libKnown(song.path) ? song.path : '';
     if (p) {
@@ -3941,7 +4395,7 @@ async function shareCreate(file, hours) {
   shareNotify();
   const ready = await shareReady();
   const url = ready ? shareLib.linkOf(r.share, shareBase(), shareStyle()) : '';
-  if (url) require('electron').clipboard.writeText(url);
+  if (url) clipCopy(url);
   shareNotify();
   return { token, url, copied: !!url, embeds: shareLib.embeds(served), fixed: fixedNote, embed: !!embed, embedNote, target, state: share.state, name };
 }
@@ -3954,7 +4408,7 @@ ipcMain.handle('share-pick', async (_e, hours) => {
 ipcMain.handle('share-copy', (_e, token, style) => {
   const base = shareBase(), x = shareList().find((y) => y.token === token);
   if (!base || !x) return false;
-  require('electron').clipboard.writeText(shareLib.linkOf(x, base, style === 'page' || style === 'clean' ? style : shareStyle()));
+  clipCopy(shareLib.linkOf(x, base, style === 'page' || style === 'clean' ? style : shareStyle()));
   return true;
 });
 ipcMain.handle('share-revoke', (_e, token) => {
@@ -3975,15 +4429,43 @@ setInterval(() => {
 // ---------- Last.fm (Player mode: now playing, scrobbles, ♥) ----------
 // Your own Last.fm API account's key and shared secret, and the session from signing in; the secret and
 // the session are encrypted with Windows' account protection (safeStorage).
-const enc = (s) => (s ? (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(s) : Buffer.from(s, 'utf8')).toString('base64') : '');
-const dec = (b) => { if (!b) return ''; try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(b, 'base64')) : Buffer.from(b, 'base64').toString('utf8'); } catch { return ''; } };
+// (Every saved secret, the same way: Last.fm, Soulseek, SoundCloud, Spotify, your own server.)
+// Electron's encryption answers with promises now (the old instant calls go in Electron 46), so the
+// saved secrets are opened once at startup (secretsWarm) and kept in memory; dec() reads from there.
+const secretPlain = new Map(); // saved (base64) -> plain text
+let secretAvail = null;
+const secretOk = () => (secretAvail = secretAvail || Promise.resolve().then(() => safeStorage.isAsyncEncryptionAvailable()).catch(() => false));
+async function secretOpen(b) {
+  if (!b) return '';
+  if (secretPlain.has(b)) return secretPlain.get(b);
+  let s = '';
+  try { s = (await secretOk()) ? String((await safeStorage.decryptStringAsync(Buffer.from(b, 'base64'))).result || '') : Buffer.from(b, 'base64').toString('utf8'); } catch { s = ''; }
+  secretPlain.set(b, s);
+  return s;
+}
+async function enc(s) {
+  if (!s) return '';
+  const b = ((await secretOk()) ? await safeStorage.encryptStringAsync(String(s)) : Buffer.from(String(s), 'utf8')).toString('base64');
+  secretPlain.set(b, String(s));
+  return b;
+}
+// (Not opened yet: opened now for next time.)
+const dec = (b) => { if (!b) return ''; if (secretPlain.has(b)) return secretPlain.get(b); secretOpen(b); return ''; };
+function secretsWarm() {
+  try { return secretsWarm1(); } catch { return Promise.resolve(); } // (never holds the window back)
+}
+function secretsWarm1() {
+  const s = readSettings(), a = accountsRead();
+  const saved = [s.lastfmSecret, s.lastfmSk, s.slskPass, (a.soundcloud || {}).token, (a.server || {}).pass, (a.server || {}).key, (a.spotify || {}).refresh].filter(Boolean);
+  return Promise.race([Promise.all(saved.map(secretOpen)), new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
+}
 let lastfm = null;
 function getLastfm() {
   if (lastfm) return lastfm;
   lastfm = require('./lastfm').createLastfm({
     fetch: (url, opts) => net.fetch(url, { ...opts, signal: AbortSignal.timeout(15000) }),
     getKeys: () => { const s = readSettings(); return { key: s.lastfmKey || '', secret: dec(s.lastfmSecret), sk: dec(s.lastfmSk), user: s.lastfmUser || '' }; },
-    setSession: (sk, user) => { writeSettings({ lastfmSk: enc(sk), lastfmUser: user || '' }); lastfmNotify(); },
+    setSession: async (sk, user) => { writeSettings({ lastfmSk: await enc(sk), lastfmUser: user || '' }); lastfmNotify(); },
     queueFile: path.join(app.getPath('userData'), 'lastfm-queue.json'),
     openUrl: (u) => shell.openExternal(u),
   });
@@ -3997,12 +4479,12 @@ function lastfmStatus() {
 }
 function lastfmNotify() { if (win && !win.isDestroyed()) win.webContents.send('lastfm-status', lastfmStatus()); }
 ipcMain.handle('lastfm-status', () => lastfmStatus());
-ipcMain.handle('lastfm-keys', (_e, key, secret) => {
+ipcMain.handle('lastfm-keys', async (_e, key, secret) => {
   const k = String(key || '').trim(), sc = String(secret || '').trim();
   if (k && !/^[0-9a-f]{32}$/i.test(k)) throw new Error('The API key is 32 letters and digits.');
   if (sc && !/^[0-9a-f]{32}$/i.test(sc)) throw new Error('The shared secret is 32 letters and digits.');
   const patch = { lastfmKey: k };
-  if (sc) patch.lastfmSecret = enc(sc);
+  if (sc) patch.lastfmSecret = await enc(sc);
   if (!k) { patch.lastfmSecret = ''; patch.lastfmSk = ''; patch.lastfmUser = ''; }
   writeSettings(patch);
   return lastfmStatus();
@@ -4826,6 +5308,45 @@ ipcMain.handle('cover-apply', async (_e, p, src, scope = 'song') => {
 // Every pack (a preset in more than one is kept once, by name).
 const MILKDROP_PACKS = ['butterchurnPresets.min.js', 'butterchurnPresetsExtra.min.js', 'butterchurnPresetsExtra2.min.js', 'butterchurnPresetsMD1.min.js', 'butterchurnPresetsMinimal.min.js', 'butterchurnPresetsNonMinimal.min.js'];
 const milkdropCache = new Map();
+// ---------- The person in a music video, for MilkDrop (src/person-mask.js, src/visualizers/milkdrop.js) ----------
+// Google's MediaPipe (Apache-2.0: @mediapipe/tasks-vision) finds which pixels of a frame are a person;
+// its selfie segmenter model (Apache-2.0) is fetched once from Google into <userData>\models\ and kept.
+// The window gets the library, its WebAssembly and the model as data (its page loads nothing itself).
+// Based on VisualizerMask, made for Nabbit by a friend of the project.
+const PERSON_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
+let personModelJob = null;
+async function personModel() {
+  const file = path.join(app.getPath('userData'), 'models', 'selfie_segmenter.tflite');
+  if (isFile(file) && fs.statSync(file).size > 50000) return fs.readFileSync(file);
+  if (!personModelJob) {
+    personModelJob = (async () => {
+      const res = await net.fetch(PERSON_MODEL_URL, { signal: AbortSignal.timeout(60000) });
+      if (!res.ok) throw new Error(`Google answered ${res.status} for the model`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 50000 || buf.length > 50e6) throw new Error("The model didn't download properly");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(`${file}.part`, buf);
+      fs.renameSync(`${file}.part`, file);
+      return buf;
+    })().finally(() => { personModelJob = null; });
+  }
+  return personModelJob;
+}
+ipcMain.handle('person-lib', async () => {
+  let dir;
+  // (its package.json isn't one of the files it lets be looked up: its main file, beside the others)
+  try { dir = path.dirname(require.resolve('@mediapipe/tasks-vision')); } catch { return { ok: false, missing: '@mediapipe/tasks-vision' }; }
+  try {
+    const read = (f, enc) => fs.readFileSync(path.join(dir, f), enc);
+    return {
+      ok: true,
+      bundle: read('vision_bundle.mjs', 'utf8'),
+      loader: read(path.join('wasm', 'vision_wasm_internal.js'), 'utf8'),
+      wasm: read(path.join('wasm', 'vision_wasm_internal.wasm')),
+      model: await personModel(),
+    };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
 ipcMain.handle('milkdrop-lib', () => {
   const files = MILKDROP_PACKS;
   const read = (mod, rel) => {
@@ -4963,7 +5484,9 @@ ipcMain.on('recent-drag', async (e, p) => {
 // Batch: what a link holds: a playlist's videos, or the one video (title, length, thumbnail).
 ipcMain.handle('batch-resolve', async (_e, url) => {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error('Not a link.');
-  const json = await ytDlpJson(url, ['--flat-playlist'], 90000, { shared: false });
+  // A video in a playlist: just the video, or the whole playlist (Settings → Video Downloader).
+  const one = videoOpts.videoInPlaylist(url) && videoOpts.normalize(readSettings().videoDl).preferVideo;
+  const json = await ytDlpJson(url, one ? ['--no-playlist'] : ['--flat-playlist', '--yes-playlist'], 90000, { shared: false });
   const pick = (j, fallback) => ({
     url: j.webpage_url || j.url || fallback,
     title: j.title || fallback,
@@ -5083,9 +5606,7 @@ function uniquePathKeep(p) {
   for (let i = 2; ; i++) if (!fs.existsSync(`${base} (${i})${ext}`)) return `${base} (${i})${ext}`;
 }
 function slskPassword() {
-  const enc = readSettings().slskPass;
-  if (!enc) return '';
-  try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(enc, 'base64')) : Buffer.from(enc, 'base64').toString('utf8'); } catch { return ''; }
+  return dec(readSettings().slskPass);
 }
 function slskReset() {
   if (slsk) { slsk.removeAllListeners(); slsk.close(); }
@@ -5118,7 +5639,7 @@ ipcMain.handle('slsk-account', async (_e, a = {}) => {
   const port = Math.min(65535, Math.max(1024, Number(a.port) || 2234));
   const patch = { slskUser: user, slskPort: port };
   if (typeof a.password === 'string' && a.password) {
-    patch.slskPass = (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(a.password) : Buffer.from(a.password, 'utf8')).toString('base64');
+    patch.slskPass = await enc(a.password);
   }
   writeSettings(patch);
   slskReset();
@@ -5266,7 +5787,9 @@ async function slskTag(job, file, meta, m) {
     } catch (e) { job.log(`Cover skipped: ${e.message}`); }
   }
   const cover = meta._cover && ['flac', 'mp3', 'm4a'].includes(ext) ? meta._cover : null;
-  if (meta._cover) {
+  // (Not loose at the top of the music folder: there it would be no album's cover. Filed into its
+  // Artist\\Album folder, the song's own cover is saved there.)
+  if (meta._cover && path.resolve(path.dirname(file)).toLowerCase() !== path.resolve(musicDownloadDir()).toLowerCase()) {
     const dest = path.join(path.dirname(file), 'cover.jpg');
     if (!fs.existsSync(dest)) fs.copyFileSync(meta._cover, dest);
   }
@@ -5926,6 +6449,64 @@ function showJobsPopup() {
   });
 }
 ipcMain.handle('jobs-popup-close', () => { if (jobsWin && !jobsWin.isDestroyed()) jobsWin.close(); });
+
+// ---------- The conversion window (src/convwin.html) ----------
+const CONV_TYPES = new Set(['convert', 'chain']);
+let convWin = null;
+const convView = (j) => ({ id: j.id, title: j.title, input: j.input, to: j.to, status: j.status, percent: j.percent, done: j.done, ok: j.ok, output: j.output, outputs: j.outputs, error: j.error });
+const convList = () => [...jobInfo.values()].filter((j) => CONV_TYPES.has(j.type) && !j.convGone).map(convView);
+function showConvWin() {
+  if (convWin && !convWin.isDestroyed()) {
+    if (convWin.isMinimized()) convWin.restore();
+    if (!convWin.isVisible()) convWin.show();
+    return;
+  }
+  const { screen } = require('electron');
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const w = 560, h = 440;
+  convWin = new BrowserWindow({
+    width: w, height: h, minWidth: 420, minHeight: 240,
+    x: Math.round(area.x + (area.width - w) / 2), y: Math.round(area.y + (area.height - h) / 2),
+    frame: false, show: false, backgroundColor: '#0c0c0c', title: 'Nabbit · Converting',
+    icon: path.join(__dirname, 'src', 'assets', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  convWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  convWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  convWin.loadFile(path.join(__dirname, 'src', 'convwin.html'));
+  convWin.webContents.on('did-finish-load', () => {
+    const a = readSettings().accent;
+    if (/^#[0-9a-f]{6}$/i.test(a || '')) convWin.webContents.insertCSS(`:root { --red: ${a} !important; }`).catch(() => {});
+    convWin.webContents.send('conv-snapshot', convList());
+  });
+  convWin.once('ready-to-show', () => convWin.show());
+  // Finished conversions aren't brought back the next time the window opens.
+  convWin.on('closed', () => {
+    convWin = null;
+    for (const j of jobInfo.values()) if (CONV_TYPES.has(j.type) && j.done) j.convGone = true;
+  });
+}
+// Settings → Video Downloader → your own yt-dlp / FFmpeg: checked by running it before it's used.
+ipcMain.handle('custom-tool-set', async (_e, which, file) => {
+  const key = which === 'ffmpeg' ? 'ffmpegCustom' : 'ytdlpCustom';
+  if (!file) { writeSettings({ [key]: '' }); return { ok: true, version: null }; }
+  if (typeof file !== 'string' || !isFile(file) || (isWin && !/\.exe$/i.test(file))) throw new Error('Pick the program itself (an .exe file).');
+  const out = await new Promise((ok) => execFile(file, [which === 'ffmpeg' ? '-version' : '--version'], { windowsHide: true, timeout: 30000 }, (e, so) => ok(e ? '' : String(so || ''))));
+  const version = which === 'ffmpeg' ? (/ffmpeg version (\S+)/i.exec(out) || [])[1] : (/^\s*(\d{4}\.\d{2}\.\d{2}[\w.-]*)/m.exec(out) || [])[1];
+  if (!version) throw new Error(`That doesn't look like ${which === 'ffmpeg' ? 'FFmpeg' : 'yt-dlp'}: it didn't answer with its version.`);
+  writeSettings({ [key]: file });
+  return { ok: true, version };
+});
+// The Video Downloader offering a link you copied elsewhere: the clipboard's text, only when it's one link.
+ipcMain.handle('clip-link', async () => {
+  try {
+    const t = String(await Promise.resolve(require('electron').clipboard.readText()) || '').trim();
+    return /^https?:\/\/[^\s]+\.[^\s]+$/i.test(t) && t.length < 2000 ? t : null;
+  } catch { return null; }
+});
+ipcMain.handle('conv-win-close', () => { if (convWin && !convWin.isDestroyed()) convWin.close(); });
+ipcMain.handle('conv-win-min', () => { if (convWin && !convWin.isDestroyed()) convWin.minimize(); });
+ipcMain.handle('conv-win-forget', () => { for (const j of jobInfo.values()) if (CONV_TYPES.has(j.type) && j.done) j.convGone = true; });
 ipcMain.handle('jobs-popup-open-app', () => showWindow());
 // The popup grows with its list (up to a limit), keeping its bottom-right corner in place.
 ipcMain.handle('jobs-popup-size', (_e, h) => {
@@ -5941,7 +6522,9 @@ ipcMain.handle('cancel-job', (_e, id) => {
 });
 
 // ---------- Downloader: look up a video before downloading ----------
-let infoChild = null;
+// One lookup slot per tool: a new search in a tool replaces that tool's last one, and never another
+// tool's (the video downloader and the music downloader used to cancel each other).
+const infoChildren = new Map(); // slot -> child
 
 // Asks yt-dlp for the video's metadata without downloading it.
 // shared: the window's lookups replace each other (a new search cancels the last); quick downloads
@@ -5956,10 +6539,11 @@ function ytDlpJson(url, extra = ['--no-playlist'], timeoutMs = 60000, opts = {})
   return p;
 }
 function ytDlpJsonRun(url, extra = ['--no-playlist'], timeoutMs = 60000, { shared = true, bg = false } = {}) {
-  if (shared && infoChild) infoChild.kill();
+  const slot = shared ? (shared === true ? 'video' : String(shared)) : null;
+  if (slot && infoChildren.get(slot)) infoChildren.get(slot).kill();
   return new Promise((resolve, reject) => {
     const child = (bg ? bgSpawn : spawn)(ytDlpPath(), ['-J', ...extra, '--no-warnings', '--skip-download', '--', url], { windowsHide: true });
-    if (shared) infoChild = child;
+    if (slot) infoChildren.set(slot, child);
     const out = [];
     let err = '';
     let timedOut = false;
@@ -5972,7 +6556,7 @@ function ytDlpJsonRun(url, extra = ['--no-playlist'], timeoutMs = 60000, { share
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (shared && infoChild === child) infoChild = null;
+      if (slot && infoChildren.get(slot) === child) infoChildren.delete(slot);
       if (timedOut) return reject(new Error('The site took too long to respond. Try again.'));
       if (child.killed) return reject(new Error('cancelled'));
       if (code !== 0) {
@@ -6018,6 +6602,24 @@ ipcMain.handle('dl-info', async (_e, url) => {
   const id = downloaderInfo.youtubeId(json);
   const votes = id ? await rydVotes(id) : null;
   return downloaderInfo.buildInfo(json, votes);
+});
+// Video Downloader: words instead of a link search YouTube (src/video-search.js). → [{ url, title, channel, … }]
+ipcMain.handle('dl-yt-search', async (_e, query, count = 20) => {
+  const q = String(query || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!q) return [];
+  const n = Math.max(10, Math.min(60, Number(count) || 20));
+  const json = await ytDlpJson(`ytsearch${n}:${q}`, ['--flat-playlist'], 60000, { shared: 'video' });
+  return (json.entries || []).filter((e) => e && e.id && /^[\w-]{6,20}$/.test(e.id)).map((e) => ({
+    id: e.id,
+    url: /\/shorts\//.test(String(e.url || '')) ? `https://www.youtube.com/shorts/${e.id}` : `https://www.youtube.com/watch?v=${e.id}`,
+    title: String(e.title || ''),
+    channel: String(e.channel || e.uploader || ''),
+    duration: Number(e.duration) || 0,
+    views: Number(e.view_count) || 0,
+    live: e.live_status === 'is_live' || e.is_live === true,
+    short: /\/shorts\//.test(String(e.url || '')),
+    thumbnail: `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg`,
+  }));
 });
 // ---------- Music Downloader: search and albums ----------
 // SoundCloud's web client_id, read from its page scripts (cached; refreshed when SoundCloud rejects it).
@@ -6137,7 +6739,7 @@ ipcMain.handle('srv-connect', async (_e, o = {}) => {
     r = await srvCall('ping', {}, acc, 15000);
   }
   const all = accountsRead();
-  all.server = { base, user: acc.user, pass: enc(acc.password), key: enc(acc.apiKey), plain: acc.plain, type: r.type || (r.openSubsonic ? 'OpenSubsonic' : null), version: r.serverVersion || r.version || null };
+  all.server = { base, user: acc.user, pass: await enc(acc.password), key: await enc(acc.apiKey), plain: acc.plain, type: r.type || (r.openSubsonic ? 'OpenSubsonic' : null), version: r.serverVersion || r.version || null };
   accountsWrite(all);
   return srvAccountInfo();
 });
@@ -6317,8 +6919,9 @@ async function takeSession({ service, cookies }) {
 }
 // A SoundCloud sign-in (from either way of signing in) kept, with your name.
 async function scSignedIn(token) {
+  const token1 = await enc(token);
   const a = accountsRead();
-  a.soundcloud = { token: enc(token) };
+  a.soundcloud = { token: token1 };
   accountsWrite(a);
   try {
     const me = await scApi('me');
@@ -6737,7 +7340,7 @@ ipcMain.handle('mu-search', async (_e, query, type, provider) => {
       console.warn('SoundCloud search failed:', e.message);
       // yt-dlp can search SoundCloud tracks (not albums or playlists).
       if (type !== 'songs') throw new Error(`SoundCloud ${type} search isn't working right now (${e.message}). Try Songs, or paste a link.`);
-      const json = await ytDlpJson(`scsearch20:${query.trim().slice(0, 200)}`, ['--flat-playlist']);
+      const json = await ytDlpJson(`scsearch20:${query.trim().slice(0, 200)}`, ['--flat-playlist'], 60000, { shared: 'music' });
       return music.searchResults(json, type).map((r) => ({ ...r, provider: 'soundcloud' }));
     }
   }
@@ -6754,7 +7357,7 @@ ipcMain.handle('mu-search', async (_e, query, type, provider) => {
   }
   // Fallback: yt-dlp's search listing (links and song titles only; it can't list artists).
   if (type === 'artists') throw new Error("YouTube Music's artist search isn't answering right now. Try again in a moment.");
-  const json = await ytDlpJson(music.searchUrl(query.slice(0, 200), type), ['--flat-playlist', '--playlist-end', '20']);
+  const json = await ytDlpJson(music.searchUrl(query.slice(0, 200), type), ['--flat-playlist', '--playlist-end', '20'], 60000, { shared: 'music' });
   return music.searchResults(json, type);
 });
 
@@ -7498,6 +8101,7 @@ function getStreamer() {
           duration: Number(json.duration) || null,
           thumbnail: json.thumbnail || null,
           abr: Math.round(f.abr || f.tbr || 0) || null,
+          asr: Number(f.asr) || null, // (sample rate, Hz)
           provider: /soundcloud\.com/i.test(url) ? 'soundcloud' : 'youtube',
           codec: f.acodec || null,
         },
@@ -7922,10 +8526,10 @@ async function muInfo(url) {
   // (Not albums, OLAK5uy_…: they're short, and YouTube Music names them better.)
   const list = !single && /^https?:\/\/music\.youtube\.com\/(playlist|browse\/VL)/i.test(url) && !/OLAK5uy_/.test(url) && /(?:[?&]list=|\/browse\/VL)([\w-]+)/.exec(url);
   const readUrl = list ? `https://www.youtube.com/playlist?list=${list[1]}` : url;
-  let json = await ytDlpJson(readUrl, single ? ['--no-playlist'] : ['--flat-playlist']);
+  let json = await ytDlpJson(readUrl, single ? ['--no-playlist'] : ['--flat-playlist'], 60000, { shared: 'music' });
   // SoundCloud sets list only track links when flat: look the tracks up properly for titles and art.
   if (json._type === 'playlist' && music.needsFullListing(json)) {
-    json = await ytDlpJson(url, music.FULL_LISTING_ARGS, 240000);
+    json = await ytDlpJson(url, music.FULL_LISTING_ARGS, 240000, { shared: 'music' });
   }
   if (json._type === 'playlist') {
     const album = music.albumInfo(json);
@@ -8221,6 +8825,164 @@ ipcMain.handle('sponsor-segments', async (_e, id) => {
 const ytmSwapCache = diskCache('album-version', { ttl: 30 * 864e5, missTtl: 7 * 864e5 });
 const ytmRelatedCache = diskCache('related', { ttl: 3 * 864e5, missTtl: 864e5, max: 300 });
 const ytmJobs = new Map(); // the same lookup asked twice at once: one request
+
+// ---------- A song's place on its album (track 3 of 11), from YouTube Music ----------
+// The album: given (browse), the one YouTube Music plays the song from (its video), else found by
+// artist and album name. Its track list (yt-dlp) then says where the song is: by its video, else by
+// its title. → { n, total, album, albumArtist, year, browse } or null.
+const albumTrackCache = new Map(); // album browse ID -> music.albumInfo
+const trackNorm = (s) => String(s || '').toLowerCase().replace(/\((?:feat|ft|with)[^)]*\)|\[(?:feat|ft|with)[^\]]*\]|\s(?:feat|ft)\.?\s.*$/gi, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+async function albumTrackOf({ videoId = null, browse = null, artist = '', album = '', title = '' } = {}) {
+  if (!browse && videoId) {
+    try {
+      const j = await ytJson(ytmusic.nextRequest(videoId));
+      // (Its own entry in the queue: the other songs there have albums of their own.)
+      let own = null;
+      const walk = (n, d = 0) => {
+        if (own || !n || typeof n !== 'object' || d > 40) return;
+        if (n.videoId === videoId && /MPREb_/.test(JSON.stringify(n))) { own = n; return; }
+        for (const v of Object.values(n)) walk(v, d + 1);
+      };
+      walk(j);
+      browse = (/"browseId":"(MPREb_[\w-]+)"/.exec(JSON.stringify(own || {})) || [])[1] || null;
+    } catch { /* by name instead */ }
+  }
+  if (!browse && album) {
+    const r = ytmusic.searchRequest(`${artist} ${album}`.trim().slice(0, 200), 'albums');
+    const res = await net.fetch(r.url, { ...r.init, signal: AbortSignal.timeout(15000) });
+    if (res.ok) {
+      const found = ytmusic.parseSearch(await res.json(), 'albums');
+      const want = trackNorm(album), who = trackNorm(libCore.splitArtists ? libCore.splitArtists(artist)[0] : artist);
+      const hit = found.find((x) => trackNorm(x.title) === want && (!who || trackNorm(x.artist).includes(who))) || found.find((x) => trackNorm(x.title) === want);
+      browse = hit ? ytmusic.browseIdOf(hit.url) : null;
+    }
+  }
+  if (!browse) return null;
+  let info = albumTrackCache.get(browse);
+  if (!info) {
+    const json = await ytDlpJson(`https://music.youtube.com/browse/${browse}`, ['--flat-playlist'], 60000, { shared: false, bg: true });
+    info = music.albumInfo(json);
+    if (albumTrackCache.size > 50) albumTrackCache.delete(albumTrackCache.keys().next().value);
+    albumTrackCache.set(browse, info);
+  }
+  const list = info.entries || [];
+  let i = videoId ? list.findIndex((e) => e.id === videoId) : -1;
+  if (i < 0 && title) i = list.findIndex((e) => trackNorm(e.title) === trackNorm(title));
+  if (i < 0) return null;
+  return { n: i + 1, total: list.length, album: info.title || '', albumArtist: info.artist || '', year: info.year ? String(info.year) : '', browse, entryTitle: list[i].title };
+}
+// A Music Downloader song from a plain YouTube video (no album: "Artist - Song ft. X", a video still
+// for a cover): the same song on YouTube Music, and its details there. → { title, artist, album,
+// albumArtist, year, track, cover } or null.
+async function ytmSongDetails({ videoId = null, title = '', artist = '', duration = 0 } = {}) {
+  let d = null;
+  if (videoId) {
+    try {
+      const q = ytmusic.parseQueue(await ytJson(ytmusic.queueRequest([videoId]))).get(videoId);
+      if (q && q.albumUrl) d = { vid: videoId, title: q.title, artist: q.artist, album: q.album, browse: ytmusic.browseIdOf(q.albumUrl), cover: q.thumbnail };
+    } catch { /* searched for instead */ }
+  }
+  if (!d && title) {
+    // Who it's by: an uploader is often a label or a channel ("RHINO", "…VEVO") with the artist in the
+    // title ("America - A Horse With No Name (Official Audio)"): the title's artist and song tried first,
+    // then the uploader's, then the title on its own.
+    const clean = music.cleanTitle(title) || title;
+    const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(clean);
+    const tries = [];
+    if (m) tries.push({ artist: m[1].trim(), title: m[2].trim() });
+    if (artist) tries.push({ artist, title: clean });
+    tries.push({ artist: '', title: clean });
+    const seen = new Set();
+    for (const t of tries) {
+      const k = `${t.artist}\u0000${t.title}`.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const row = await findOnYtm({ kind: 'track', title: t.title, artist: t.artist, duration }).catch(() => null);
+      if (row && row.albumUrl) { d = { vid: ytVideoId(row.url), title: row.title, artist: row.artist, album: row.album, browse: ytmusic.browseIdOf(row.albumUrl), cover: row.thumbnail, year: row.year }; break; }
+    }
+  }
+  if (!d || !d.browse) return null;
+  const tr = await albumTrackOf({ videoId: d.vid, browse: d.browse, title: d.title }).catch(() => null);
+  if (!tr) return null;
+  return {
+    title: d.title || tr.entryTitle, artist: d.artist || tr.albumArtist, album: tr.album || d.album, albumArtist: (tr.albumArtist && !/^(release|album|single|ep|playlist|music)$/i.test(tr.albumArtist) ? tr.albumArtist : '') || libCore.splitArtists(d.artist || '')[0] || '',
+    year: tr.year || (d.year ? String(d.year) : ''), track: `${tr.n}/${tr.total}`, cover: d.cover || null,
+  };
+}
+// Those details written into the song (its cover too, where the format holds one), the rest kept.
+async function writeSongDetails(job, file, d) {
+  const ext = path.extname(file).slice(1).toLowerCase();
+  let cover = null;
+  if (d.cover && ['flac', 'mp3', 'm4a'].includes(ext)) {
+    try {
+      const big = /googleusercontent|ggpht/.test(d.cover) ? d.cover.replace(/=w\d+-h\d+[^/]*$/, '=w1200-h1200-l90-rj') : d.cover;
+      const r = await net.fetch(big, { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(`cover answered ${r.status}`);
+      const raw = path.join(app.getPath('temp'), `nabbit-${job.id}-ytm-src`);
+      fs.writeFileSync(raw, Buffer.from(await r.arrayBuffer()));
+      cover = path.join(app.getPath('temp'), `nabbit-${job.id}-ytm-cover.jpg`);
+      await new Promise((ok, no) => execFile(FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-y', '-i', raw, '-vf', "crop='min(iw,ih)':'min(iw,ih)',scale='min(1200,iw)':-2", '-q:v', '2', cover], { windowsHide: true, timeout: 30000 }, (e) => (e ? no(e) : ok())));
+      fs.rmSync(raw, { force: true });
+    } catch (e) { cover = null; job.log(`Cover not changed: ${e.message}`); }
+  }
+  const tags = { title: d.title, artist: d.artist, album: d.album, album_artist: d.albumArtist, date: d.year, track: d.track };
+  const tmp = path.join(path.dirname(file), `.nabbit-tags-${process.pid}-${Date.now()}.${ext}`);
+  const args = ['-hide_banner', '-nostdin', '-v', 'error', '-y', '-i', file];
+  if (cover) args.push('-i', cover, '-map', '0:a', '-map', '1:0', '-c', 'copy', '-disposition:v:0', 'attached_pic', '-metadata:s:v', 'title=Album cover', '-metadata:s:v', 'comment=Cover (front)');
+  else args.push('-map', '0', '-c', 'copy');
+  args.push('-map_metadata', '0');
+  for (const [k, v] of Object.entries(tags)) if (v) args.push('-metadata', `${k}=${v}`, '-metadata:s:a:0', `${k}=${v}`);
+  if (ext === 'mp3') args.push('-id3v2_version', '3');
+  args.push(tmp);
+  try {
+    await new Promise((ok, no) => execFile(FFMPEG, args, { windowsHide: true, timeout: 120000 }, (e, _o, err) => (e ? no(new Error(String(err || e.message).trim().split('\n').pop())) : ok())));
+    moveFile(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+    if (cover) fs.rmSync(cover, { force: true });
+  }
+}
+// The track number written into a file ("3/11"), its other tags kept.
+async function writeTrackTag(p, track, more = {}) {
+  const ext = path.extname(p);
+  const tmp = path.join(path.dirname(p), `.nabbit-tags-${process.pid}-${Date.now()}${ext}`);
+  try {
+    await new Promise((ok, fail) => execFile(FFMPEG, cleanup.tagArgs(p, tmp, { track, ...more }), { windowsHide: true, timeout: 120000 }, (e, _o, err) => (e ? fail(new Error(String(err || e.message).trim().split('\n').pop())) : ok())));
+    moveFile(tmp, p);
+  } finally { try { fs.rmSync(tmp, { force: true }); } catch { /* gone */ } }
+}
+// Edit details → Find track number: for a song in the library. → { track: "3/11" }; a song with no
+// album (from a plain YouTube video): its details from YouTube Music written in → { saved, … }.
+ipcMain.handle('lib-track-find', async (_e, p) => {
+  const t = libLoad().tracks[p];
+  if (!t || !isFile(p)) throw new Error('That song isn’t in your library.');
+  if (t.album && trackNorm(t.album) !== trackNorm(t.title)) {
+    const r = await albumTrackOf({ artist: t.albumArtist || t.artist, album: t.album, title: t.title });
+    if (!r) throw new Error(`Couldn't find “${t.title || path.basename(p)}” on “${t.album}” on YouTube Music.`);
+    return { track: `${r.n}/${r.total}`, albumArtist: r.albumArtist || '' };
+  }
+  const d = await ytmSongDetails({ title: t.title || path.parse(p).name, artist: t.artist || '', duration: t.duration || 0 });
+  if (!d) throw new Error(`Couldn't find “${t.title || path.basename(p)}” on YouTube Music.`);
+  const st0 = fs.statSync(p);
+  try { await writeSongDetails({ id: `lib${Date.now()}`, log: (m) => console.warn(m) }, p, d); } catch (e) {
+    if (/EBUSY|EPERM|EACCES/.test(String(e.code || e.message))) throw new Error('The file is in use (playing, or open in another program). Stop it and try again.');
+    throw e;
+  }
+  try { fs.utimesSync(p, st0.atime, new Date()); } catch { /* fine */ }
+  const nt = libCore.trackFromProbe(p, await probeJson(p), fs.statSync(p));
+  if (nt) { libLoad().tracks[p] = nt; libSave(); }
+  // With its album known now: into its Artist\\Album folder (when it's in Nabbit's music folder).
+  let now = p;
+  try {
+    const root = musicDownloadDir();
+    if (musicLayoutOn() && musicLayout.inside(root, p)) {
+      const { moved } = await fileSongs([p], root);
+      if (moved.size) { repointPaths(moved); now = moved.get(p) || p; }
+    }
+  } catch (e) { console.warn('File song:', e.message); }
+  send('lib-changed');
+  return { saved: true, path: now, ...d };
+});
 
 async function findOnYtm(want) {
   // Answered from the kept lookups when it can be (the same song, artist, kind and about the same length).
@@ -8703,7 +9465,7 @@ async function spToken() {
     throw new Error(`Spotify answered ${r.status}.`);
   }
   spAccess = { token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
-  if (j.refresh_token) { const all = accountsRead(); if (all.spotify) { all.spotify.refresh = enc(j.refresh_token); accountsWrite(all); } }
+  if (j.refresh_token) { const rt = await enc(j.refresh_token); const all = accountsRead(); if (all.spotify) { all.spotify.refresh = rt; accountsWrite(all); } }
   return spAccess.token;
 }
 async function spApi(p, { retry = true } = {}) {
@@ -8760,7 +9522,7 @@ ipcMain.handle('spotify-connect', async (_e, clientId) => {
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.refresh_token) throw new Error(`Spotify didn’t connect: ${j.error_description || j.error || r.status}. Check that the Redirect URI in your app is exactly ${spotify.REDIRECT}`);
   const all = accountsRead();
-  all.spotify = { clientId, refresh: enc(j.refresh_token) };
+  all.spotify = { clientId, refresh: await enc(j.refresh_token) };
   accountsWrite(all);
   spAccess = { token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
   spApiCache = null;
@@ -8896,12 +9658,21 @@ async function spTracks(url) {
   const web = () => spWeb().tracks || {};
   const key = ref.type === 'liked' ? 'liked' : `spotify:${ref.type}:${ref.id}`;
   if (ref.type === 'liked') {
-    if (acc.api) { try { return spRemember((await spPaged('me/tracks?limit=50', spotify.savedTracks, 10000)).items); } catch (e) { if (e.message === 'signed-out') throw e; console.warn('Spotify liked:', e.message); } }
-    if (acc.web.on && !spFresh(web().liked, 1800000)) await spRead('liked').catch(() => {});
+    // What went wrong on each way of reading them: said (and written to video-log.txt) when none worked.
+    const why = [];
+    if (acc.api) { try { return spRemember((await spPaged('me/tracks?limit=50', spotify.savedTracks, 10000)).items); } catch (e) { if (e.message === 'signed-out') throw e; why.push(`Web API: ${e.message}`); console.warn('Spotify liked:', e.message); } }
+    if (acc.web.on && !spFresh(web().liked, 1800000)) await spRead('liked').catch((e) => { why.push(`web player: ${e.message}`); });
     const got = (web().liked && web().liked.items) || [];
     // The page brought nothing (or not all of them): through the Web API with the web player's token.
     if (acc.web.on && (!got.length || (web().liked.total && got.length < web().liked.total))) {
-      try { const r = await spWebPaged('me/tracks?limit=50', spotify.savedTracks, 10000); if (r.items.length > got.length) return spRemember(r.items); } catch (e) { console.warn('Spotify liked (web player token):', e.message); }
+      try { const r = await spWebPaged('me/tracks?limit=50', spotify.savedTracks, 10000); if (r.items.length > got.length) return spRemember(r.items); } catch (e) { why.push(`web player's token: ${e.message}`); console.warn('Spotify liked (web player token):', e.message); }
+    }
+    if (!got.length) {
+      // Nothing: said why (Liked Songs are private: they need you signed in to Spotify in Nabbit).
+      if (!acc.web.on && !acc.api) throw new Error('Liked Songs need you signed in to Spotify in Nabbit: Spotify tab → Sign in.');
+      if (/signed-out/.test(why.join(' '))) throw new Error('Your Spotify sign-in has run out: sign in again on the Spotify tab.');
+      videoLog(`Spotify: Liked Songs couldn't be read\n${why.join('\n') || 'the web player showed none'}`);
+      throw new Error(`Spotify didn't send your Liked Songs${why.length ? ` (${why[why.length - 1]})` : ''}. Try Sync now on the Spotify tab.`);
     }
     return spRemember(got);
   }
@@ -9217,7 +9988,8 @@ ipcMain.handle('mu-source', async (_e, url) => {
 });
 
 ipcMain.handle('dl-info-cancel', () => {
-  if (infoChild) infoChild.kill();
+  const c = infoChildren.get('video'); // (the video downloader's own lookup only)
+  if (c) c.kill();
 });
 
 // ---------- Trimmer ----------
@@ -10026,6 +10798,13 @@ ipcMain.handle('cp-size', (_e, p) => { try { return fs.statSync(String(p)).size;
 // ---------- Converter presets ----------
 ipcMain.handle('conv-presets', () => presets.loadPresets(app.getPath('userData')));
 ipcMain.handle('conv-edit-presets', () => shell.openPath(presets.userPresetsFile(app.getPath('userData'))));
+// The preset editor (src/preset-editor.js): the list with what it needs to know, and saving it back.
+ipcMain.handle('conv-presets-edit', () => ({ list: presets.loadPresets(app.getPath('userData')), ...presets.editorInfo(), magick: isWin ? !!magick().exe() : false }));
+ipcMain.handle('conv-presets-save', (_e, list) => presets.savePresets(app.getPath('userData'), list));
+// Settings → Converter → ImageMagick.
+ipcMain.handle('magick-status', () => (isWin ? magick().status() : { installed: null, phase: 'idle', unsupported: true }));
+ipcMain.handle('magick-get', async () => { if (!isWin) throw new Error('ImageMagick is fetched on Windows only.'); await magick().ensure({ force: true }); return magick().status(); });
+ipcMain.handle('magick-remove', () => { if (isWin) { try { magick().remove(); } catch (e) { throw new Error(`Couldn't remove it (a conversion may be using it): ${e.message}`); } } return magick().status(); });
 ipcMain.handle('conv-reset-presets', () => {
   presets.resetPresets(app.getPath('userData'));
   return presets.loadPresets(app.getPath('userData'));
@@ -10034,6 +10813,7 @@ ipcMain.handle('conv-engine', () => ({
   ffmpeg: converterFfmpeg() === FFMPEG ? 'ffmpeg-static' : 'File Converter ffmpeg 8.0.1',
   ghostscript: !!ghostscript(),
   office: isWin,
+  magick: isWin ? magick().version() : null,
 }));
 
 // ---------- Media keys and the taskbar's play buttons ----------

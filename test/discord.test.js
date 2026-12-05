@@ -55,7 +55,7 @@ test('discord: your own file with no public cover shows your Nabbit big; paused,
   assert.equal(noAlbum.assets.large_text, 'Nabbit');
   const paused = D.activity({ ...song, playing: false, pausedAt: now - 60000 }, null, { mode: 'songs', now });
   assert.equal(paused.timestamps, undefined);
-  assert.equal(paused.state, 'Hollow Arcade (paused)');
+  assert.equal(paused.state, 'Hollow Arcade'); // (no "(paused)": it just stops, then goes after 5 minutes)
   assert.equal(D.activity({ ...song, playing: false, pausedAt: now - 6 * 60000 }, null, { mode: 'songs', now }), null);
   assert.equal(D.activity(song, null, { mode: 'off', now }), null);
 });

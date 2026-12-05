@@ -1292,15 +1292,19 @@
   // Your file and the video compared (once a song, kept): then the video follows the song part by part.
   // A video that doesn't match (a live version, a remix, another song): said once, with Next video.
   function alignYt(t) {
-    if (!yt || !yt.synced || t.stream || yt.map !== undefined || !window.api.libYtAlign) return;
+    if (!yt || !yt.synced || yt.map !== undefined || !window.api.libYtAlign) return;
+    // A streamed song: its file once it's downloaded (main.js waits for it).
+    const key = t.stream ? stream && current === t && stream.key : null;
+    if (t.stream && (!key || !window.api.streamYtAlign)) return; // (asked again when the song opens)
     const y = yt;
     y.map = null; // asked
-    window.api.libYtAlign(t.path, y.file).then((map) => {
+    const mine = t.stream ? 'the song' : 'your file';
+    (t.stream ? window.api.streamYtAlign(key, y.file) : window.api.libYtAlign(t.path, y.file)).then((map) => {
       if (yt !== y) return;
       y.map = map;
       drawWave(true);
-      if (!map.ok) toast(`This music video doesn't line up with your file (${Math.round(map.coverage * 100)} % matched): it plays time for time. Next video tries another.`);
-      else if (map.segs.length > 1 || Math.abs(map.segs[0].v0 - map.segs[0].a0) > 0.15) toast(`Music video lined up with your file${map.segs.length > 1 ? ` (${map.segs.length} parts)` : ''}`);
+      if (!map.ok) toast(`This music video doesn't line up with ${mine} (${Math.round(map.coverage * 100)} % matched): it plays time for time. Next video tries another.`);
+      else if (map.segs.length > 1 || Math.abs(map.segs[0].v0 - map.segs[0].a0) > 0.15) toast(`Music video lined up with ${mine}${map.segs.length > 1 ? ` (${map.segs.length} parts)` : ''}`);
       syncYt(true);
       paintVideo();
     }, () => { if (yt === y) y.map = { ok: false, segs: [], coverage: 0 }; });
@@ -1326,7 +1330,7 @@
         swapSource(t.path);
         ytv.src = fileUrl(r.file);
         ytv.addEventListener('loadedmetadata', () => syncYt(true), { once: true });
-        if (!t.stream) alignYt(t);
+        alignYt(t);
       } else {
         ytv.removeAttribute('src'); ytv.load();
         if (videoOn) swapSource(r.file);
@@ -1665,6 +1669,12 @@
     playsTimer = setTimeout(() => { try { localStorage.setItem(PLAYS, JSON.stringify(plays)); } catch { /* not kept */ } }, 500);
     document.dispatchEvent(new CustomEvent('nabbit-played'));
   }
+  // Songs moved (Settings → Downloads → Tidy up, or a download filed into Artist\\Album): their play counts follow.
+  if (window.api.onPathsMoved) window.api.onPathsMoved((pairs) => {
+    let n = 0;
+    for (const [a, b] of pairs || []) { if (plays[`p:${a}`]) { plays[`p:${b}`] = plays[`p:${a}`]; delete plays[`p:${a}`]; n++; } }
+    if (n) { try { localStorage.setItem(PLAYS, JSON.stringify(plays)); } catch { /* not kept */ } }
+  });
   function lfStart(t) { histFlush(); lf = { t, started: 0, played: 0, last: null, done: false, told: false }; }
   // ---------- Your listening history (Hopped {year}, hopped.js) ----------
   // Each song you listened to for 30 seconds or more (how long you listened, not how long it is), kept
@@ -2320,14 +2330,15 @@
     t.detailsIn = true;
     if (fresh0 || lyricsFor !== t) loadLyrics(t);
     loadLoop(t);
-    stream = { key: s.key, cachedNow: !!(s.cached || s.local), retried: fresh, replaced: s.replaced || false };
+    stream = { key: s.key, cachedNow: !!(s.cached || s.local), retried: fresh, replaced: s.replaced || false, quality: streamQuality(s.meta) };
     paintSwap();
+    if (yt && yt.forPath === vKey(t)) alignYt(t); // (its music video came first: lined up now)
     sbLoad(t, s.meta);
     // Played from someone's upload (not on YouTube Music): said once per song.
     if (s.replaced && s.replaced.fan && !t.fanTold) { t.fanTold = true; toast(`Not on YouTube Music: playing a fan upload from ${s.replaced.fan.from || 'YouTube'} (“${s.replaced.fan.title}”${s.replaced.fan.channel ? ` by ${s.replaced.fan.channel}` : ''})`); }
     if (dj.on) djGet(t);
     if (stream.cachedNow && !wave) loadWave(t);
-    setStreamState(s.local ? 'Local file' : s.cached ? 'Cached' : s.partial ? 'Downloading as it plays' : 'Streaming', s.local ? 'local' : s.cached ? 'cached' : 'stream');
+    setStreamState(s.cached ? 'Cached' : 'Streaming', s.local ? 'local' : s.cached ? 'cached' : 'stream');
     curSrc = s.src;
     audio.crossOrigin = 'anonymous'; // the stream server allows it, so the effects can read it
     if (window.PlayerFx && window.PlayerFx.pitch) window.PlayerFx.pitch(audio, null);
@@ -2357,12 +2368,21 @@
     }
   });
   let streamKind = '', stageTick = 0;
+  // A streamed song's quality, as the site sends it: "Opus · 130 kbps · 48 kHz".
+  function streamQuality(m) {
+    if (!m) return '';
+    const c = String(m.codec || '').toLowerCase();
+    const codec = /^opus/.test(c) ? 'Opus' : /^mp4a|aac/.test(c) ? 'AAC' : /mp3/.test(c) ? 'MP3' : /vorbis/.test(c) ? 'Vorbis' : /flac/.test(c) ? 'FLAC' : '';
+    const k = Number(m.abr) > 0 ? `${Math.round(m.abr)} kbps` : '';
+    const hz = Number(m.asr) > 0 ? `${+(m.asr / 1000).toFixed(1)} kHz` : '';
+    return [codec, k, hz].filter(Boolean).join(' · ');
+  }
   function setStreamState(text, kind) {
     streamKind = kind;
     if (kind !== 'loading') clearInterval(stageTick);
     if (kind === 'loading') coverBusy(true, text); else if (kind === 'error') coverBusy(false);
     let label = text, tip = { stream: 'Playing from the site; saving to the cache as it plays', cached: 'Saved on this PC: plays offline',
-      local: 'Downloaded to a temporary file before playing; deleted when the song changes' }[kind] || '';
+      local: 'Streamed: downloaded to a temporary file as it plays, deleted when the song changes' }[kind] || '';
     const fan = stream && stream.replaced && stream.replaced.fan;
     if (fan && ['stream', 'cached', 'local'].includes(kind)) {
       label = 'Fan upload';
@@ -2374,6 +2394,8 @@
         : stream.replaced.why === 'blocked' ? "SoundCloud won't play this track here (blocked in your country, private or removed), so this plays the same song from YouTube Music."
           : "SoundCloud's copy is DRM-protected, so this plays the same song from YouTube Music.";
     }
+    // Playing: what quality it is ("Streaming · Opus · 130 kbps · 48 kHz").
+    if (['stream', 'cached', 'local'].includes(kind) && stream && stream.quality) label = `${label} · ${stream.quality}`;
     $('lp-bar-state').textContent = label;
     $('lp-bar-state').title = tip;
     $('lp-bar-state').classList.toggle('err', kind === 'error');
@@ -2444,7 +2466,7 @@
     if (dj.on) for (const t of [current, queue[qi + 1]]) if (t && t.stream && streamKeyOf(t) === key) djGet(t);
     if (!stream || key !== stream.key) return;
     stream.cachedNow = true;
-    if (streamKind === 'stream') setStreamState(playDownload ? 'Local file' : 'Cached', playDownload ? 'local' : 'cached'); // (downloaded as it played: whole now)
+    if (streamKind === 'stream') setStreamState(playDownload ? 'Streaming' : 'Cached', playDownload ? 'local' : 'cached'); // (downloaded as it played: whole now)
     if (!wave && current) loadWave(current);
   });
   onMedia('waiting', () => { if (current && current.stream && streamKind === 'stream') $('lp-bar-state').textContent = 'Buffering'; });

@@ -16,10 +16,13 @@ const get = (name) => all.find((p) => p.name === name);
 const sep = path.sep;
 const IN = `${sep}videos${sep}clip.mov`;
 
-test('imports every File Converter preset except CD/DVD ripping, plus To Mov and the two To Midi', () => {
-  assert.strictEqual(all.length, 68);
+test('imports every File Converter preset except DVD ripping, plus To Mov, the two To Midi and CD to Wav', () => {
+  assert.strictEqual(all.length, 72);
   assert.ok(!all.some((p) => p.name.startsWith('Tempo - Pitch/')));
-  assert.ok(!all.some((p) => /Extract (CDA|DVD)/.test(p.name)));
+  assert.ok(!all.some((p) => /Extract DVD/.test(p.name)));
+  const cd = all.filter((p) => /^Extract CDA to /.test(p.name));
+  assert.deepStrictEqual(cd.map((p) => p.outputType).sort(), ['flac', 'mp3', 'ogg', 'wav']);
+  assert.ok(cd.every((p) => p.inputTypes.join() === 'cda' && p.outputFileNameTemplate === '(p:m)CDA Extraction\\(f)'));
 });
 
 test('To Mp4: libx264 with CRF 51-quality, AAC VBR and even-size scale', () => {

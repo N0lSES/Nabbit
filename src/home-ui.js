@@ -589,8 +589,8 @@
   // An album's (playlist's, mix's) songs and details: from the service's own list, else as the Music
   // Downloader reads it (a radio mix, a set that moved). → { list, meta }
   async function albumTracks(v, t) {
-    let list = [], meta = {};
-    try { list = await PROVIDERS[v].tracks(t); } catch { list = []; }
+    let list = [], meta = {}, why = '';
+    try { list = await PROVIDERS[v].tracks(t); } catch (e) { list = []; why = String((e && e.message) || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
     // (Not for Spotify: its links are read only as names, and each song would be looked up.)
     if ((!list || !list.length || !t.thumbnail || !t.artist) && t.url && !PROVIDERS[v].spotify) {
       try {
@@ -605,7 +605,7 @@
         } else if (r && r.kind === 'track' && (!list || !list.length)) list = [{ url: t.url, title: r.info.title, artist: r.info.artist || r.info.uploader, thumbnail: r.info.thumbnail, duration: r.info.duration }];
       } catch { /* what we have */ }
     }
-    return { list: list || [], meta };
+    return { list: list || [], meta, why };
   }
 
   // A Spotify list read again in the background (main.js shows what it read before first): its page,
@@ -630,7 +630,7 @@
     $('lp-pstats').textContent = '';
     home.textContent = '';
     home.append(backBar(v), h('p', { className: 'hm-note', textContent: `Opening ${t.title || 'the album'}…` }));
-    const { list, meta } = await albumTracks(v, t);
+    const { list, meta, why } = await albumTracks(v, t);
     if (my !== nav) return;
     const a = { ...meta, ...Object.fromEntries(Object.entries({ title: t.title, artist: t.artist || t.note, thumbnail: t.thumbnail, year: t.year, kind: t.kind }).filter(([, x]) => x)) };
     a.title = a.title || meta.title || 'Album';
@@ -668,7 +668,7 @@
     const f = t.focus;
     const focusAt = f ? list.findIndex((x) => (f.url && x.url === f.url)) : -1;
     const focusIdx = focusAt >= 0 || !f ? focusAt : list.findIndex((x) => normT(x.title) === normT(f.title));
-    if (!list.length) box.append(h('div', { className: 'hm-card' }, h('p', { textContent: `Couldn't read ${a.title}'s songs.` })));
+    if (!list.length) box.append(h('div', { className: 'hm-card' }, h('p', { textContent: why || `Couldn't read ${a.title}'s songs.` })));
     else {
       const ol = h('ol', { className: 'ap-songs hm-al-songs' });
       // A long playlist (thousands of songs): only the rows on screen are in the page (lazy-list.js).

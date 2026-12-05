@@ -554,6 +554,66 @@
     }
   },
   {
+    "name": "Extract CDA to Flac",
+    "outputType": "flac",
+    "inputTypes": [
+      "cda"
+    ],
+    "inputPostConversionAction": "None",
+    "outputFileNameTemplate": "(p:m)CDA Extraction\\(f)",
+    "settings": {
+      "AudioChannelCount": "0",
+      "EnableFFMPEGCustomCommand": "False",
+      "FFMPEGCustomCommand": ""
+    }
+  },
+  {
+    "name": "Extract CDA to Mp3",
+    "outputType": "mp3",
+    "inputTypes": [
+      "cda"
+    ],
+    "inputPostConversionAction": "None",
+    "outputFileNameTemplate": "(p:m)CDA Extraction\\(f)",
+    "settings": {
+      "AudioEncodingMode": "Mp3VBR",
+      "AudioBitrate": "225",
+      "AudioChannelCount": "0",
+      "EnableFFMPEGCustomCommand": "False",
+      "FFMPEGCustomCommand": ""
+    }
+  },
+  {
+    "name": "Extract CDA to Ogg",
+    "outputType": "ogg",
+    "inputTypes": [
+      "cda"
+    ],
+    "inputPostConversionAction": "None",
+    "outputFileNameTemplate": "(p:m)CDA Extraction\\(f)",
+    "settings": {
+      "AudioBitrate": "192",
+      "AudioChannelCount": "0",
+      "EnableFFMPEGCustomCommand": "False",
+      "FFMPEGCustomCommand": ""
+    }
+  },
+  {
+    "name": "Extract CDA to Wav",
+    "outputType": "wav",
+    "inputTypes": [
+      "cda"
+    ],
+    "inputPostConversionAction": "None",
+    "outputFileNameTemplate": "(p:m)CDA Extraction\\(f)",
+    "settings": {
+      "AudioEncodingMode": "Wav16",
+      "AudioChannelCount": "0",
+      "EnableFFMPEGCustomCommand": "False",
+      "FFMPEGCustomCommand": ""
+    }
+  },
+  {
     "name": "To Midi",
     "outputType": "mid",
     "inputTypes": [
