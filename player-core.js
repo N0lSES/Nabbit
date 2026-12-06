@@ -62,7 +62,9 @@
   }
   function rename(pl, name, now = Date.now()) { return { ...pl, name: cleanName(name), changed: now }; }
   /** Your own cover set (stamp: when) or taken off (''). */
-  function setCover(pl, stamp, now = Date.now()) { const o = { ...pl, changed: now }; if (stamp) o.cover = String(stamp); else delete o.cover; return o; }
+  // from: the picture's web address when it's the album's / playlist's own (Add to Nabbit), so a new one
+  // there replaces it; a picture you chose (or none) has no from, and stays yours.
+  function setCover(pl, stamp, now = Date.now(), from = null) { const o = { ...pl, changed: now }; if (stamp) o.cover = String(stamp); else delete o.cover; if (stamp && from) o.coverFrom = String(from); else delete o.coverFrom; return o; }
   /** A playlist with its own effects (fx: PlayerFx.snapshot()), or none (null). */
   function setFx(pl, fx, now = Date.now()) { const o = { ...pl, changed: now }; if (fx && typeof fx === 'object') o.fx = fx; else delete o.fx; return o; }
   /** Checks a stored list: drops broken entries, keeps the first of any repeated id. */
@@ -74,8 +76,11 @@
         const out = { id: p.id, name: cleanName(p.name), items, songs: songsFor(items, p.songs), created: Number(p.created) || 0, changed: Number(p.changed) || 0 };
         // Your own cover (main.js keeps the picture in userData\playlist-covers): when it was set.
         if (/^[\w-]{1,40}$/.test(String(p.cover || ''))) out.cover = String(p.cover);
+        if (out.cover && typeof p.coverFrom === 'string' && /^(https:\/\/|data:image\/)/.test(p.coverFrom) && p.coverFrom.length <= 4096) out.coverFrom = p.coverFrom;
         // Made by an import (Google Takeout): importing again adds to it rather than making another.
         if (p.imported === true) out.imported = true;
+        // Added from an album or playlist page (Add to Nabbit): where it came from, so the page shows it's in.
+        if (typeof p.source === 'string' && /^https:\/\/|^nabbit-server:\/\//.test(p.source) && p.source.length <= 2000) out.source = p.source;
         // Its own effects (the player's Effects, while it plays: src/player-fx.js checks them).
         if (p.fx && typeof p.fx === 'object' && !Array.isArray(p.fx) && JSON.stringify(p.fx).length < 20000) out.fx = p.fx;
         return out;

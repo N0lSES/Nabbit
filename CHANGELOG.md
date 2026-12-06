@@ -2,6 +2,39 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.5.0
+
+Nabbit gets its own Tailscale, your own account, and SoundCloud that works both ways. Plus a cleaner Player.
+
+### 🔗 Remote access and better share links
+- **Nabbit's own Tailscale:** turn on Settings → Remote access and sign in once in your browser. Share links then work without the Tailscale app
+- **Big videos play in Discord:** Discord's quick check gets a small copy sized to your upload, and its player gets the original (or a 75 MB copy of anything over 80 MB), so long videos embed and still look sharp
+- **Your own control server:** point Remote access at a Headscale server if you'd rather not use Tailscale's
+
+### 👤 Your Nabbit account
+- **One username and password** for Nabbit on this PC, and your Soulseek login too. A new name becomes a Soulseek account the first time it signs in
+- **Connect your stuff:** one click each for Remote access, YouTube Music, SoundCloud and Spotify
+- **Change your password** (on Soulseek too) and an optional **lock** that asks for it when Nabbit starts (Settings → Account)
+
+### ☁️ SoundCloud, both ways
+- **Like, repost and comment** from Nabbit, done through the browser extension on soundcloud.com. Needs extension 0.9.0
+- **Your SoundCloud likes are in Loved,** and songs you unlike there leave it. ♥ in Nabbit likes them on SoundCloud
+- **Waveforms in the Feed,** with timed comments along them as the song plays. Click to play from any point
+- **Your whole Library:** all of your likes, playlists, albums, history and who you follow, not just the first page
+
+### 📋 Playlists
+- **Add to Nabbit:** keep any album or playlist from YouTube Music, SoundCloud, Spotify or your server as one of your playlists, cover included. Its cover stays in step with the original
+- **Playlist manager** (Manage, next to New): every playlist of yours on every platform, to add or update in one go
+- **Streamed playlist** in the Playlist Converter: a playlist that streams every song, without using your files
+- **Play on hover,** and the title, artist and album in each row are links
+
+### 🎛️ A cleaner Player
+- **One search bar on top** (Ctrl+K) searches your library, YouTube Music, SoundCloud and more, or takes a pasted link
+- **Now playing / Lyrics / Up next** tabs in the right panel, with the speed slider under them. Lyrics fill the panel, and Up next shows more as you scroll
+- **Every song list looks the same:** right-aligned numbers, the same rows and covers, and a play button on hover
+- **Cover pictures:** the ◂ ▸ arrows for a song's other pictures show when you click the cover
+- **The original look** carried through to the newer parts: menus, search, editors and dialogs
+
 ## 0.4.0
 
 A big one: your music folder sorts itself, the converter is all there (and then some), and the Video Downloader is a search bar now.

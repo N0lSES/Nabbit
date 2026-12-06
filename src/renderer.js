@@ -1212,7 +1212,7 @@ function playButton(onPlay, label, num = null, warmUrl = null) {
   b.className = num != null ? 'play-btn play-num' : 'play-btn';
   b.title = label;
   b.setAttribute('aria-label', label);
-  b.innerHTML = (num != null ? `<span class="num">${String(num).padStart(2, '0')}</span>` : '') + PLAY_SVG;
+  b.innerHTML = (num != null ? `<span class="num">${String(num)}</span>` : '') + PLAY_SVG;
   b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); onPlay(); });
   b.addEventListener('keydown', (e) => e.stopPropagation());
   // Look the song up while the pointer rests on ▶, so it starts quicker.

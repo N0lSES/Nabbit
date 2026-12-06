@@ -33,7 +33,7 @@
     if (document.activeElement !== $('sh-hours')) $('sh-hours').value = String(st.hours);
     $('sh-embed').checked = st.embedOn;
     if (document.activeElement !== $('sh-style')) $('sh-style').value = st.style || 'clean';
-    $('sh-embed-info').textContent = `Videos over ${Math.round(st.embedTarget / 1e6)} MB get one${st.upBps ? ` (your upload reached Discord at ${(st.upBps / 1e6).toFixed(1)} MB/s)` : ' (sized to your upload once Discord has fetched a big video)'}.`;
+    $('sh-embed-info').textContent = `Videos over ${Math.round(st.embedTarget / 1e6)} MB get a quick copy for Discord's check${st.upBps ? ` (your upload reaches Discord at about ${(st.upBps / 1e6).toFixed(1)} MB/s on a slow moment)` : ' (sized to your upload once Discord has fetched a big video)'}, and videos over 80 MB a 75 MB copy for its player. Everyone else gets the original.`;
     const ul = $('sh-list');
     ul.textContent = '';
     for (const x of st.list) {
@@ -105,7 +105,7 @@
         : 'Link made: Copy link works once sharing has started (Settings → Share links).');
   }
   // Making an MP4 copy for Discord: a running note.
-  const KIND = { remux: 'Repackaging as MP4', audio: 'Converting the sound for Discord', encode: 'Converting to MP4 for Discord', embed: "Making a lighter copy for Discord's player" };
+  const KIND = { remux: 'Repackaging as MP4', audio: 'Converting the sound for Discord', encode: 'Converting to MP4 for Discord', embed: "Making a quick copy for Discord's check", player: "Making a copy Discord's player can hold (75 MB)" };
   if (window.api.onShareProgress) window.api.onShareProgress((p) => { if (p.pct < 100) say(`${KIND[p.kind] || 'Getting it ready'}… ${p.pct}% · ${p.name}`, true); });
   // Drop a video on the Share links section.
   const grp = $('sh-group');

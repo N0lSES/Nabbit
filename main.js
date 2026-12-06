@@ -47,6 +47,7 @@ const compressor = require('./compressor');
 const mastering = require('./mastering');
 const libCore = require('./library');
 const slskLib = require('./slsk');
+const acctLib = require('./account');
 const slskSearch = require('./slsk-search');
 const slskInputs = require('./slsk-inputs');
 const Formats = require('./downloader/formats');
@@ -868,6 +869,8 @@ function startBridge() {
     session: (req) => takeSession(req),
     // The newest extension out (Firefox Add-ons), so an older one can say so and update itself.
     extLatest: () => extLatestNow(),
+    // Your SoundCloud likes, reposts and comments, done in your browser (src/sc-sync.js).
+    scJobs,
     download: ({ url, mode, options, title }) => startJob('quick', { url, mode, options },
       `${mode === 'music' ? 'Music' : 'Video'} · ${title || url}`, { fromBrowser: true }),
     open: ({ url, mode }) => {
@@ -3739,6 +3742,114 @@ ipcMain.handle('wave-peaks-stream', async (_e, key) => {
   if (!f) return null; // not whole yet: asked again once it's cached
   return wavePeaks(f, `stream|${key}`);
 });
+// ---------- Remote access: Nabbit's own Tailscale connection (net-helper/ → bin\nabbit-net.exe) ----------
+// Tailscale inside Nabbit (Settings → Remote access): its own device on your tailnet, signed in once in
+// your browser, with no Tailscale app needed. Share links go through it when it's on (Funnel); the
+// Tailscale app's CLI is still used when the helper isn't there. Protocol: net-helper/main.go.
+const netHelperPath = () => bundled('bin', 'nabbit-net.exe') || [path.join(__dirname, 'bin', process.platform === 'win32' ? 'nabbit-net.exe' : 'nabbit-net')].find((p) => isFile(p)) || null;
+const tsNet = { child: null, state: 'off', dns: '', name: '', login: '', error: '', ips: [], buf: '', serves: new Map(), opened: '' };
+function netStatus() {
+  const st = readSettings();
+  return { have: !!netHelperPath(), on: !!st.netOn, control: st.netControl || '', state: tsNet.state, dns: tsNet.dns, name: tsNet.name, login: tsNet.login, error: tsNet.error, ips: tsNet.ips };
+}
+function netNotify() { send('net-status', netStatus()); }
+const netName = () => `nabbit-${String(require('os').hostname() || 'pc').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'pc'}`;
+function netSend(o) { if (tsNet.child && tsNet.child.stdin.writable) tsNet.child.stdin.write(`${JSON.stringify(o)}\n`); }
+function netStart() {
+  if (tsNet.child) return true;
+  const exe = netHelperPath();
+  if (!exe) { Object.assign(tsNet, { state: 'missing', error: '' }); netNotify(); return false; }
+  const st = readSettings();
+  const args = ['--dir', path.join(app.getPath('userData'), 'tailscale'), '--hostname', netName()];
+  if (st.netControl && /^https?:\/\/\S+$/i.test(st.netControl)) args.push('--control', st.netControl);
+  const child = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  Object.assign(tsNet, { child, state: 'starting', error: '', login: '', buf: '' });
+  netNotify();
+  child.stdout.on('data', (d) => {
+    tsNet.buf += String(d);
+    let i;
+    while ((i = tsNet.buf.indexOf('\n')) >= 0) {
+      const line = tsNet.buf.slice(0, i).trim();
+      tsNet.buf = tsNet.buf.slice(i + 1);
+      if (!line) continue;
+      let m;
+      try { m = JSON.parse(line); } catch { continue; }
+      netEvent(m);
+    }
+  });
+  child.stderr.on('data', (d) => { const t = String(d).trim(); if (t) console.warn('nabbit-net:', t.slice(0, 400)); });
+  child.on('error', (e) => { if (tsNet.child === child) { tsNet.child = null; Object.assign(tsNet, { state: 'error', error: e.message }); netNotify(); } });
+  child.on('close', (code) => {
+    if (tsNet.child !== child) return;
+    tsNet.child = null;
+    for (const w of tsNet.serves.values()) w.reject(new Error('Remote access stopped.'));
+    tsNet.serves.clear();
+    if (tsNet.state !== 'off') Object.assign(tsNet, { state: 'error', error: tsNet.error || `It stopped (${code}).` });
+    netNotify();
+    if (share.via === 'net') setShare({ state: 'error', error: 'Remote access stopped.', via: '' });
+  });
+  return true;
+}
+function netEvent(m) {
+  if (m.type === 'log') { if (m.text) console.log('nabbit-net:', String(m.text).slice(0, 300)); return; }
+  if (m.type === 'state') {
+    const was = tsNet.state;
+    Object.assign(tsNet, { state: String(m.state || 'starting'), dns: m.dns || '', name: m.name || '', ips: Array.isArray(m.ips) ? m.ips : [], login: m.login || '', error: m.error || '' });
+    // Asked to sign in (you turned it on): its page in your browser, once per link.
+    if (tsNet.login && tsNet.state === 'NeedsLogin' && tsNet.opened !== tsNet.login && tsNet.wantLogin) { tsNet.opened = tsNet.login; tsNet.wantLogin = false; shell.openExternal(tsNet.login); }
+    netNotify();
+    // Just connected: share links come up through it when they're on.
+    // (Also when they were on through the Tailscale app: Nabbit's own connection is used from then on.)
+    if (tsNet.state === 'Running' && was !== 'Running' && readSettings().shareOn && share.via !== 'net') { shareStop(true); shareStart(); }
+    return;
+  }
+  if (m.type === 'serve') {
+    const w = tsNet.serves.get(m.id);
+    if (!w) return;
+    tsNet.serves.delete(m.id);
+    if (m.ok) w.resolve({ url: m.url || '' }); else w.reject(Object.assign(new Error(m.error || 'Couldn\'t serve.'), { enable: m.enable || '' }));
+  }
+}
+function netStop() {
+  const c = tsNet.child;
+  tsNet.child = null;
+  Object.assign(tsNet, { state: 'off', login: '', error: '' });
+  if (c) { try { c.stdin.write('{"cmd":"quit"}\n'); } catch { /* gone */ } setTimeout(() => { try { c.kill(); } catch { /* gone */ } }, 3000); }
+  netNotify();
+}
+// Serve one of Nabbit's own servers (127.0.0.1:port) at path, to your devices (and the internet: funnel).
+function netServe(id, pathName, port, funnel) {
+  return new Promise((resolve, reject) => {
+    if (!tsNet.child) { reject(new Error('Remote access is off.')); return; }
+    const t = setTimeout(() => { if (tsNet.serves.get(id)) { tsNet.serves.delete(id); reject(new Error("Remote access didn't answer.")); } }, 30000);
+    tsNet.serves.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
+    netSend({ cmd: 'serve', id, path: pathName, port, funnel: !!funnel });
+  });
+}
+const netReady = () => !!(tsNet.child && tsNet.state === 'Running' && tsNet.dns);
+app.whenReady().then(() => { if (readSettings().netOn && netHelperPath()) netStart(); });
+app.on('will-quit', () => { if (tsNet.child) { try { tsNet.child.stdin.write('{"cmd":"quit"}\n'); } catch { /* gone */ } } });
+ipcMain.handle('net-status', () => netStatus());
+ipcMain.handle('net-set', (_e, o = {}) => {
+  if (o.control !== undefined) {
+    const c = String(o.control || '').trim();
+    writeSettings({ netControl: /^https?:\/\/\S+$/i.test(c) ? c : '' });
+    if (tsNet.child) { netStop(); if (readSettings().netOn) netStart(); }
+  }
+  if (o.on !== undefined) {
+    writeSettings({ netOn: !!o.on });
+    if (o.on) { tsNet.wantLogin = true; netStart(); } else { netStop(); if (share.via === 'net') { shareStop(true); if (readSettings().shareOn) shareStart(); } }
+  }
+  return netStatus();
+});
+// Sign in: its page in your browser (asked for if there's no link yet).
+ipcMain.handle('net-login', () => {
+  if (!tsNet.child) { writeSettings({ netOn: true }); tsNet.wantLogin = true; netStart(); return netStatus(); }
+  if (tsNet.login) { tsNet.opened = tsNet.login; shell.openExternal(tsNet.login); } else { tsNet.wantLogin = true; netSend({ cmd: 'login' }); }
+  return netStatus();
+});
+ipcMain.handle('net-logout', () => { netSend({ cmd: 'logout' }); tsNet.dns = ''; netNotify(); return netStatus(); });
+
 // ---------- Share links (Tailscale Funnel) ----------
 // Your videos at an https address while Nabbit is open, through Tailscale Funnel (your IP stays
 // hidden: viewers reach Tailscale's servers). A small server on 127.0.0.1 serves only the links in
@@ -4197,9 +4308,12 @@ function shareServer() {
         // Discord's whole-file downloads show how fast your upload reaches it: kept (averaged) to size
         // the lighter copies.
         // A download Discord gave up on counts too: what got through in that time is the speed.
-        if (shareLib.isDiscordBot(req.headers['user-agent']) && /\/video\./.test(req.url) && ((res.writableFinished && bytes > 2e6 && ms > 200) || (!res.writableFinished && bytes > 5e5 && ms > 1000))) {
-          const bps = bytes / (ms / 1000), old = Number(readSettings().shareUpBps) || 0;
-          writeSettings({ shareUpBps: Math.round(old ? old * 0.5 + bps * 0.5 : bps) });
+        // (The clean link's /v/<token>.mp4 counts too.) Kept as the last few; the copies are sized from
+        // the slow end of them (shareLib.slowSpeed), as the speed swings a lot through the Funnel.
+        if (shareLib.isDiscordBot(req.headers['user-agent']) && /\/v\/[A-Za-z0-9_-]+(?:\/video)?\.[a-z0-9]+(?:\?|$)/.test(req.url) && ((res.writableFinished && bytes > 2e6 && ms > 200) || (!res.writableFinished && bytes > 5e5 && ms > 1000))) {
+          const bps = bytes / (ms / 1000);
+          const samples = [...(readSettings().shareUpSamples || []), Math.round(bps)].slice(-8);
+          writeSettings({ shareUpSamples: samples, shareUpBps: shareLib.slowSpeed(samples) });
           shareNotify();
         }
       });
@@ -4211,8 +4325,23 @@ function shareServer() {
 }
 function setShare(patch) { Object.assign(share, patch); shareNotify(); }
 async function shareStart() {
-  if (share.child || share.state === 'starting') return;
+  if (share.child || share.via || share.state === 'starting') return;
   setShare({ state: 'starting', error: '', enableUrl: '' });
+  // Nabbit's own Tailscale (Remote access), when it's connected: no Tailscale app needed.
+  if (netReady()) {
+    let port;
+    try { port = await shareServer(); } catch (e) { return setShare({ state: 'error', error: `Couldn't start the share server: ${e.message}` }); }
+    try {
+      await netServe('share', SHARE_MOUNT, port, true);
+      share.host = tsNet.dns;
+      return setShare({ state: 'on', via: 'net', enableUrl: '' });
+    } catch (e) {
+      if (e.enable) return setShare({ state: 'needs-enable', enableUrl: e.enable, error: e.message, via: '' });
+      return setShare({ state: 'error', error: e.message, via: '' });
+    }
+  }
+  // Turned on but still signing in / connecting: it comes up when that's done (netEvent).
+  if (readSettings().netOn && tsNet.child && netHelperPath()) return setShare({ state: tsNet.state === 'NeedsLogin' ? 'signed-out' : 'starting' });
   let st;
   try { st = shareLib.tailscaleState(await tsRun(['status', '--json'])); }
   catch (e) {
@@ -4250,6 +4379,8 @@ function shareStop() {
   const c = share.child;
   share.child = null;
   if (c) { try { c.kill(); } catch { /* gone */ } }
+  if (share.via === 'net') netSend({ cmd: 'unserve', id: 'share' });
+  share.via = '';
   setShare({ state: 'off', enableUrl: '', error: '' });
 }
 app.whenReady().then(() => {
@@ -4305,6 +4436,7 @@ function shareDropFiles(before, after) {
     if (keep.has(x.token)) continue;
     if (x.fixed) fs.rm(path.join(shareFilesDir(), `${x.token}.mp4`), { force: true }, () => {});
     if (x.embed) fs.rm(path.join(shareFilesDir(), `${x.token}.embed.mp4`), { force: true }, () => {});
+    if (x.player) fs.rm(path.join(shareFilesDir(), `${x.token}.player.mp4`), { force: true }, () => {});
     fs.rm(path.join(app.getPath('userData'), 'share-thumbs', `${x.token}.jpg`), { force: true }, () => {});
   }
 }
@@ -4387,8 +4519,21 @@ async function shareCreate(file, hours) {
     } catch (err) { embedNote = `failed: ${err.message}`; }
     say(100);
   }
+  // Over what Discord's media proxy can cache (about 100 MB, so 80): a copy for the player in Discord
+  // (75 MB, good quality), else it shows the player and then won't play.
+  let player = '';
+  if (kind !== 'skip' && readSettings().shareEmbed !== false && servedSize > shareLib.PROXY_LIMIT && info.duration > 0) {
+    const say = (pct) => { if (win && !win.isDestroyed()) win.webContents.send('share-progress', { name, pct: Math.min(99, pct), kind: 'player' }); };
+    say(0);
+    try {
+      const e = await shareEmbedCopy(served, path.join(shareFilesDir(), `${token}.player.mp4`), info.duration, info.height || 1080, shareLib.PLAYER_TARGET, say);
+      if (e.file) player = e.file;
+    } catch { /* Discord gets the lighter copy to play */ }
+    say(100);
+  }
   const r = shareLib.create(shareList(), served, { token, hours: h, width: info.width || 0, height: info.height || 0, duration: info.duration || 0, source: served === file ? '' : file });
   if (embed) r.share.embed = embed;
+  if (player) r.share.player = player;
   shares = r.list;
   shareSave();
   shareThumb(r.share).catch(() => {});
@@ -5438,6 +5583,27 @@ async function plCoverFrom(id, src) {
   fs.writeFileSync(out, sq.toJPEG(90));
   return `c${Date.now().toString(36)}`;
 }
+// An album's / playlist's own picture (a web address, or a data: one) as a playlist's cover (Add to
+// Nabbit). → its stamp, or null.
+ipcMain.handle('pl-cover-url', async (_e, id, url) => {
+  if (!plCoverFile(id) || typeof url !== 'string') return null;
+  let buf = null, ext = 'jpg';
+  try {
+    const m = /^data:image\/(png|jpe?g|webp|gif);base64,([A-Za-z0-9+/=]+)$/i.exec(url);
+    if (m) { buf = Buffer.from(m[2], 'base64'); ext = m[1].toLowerCase().replace('jpeg', 'jpg'); }
+    else if (/^https:\/\//i.test(url) && url.length < 4096) {
+      const r = await net.fetch(url, { signal: AbortSignal.timeout(20000) });
+      if (!r.ok) return null;
+      const type = String(r.headers.get('content-type') || '');
+      if (!/^image\//i.test(type)) return null;
+      ext = /png/i.test(type) ? 'png' : /webp/i.test(type) ? 'webp' : /gif/i.test(type) ? 'gif' : 'jpg';
+      buf = Buffer.from(await r.arrayBuffer());
+    }
+  } catch { return null; }
+  if (!buf || !buf.length || buf.length > 15 * 1024 * 1024) return null;
+  const tmp = path.join(app.getPath('temp'), `nabbit-plcover-${id}.${ext}`);
+  try { fs.writeFileSync(tmp, buf); return await plCoverFrom(id, tmp); } catch { return null; } finally { fs.rm(tmp, { force: true }, () => {}); }
+});
 // Choose a picture → its stamp (the renderer saves it on the playlist), or null.
 ipcMain.handle('pl-cover-pick', async (_e, id) => {
   if (!plCoverFile(id)) return null;
@@ -5652,6 +5818,89 @@ ipcMain.handle('slsk-account', async (_e, a = {}) => {
     throw e;
   }
 });
+// ---------- Your Nabbit account (account.js) ----------
+// A username and password on this PC, made once: your Soulseek login too (Soulseek makes the account the
+// first time a new name logs in), and the list of what's connected. An optional lock asks for the
+// password when Nabbit starts.
+const acctFile = () => path.join(app.getPath('userData'), 'nabbit-account.json');
+function acctRead() { try { return acctLib.normalize(JSON.parse(fs.readFileSync(acctFile(), 'utf8'))); } catch { return null; } }
+function acctWrite(a) { fs.writeFileSync(acctFile(), JSON.stringify(a, null, 2)); }
+let acctUnlocked = false, acctFails = 0, acctWaitUntil = 0;
+async function acctSoulseek(user, pass) {
+  // Signs in to Soulseek with these (saved as Nabbit's Soulseek login when it works).
+  const s = readSettings();
+  const was = { slskUser: s.slskUser, slskPass: s.slskPass };
+  writeSettings({ slskUser: user, slskPass: await enc(pass) });
+  slskReset();
+  try { await slskConnect(); return { ok: true }; } catch (e) {
+    slskReset();
+    const out = acctLib.soulseekOutcome(e);
+    // Not taken, just not reachable now: kept (it logs in later). Taken / refused: put back as it was.
+    if (!out.offline) { writeSettings(was); if (was.slskUser && was.slskPass) slskConnect().catch(() => slskReset()); }
+    return out;
+  }
+}
+ipcMain.handle('account-get', () => {
+  const a = acctRead();
+  const s = readSettings();
+  return {
+    exists: !!a, user: a ? a.user : null, lock: !!(a && a.lock), locked: !!(a && a.lock && a.pass && !acctUnlocked),
+    skipped: s.acctSkipped === true,
+    slsk: { user: s.slskUser || null, online: !!(slsk && slsk.loggedIn), same: !!(a && s.slskUser && s.slskUser === (a.slskUser || a.user)) },
+  };
+});
+// Make the account. soulseekUser: a different name just for Soulseek (when yours is taken there).
+ipcMain.handle('account-create', async (_e, o = {}) => {
+  const u = acctLib.cleanUser(o.user);
+  if (u.error) return { error: u.error };
+  const bad = acctLib.checkPass(o.pass);
+  if (bad) return { error: bad };
+  let slskUser = u.user;
+  if (o.soulseekUser) { const su = acctLib.cleanUser(o.soulseekUser); if (su.error) return { error: su.error }; slskUser = su.user; }
+  const sl = o.skipSoulseek ? { ok: false, skipped: true } : await acctSoulseek(slskUser, String(o.pass));
+  if (sl.taken || sl.bad) return { soulseek: sl };
+  const a = { user: u.user, created: Date.now(), lock: false, pass: await new Promise((res) => setImmediate(() => res(acctLib.hashPass(String(o.pass))))), ...(slskUser !== u.user ? { slskUser } : {}) };
+  acctWrite(a);
+  acctUnlocked = true;
+  writeSettings({ acctSkipped: false });
+  send('slsk-status', { online: !!(slsk && slsk.loggedIn) });
+  return { ok: true, soulseek: sl };
+});
+ipcMain.handle('account-skip', () => { writeSettings({ acctSkipped: true }); return true; });
+ipcMain.handle('account-lock', (_e, on) => { const a = acctRead(); if (!a) return false; a.lock = !!on; acctWrite(a); acctUnlocked = true; return a.lock; });
+ipcMain.handle('account-unlock', async (_e, pass) => {
+  const a = acctRead();
+  if (!a || !a.lock) { acctUnlocked = true; return { ok: true }; }
+  if (Date.now() < acctWaitUntil) return { wait: Math.ceil((acctWaitUntil - Date.now()) / 1000) };
+  if (acctLib.verifyPass(pass, a.pass)) { acctUnlocked = true; acctFails = 0; return { ok: true }; }
+  acctFails++;
+  const d = acctLib.lockDelay(acctFails);
+  acctWaitUntil = Date.now() + d;
+  return { wrong: true, wait: Math.ceil(d / 1000) };
+});
+// A new password (the old one asked for only while the lock is on). Soulseek's too, when it's the same login.
+ipcMain.handle('account-password', async (_e, o = {}) => {
+  const a = acctRead();
+  if (!a) return { error: 'No account yet.' };
+  if (a.lock && !acctLib.verifyPass(o.old, a.pass)) return { error: "That's not your current password." };
+  const bad = acctLib.checkPass(o.pass);
+  if (bad) return { error: bad };
+  const s = readSettings();
+  let soulseek = null;
+  if (s.slskUser && s.slskUser === (a.slskUser || a.user)) {
+    try {
+      await slskConnect();
+      await slsk.changePassword(String(o.pass));
+      writeSettings({ slskPass: await enc(String(o.pass)) });
+      soulseek = { ok: true };
+    } catch (e) { soulseek = { error: e.message }; }
+  }
+  a.pass = acctLib.hashPass(String(o.pass));
+  acctWrite(a);
+  return { ok: true, soulseek };
+});
+// Start over: the account goes (your sign-ins to each service stay as they are).
+ipcMain.handle('account-reset', () => { try { fs.rmSync(acctFile(), { force: true }); } catch { /* gone */ } acctUnlocked = false; writeSettings({ acctSkipped: false }); return true; });
 ipcMain.handle('slsk-status', () => ({ configured: !!(readSettings().slskUser && readSettings().slskPass), online: !!(slsk && slsk.loggedIn), port: slsk && slsk.port }));
 // Searches. One search is a session: the query (or a song / album's details), then fallback queries while
 // too little matches (see slsk-search.js), with every answer collected, filtered, ranked and grouped, and
@@ -6962,6 +7211,198 @@ ipcMain.handle('sc-home', async () => {
   ]);
   return { account: scAccountInfo(), ...soundcloud.parseHome({ selections, stream, history, likes, library, followings }) };
 });
+// A SoundCloud track's waveform: its heights (0..1) in `bins` bars, from the JSON beside the picture its
+// waveform_url names (wave.sndcdn.com/…_m.png → …_m.json). Kept for the session.
+const scWaves = new Map();
+ipcMain.handle('sc-wave', async (_e, url, bins = 160) => {
+  if (typeof url !== 'string' || !/^https:\/\/(wave|wavis)\.sndcdn\.com\/[\w./-]+$/.test(url)) return null;
+  const n = Math.max(20, Math.min(600, Number(bins) || 160));
+  const src = url.replace(/\.png$/, '.json');
+  const k = `${src}|${n}`;
+  if (!scWaves.has(k)) {
+    scWaves.set(k, (async () => {
+      const r = await net.fetch(src, { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      const all = Array.isArray(j.samples) ? j.samples.map(Number).filter(Number.isFinite) : [];
+      if (!all.length) return null;
+      const top = Number(j.height) > 0 ? Number(j.height) : Math.max(...all) || 1;
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const a = Math.floor((i * all.length) / n), b = Math.max(a + 1, Math.floor(((i + 1) * all.length) / n));
+        let m = 0; for (let x = a; x < b && x < all.length; x++) m = Math.max(m, all[x]);
+        out.push(Math.round(Math.min(1, m / top) * 1000) / 1000);
+      }
+      return out;
+    })().catch(() => { scWaves.delete(k); return null; }));
+    if (scWaves.size > 400) scWaves.delete(scWaves.keys().next().value);
+  }
+  return scWaves.get(k);
+});
+// A SoundCloud song's timed comments (the ones left at a moment of it), for its waveform in the feed.
+// → [{ at (s), author, avatar, text }], up to 200, kept for 10 minutes.
+const scWaveNotes = new Map();
+ipcMain.handle('sc-wave-comments', async (_e, trackId) => {
+  const id = Number(trackId);
+  if (!Number.isInteger(id) || id <= 0) return [];
+  const hit = scWaveNotes.get(id);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.out;
+  const json = await soundcloudJson((cid) => soundcloud.commentsUrl(id, cid, 200)).catch(() => null);
+  const out = json ? soundcloud.parseComments(json).comments.filter((c) => c.at != null && c.at >= 0)
+    .map((c) => ({ at: c.at, author: c.author, avatar: c.avatar, text: c.text.slice(0, 300) })) : [];
+  if (json) scWaveNotes.set(id, { at: Date.now(), out });
+  if (scWaveNotes.size > 200) scWaveNotes.delete(scWaveNotes.keys().next().value);
+  return out;
+});
+// ---------- Your SoundCloud likes, reposts and comments, from Nabbit (src/sc-sync.js) ----------
+// Through your sign-in, like the website does. A song: { id } or { url } (its id looked up).
+// What happened with your likes, reposts and comments: userData\\soundcloud-log.txt (the newest 128 KB).
+function scLog(line) {
+  try {
+    const f = path.join(app.getPath('userData'), 'soundcloud-log.txt');
+    fs.appendFileSync(f, `${new Date().toISOString()} ${String(line).replace(/OAuth \S+/g, 'OAuth …')}\n`);
+    const st = fs.statSync(f);
+    if (st.size > 256 * 1024) fs.writeFileSync(f, fs.readFileSync(f, 'utf8').slice(-128 * 1024));
+  } catch { /* not written */ }
+}
+ipcMain.on('sc-log', (_e, line) => scLog(`[app] ${String(line).slice(0, 500)}`));
+// Sent by the Nabbit browser extension, on soundcloud.com in your browser, where you're signed in:
+// SoundCloud's bot check turns away requests that don't come from a real visit to the site. Each one is
+// an action you pressed (like, unlike, repost, take back, comment), on one track; the extension asks
+// for them (it checks every few seconds), does them there and says how each went (bridge.js).
+const SC_EXT_MIN = '0.9.0';
+const scJobQ = new Map(); // id → { job, taken, resolve, reject, timer }
+const scJobs = {
+  count: () => [...scJobQ.values()].filter((j) => !j.taken).length,
+  take: () => { const out = []; for (const j of scJobQ.values()) if (!j.taken) { j.taken = Date.now(); out.push(j.job); } return out; },
+  done: (id, r) => { const j = scJobQ.get(id); if (!j) return; scJobQ.delete(id); clearTimeout(j.timer); j.resolve(r); },
+};
+function scExtReady() {
+  if (!extBridge) return false;
+  const newer = (v) => { const x = String(v || '0').split('.').map(Number), y = SC_EXT_MIN.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return true; };
+  return extBridge.clients().some((c) => c.seen && Date.now() - c.seen < 60000 && newer(c.ext));
+}
+async function scAct(action, trackId, more = {}) {
+  if (!scExtReady()) {
+    const any = extBridge && extBridge.clients().some((c) => c.seen && Date.now() - c.seen < 60000);
+    throw new Error(any ? 'Update the Nabbit browser extension (Settings → Browser extension) to like, repost and comment.'
+      : 'Likes, reposts and comments go through the Nabbit browser extension: open your browser with it connected (Settings → Browser extension).');
+  }
+  const id = crypto.randomBytes(12).toString('hex');
+  const job = { id, action, trackId: Number(trackId), clientId: await soundcloudClientId(false), ...more };
+  scLog(`→ extension: ${action} ${trackId}`);
+  const r = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { scJobQ.delete(id); reject(new Error("The browser extension didn't answer: is your browser open?")); }, 90000);
+    scJobQ.set(id, { job, taken: 0, resolve, reject, timer });
+  });
+  scLog(`← extension: ${action} ${trackId} → ${r.status} ${r.error || String(r.text || '').replace(/\s+/g, ' ').slice(0, 200)}`);
+  if (r.error) throw new Error(r.error);
+  if ((r.status >= 200 && r.status < 300) || (/^un/.test(action) && r.status === 404)) { try { return r.text ? JSON.parse(r.text) : {}; } catch { return {}; } }
+  if (/captcha-delivery|datadome/i.test(r.text || '')) throw new Error("SoundCloud wants to check you're a person: it's open in your browser. Do it there, then try again.");
+  if (r.status === 401) throw new Error('Sign in to SoundCloud in your browser, then try again.');
+  if (r.status === 429) throw new Error('SoundCloud says to slow down: try again in a minute.');
+  throw new Error(`SoundCloud answered ${r.status}`);
+}
+async function scMeId() {
+  const a = accountsRead().soundcloud;
+  if (!a || !a.token) throw new Error('signed-out');
+  if (a.id) return a.id;
+  const me = await scApi('me');
+  const all = accountsRead(); all.soundcloud = { ...all.soundcloud, id: me.id }; accountsWrite(all);
+  return me.id;
+}
+async function scTrackId(song = {}) {
+  const n = Number(song.id);
+  if (Number.isInteger(n) && n > 0) return n;
+  if (!isSoundCloud(song.url)) throw new Error('Not a SoundCloud song.');
+  const t = await soundcloudJson((cid) => soundcloud.resolveUrl(String(song.url).split('?')[0], cid));
+  if (!t || t.kind !== 'track' || !t.id) throw new Error("Couldn't find that song on SoundCloud.");
+  return Number(t.id);
+}
+ipcMain.handle('sc-like', async (_e, song, on) => {
+  scLog(`like ${on ? 'on' : 'off'} ${JSON.stringify(song)}`);
+  const id = await scTrackId(song).catch((e) => { scLog(`  track id: ${e.message}`); throw e; });
+  await scAct(on ? 'like' : 'unlike', id);
+  return { id, on: !!on };
+});
+ipcMain.handle('sc-repost', async (_e, song, on) => {
+  const id = await scTrackId(song);
+  await scAct(on ? 'repost' : 'unrepost', id);
+  scReposted = null;
+  return { id, on: !!on };
+});
+// A comment: at (seconds into the song) pins it to that moment; without, it's on the song as a whole.
+ipcMain.handle('sc-comment', async (_e, song, text, at = null) => {
+  const body = String(text || '').trim().slice(0, 1000);
+  if (!body) throw new Error('Write something first.');
+  const id = await scTrackId(song);
+  const ms = Number.isFinite(Number(at)) && at != null && Number(at) >= 0 ? Math.round(Number(at) * 1000) : null;
+  const j = await scAct('comment', id, { text: body, at: ms });
+  scWaveNotes.delete(id);
+  for (const k of [...commentsFirst.keys()]) if (k.includes('soundcloud.com')) commentsFirst.delete(k);
+  return { id: j && j.id ? String(j.id) : null };
+});
+// Your SoundCloud library's whole lists (the home reads only the first page of each): likes, playlists
+// and albums, history, who you follow, page by page (up to 2000).
+const scPaged = async (first, params, take) => {
+  const out = [];
+  let page = await scApi(first, params);
+  for (let n = 0; page && n < 20; n++) {
+    for (const x of page.collection || []) { const r = take(x); if (r) out.push(r); }
+    if (!page.next_href || out.length >= 2000) break;
+    const u = new URL(page.next_href);
+    page = await scApi(u.pathname.replace(/^\//, ''), Object.fromEntries([...u.searchParams].filter(([k]) => k !== 'client_id')));
+  }
+  return out;
+};
+ipcMain.handle('sc-library-all', async (_e, kind) => {
+  const me = await scMeId();
+  const uniq = (rows) => { const seen = new Set(); return rows.filter((r) => r && r.url && !seen.has(r.url) && seen.add(r.url)); };
+  if (kind === 'likes') return uniq(await scPaged(`users/${me}/track_likes`, { limit: 200 }, (x) => (x && x.track ? soundcloud.parseRow(x.track, 'songs') : null)));
+  if (kind === 'history') return uniq(await scPaged('me/play-history/tracks', { limit: 200 }, (x) => (x && x.track ? soundcloud.parseRow(x.track, 'songs') : null)));
+  if (kind === 'following') return uniq(await scPaged(`users/${me}/followings`, { limit: 200 }, (u) => soundcloud.parseRow(u, 'artists')));
+  if (kind === 'playlists' || kind === 'albums') {
+    const all = uniq(await scPaged('me/library/all', { limit: 200 }, (x) => soundcloud.rowFromSet(x && (x.playlist || x.system_playlist))));
+    return all.filter((r) => (kind === 'albums' ? r.type === 'albums' : r.type !== 'albums'));
+  }
+  return [];
+});
+// Every song you like on SoundCloud (newest first, up to 2000): for Nabbit's Loved.
+ipcMain.handle('sc-likes-all', async () => {
+  const me = await scMeId();
+  const rows = [];
+  let page = await scApi(`users/${me}/track_likes`, { limit: 200 });
+  let complete = false;
+  for (let n = 0; page && n < 10; n++) {
+    for (const x of page.collection || []) { const r = x && x.track ? soundcloud.parseRow(x.track, 'songs') : null; if (r) { r.lovedAt = Date.parse(x.created_at) || null; rows.push(r); } }
+    if (!page.next_href) { complete = true; break; }
+    const u = new URL(page.next_href);
+    // (A page that fails throws: a list cut short isn't taken as songs you unliked.)
+    page = await scApi(u.pathname.replace(/^\//, ''), Object.fromEntries([...u.searchParams].filter(([k]) => k !== 'client_id')));
+  }
+  return { rows, complete };
+});
+// The songs you've reposted (their ids), for the repost buttons. Kept a few minutes.
+let scReposted = null;
+ipcMain.handle('sc-reposted', async () => {
+  if (scReposted && Date.now() - scReposted.at < 5 * 60 * 1000) return scReposted.ids;
+  let ids = [];
+  try {
+    const j = await scApi('me/track_reposts/ids', { limit: 5000 });
+    ids = (j.collection || []).map(Number).filter((n) => n > 0);
+  } catch {
+    const me = await scMeId();
+    let page = await scApi(`stream/users/${me}/reposts`, { limit: 200 }).catch(() => null);
+    for (let n = 0; page && n < 5; n++) {
+      for (const x of page.collection || []) if (x && x.track && x.track.id) ids.push(Number(x.track.id));
+      if (!page.next_href) break;
+      const u = new URL(page.next_href);
+      page = await scApi(u.pathname.replace(/^\//, ''), Object.fromEntries([...u.searchParams].filter(([k]) => k !== 'client_id'))).catch(() => null);
+    }
+  }
+  scReposted = { at: Date.now(), ids };
+  return ids;
+});
 // A set's or mix's songs, in order (for playing it): the whole ones, then the rest looked up 50 at a time.
 ipcMain.handle('sc-set-tracks', (_e, ref = {}) => scSetTracks(ref));
 async function scSetTracks(ref = {}) {
@@ -7173,8 +7614,9 @@ async function plcFindOne(target, t = {}) {
     }
     return w.kind === 'album' ? ytmRow(await findOnYtm(w)) : findSong(w);
   };
-  // A Nabbit playlist downloads what you don't have: from YouTube Music, else SoundCloud.
-  const places = target === 'nabbit' ? ['ytmusic', 'soundcloud'] : [target];
+  // A Nabbit playlist downloads what you don't have, and a streamed one plays it from there (never your
+  // files): from YouTube Music, else SoundCloud.
+  const places = target === 'nabbit' || target === 'stream' ? ['ytmusic', 'soundcloud'] : [target];
   const lookAll = async (w) => { for (const t of places) { target = t; const r = await look(w).catch(() => null); if (r) return r; } return null; };
   try {
     let row = await lookAll(want), loose = false;

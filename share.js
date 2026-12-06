@@ -67,11 +67,41 @@ function moovAfterData(read, size) {
 // Discord downloads the whole video (no ranges) and gives up after 10 seconds, page included; a file
 // your upload can't send in about 5 s gets a copy sized to fit, for Discord only (browsers get the
 // original).
+// Discord fetches a link's video twice (share-log.txt shows both):
+//   · Discordbot: the whole file, giving up after 10 s (page and picture included); if it doesn't get it
+//     all, there's no player. → the lighter copy (embed), sized to come through in about 4 s.
+//   · its media proxy (an old Firefox on macOS, as it says it is): the copy the player in Discord
+//     actually plays, cached on Discord's side, with no 10 s rush, but it fails near 100 MB and then
+//     remembers the failure for that address. → the original when it's under 80 MB, else the player
+//     copy (made to fit 75 MB).
 const isDiscordBot = (ua) => /Discordbot/i.test(String(ua || ''));
-/** How big Discord's copy may be: 5 s at the upload speed seen (bytes / s), 3–45 MB. */
+const isDiscordProxy = (ua) => /Macintosh; Intel Mac OS X 10\.10; rv:38\.0\) Gecko\/20100101 Firefox\/38\.0/.test(String(ua || ''));
+const PROXY_LIMIT = 80e6;
+const PLAYER_TARGET = 75e6;
+/** How big Discordbot's copy may be: 4 s at your upload speed as Discord saw it (bytes / s; the slow end
+ *  of recent ones, see slowSpeed), 2.5–40 MB. */
 function embedTarget(bps) {
-  const b = Number(bps) > 0 ? Number(bps) : 1.2e6; // not measured yet: a careful 1.2 MB/s (6 MB)
-  return Math.round(Math.max(3e6, Math.min(45e6, b * 5)));
+  const b = Number(bps) > 0 ? Number(bps) : 1e6; // not measured yet: a careful 1 MB/s (4 MB)
+  return Math.round(Math.max(2.5e6, Math.min(40e6, b * 4)));
+}
+/** The speed to plan with from recent ones (newest last): the second slowest of the last 8 (one bad
+ *  moment doesn't shrink every copy; a usual slow one does). */
+function slowSpeed(samples) {
+  const xs = (Array.isArray(samples) ? samples : []).map(Number).filter((x) => x > 0).slice(-8).sort((a, b) => a - b);
+  return xs.length ? xs[Math.min(1, xs.length - 1)] : 0;
+}
+/** Which file a request for a link's video gets: Discordbot the lighter copy, Discord's media proxy the
+ *  original if it can cache it (else the player copy, else the lighter one), anyone else the original.
+ *  sizeOf(path) → bytes (0 if missing). */
+function pickFile(s, ua, sizeOf) {
+  const has = (p) => !!p && sizeOf(p) > 0;
+  if (isDiscordBot(ua)) return has(s.embed) ? s.embed : has(s.player) ? s.player : s.path;
+  if (isDiscordProxy(ua)) {
+    if (has(s.player)) return s.player;
+    if (sizeOf(s.path) <= PROXY_LIMIT) return s.path;
+    return has(s.embed) ? s.embed : s.path;
+  }
+  return s.path;
 }
 /** Bitrates, channels and height for a copy of target bytes: { vKbps, aKbps, mono, height } (height never
  *  above the source), or null when even the lowest quality won't fit (a very long video). */
@@ -113,7 +143,7 @@ function normalize(list, now = Date.now()) {
     && !(s.expires && s.expires <= now))
     .map((s) => ({ token: s.token, path: s.path, title: String(s.title || stem(s.path)), created: Number(s.created) || now,
       expires: Number(s.expires) || 0, views: Number(s.views) || 0, width: Number(s.width) || 0, height: Number(s.height) || 0, duration: Number(s.duration) || 0,
-      source: typeof s.source === 'string' ? s.source : '', fixed: !!s.fixed, embed: typeof s.embed === 'string' ? s.embed : '' }));
+      source: typeof s.source === 'string' ? s.source : '', fixed: !!s.fixed, embed: typeof s.embed === 'string' ? s.embed : '', player: typeof s.player === 'string' ? s.player : '' }));
 }
 /** A new link for a file; hours 0 = no end. */
 // source: the original when path is a Discord copy (fixed).
@@ -211,11 +241,10 @@ function handler({ getList, base, fs, thumb, onView, prefix = '' }) {
         return fs.createReadStream(t).pipe(res);
       }
       if (m[2] !== `video.${extOf(s.path) || 'mp4'}`) return fail(res, 404, 'Not found');
-      // Discord's fetcher, and the clean link (whoever opens it): the lighter copy when there is one.
-      let file = s.path;
-      if (s.embed && (direct || isDiscordBot(req.headers['user-agent']))) {
-        try { const es = fs.statSync(s.embed); if (es.isFile()) { file = s.embed; st = es; } } catch { /* the original */ }
-      }
+      // Discord's two fetchers get the copies made for them (pickFile); browsers the original.
+      const sizeOf = (p) => { try { const x = fs.statSync(p); return x.isFile() ? x.size : 0; } catch { return 0; } };
+      const file = pickFile(s, req.headers['user-agent'], sizeOf);
+      if (file !== s.path) st = fs.statSync(file);
       const r = parseRange(req.headers.range, st.size);
       if (r === 'bad') { head(res, 416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
       const common = { 'Content-Type': typeOf(file), 'Accept-Ranges': 'bytes', 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(baseName(s.path))}` };
@@ -244,4 +273,4 @@ function tailscaleState(json) {
 /** A login.tailscale.com address in the CLI's output (it prints one when Funnel or HTTPS needs turning on). */
 const enableUrl = (text) => { const m = /https:\/\/login\.tailscale\.com\/[^\s"']+/.exec(String(text || '')); return m ? m[0] : ''; };
 
-module.exports = { linkOf, discordFix, fixArgs, moovAfterData, isDiscordBot, embedTarget, embedPlan, embedRetry, newToken, normalize, create, revoke, find, page, parseRange, handler, tailscaleState, enableUrl, embeds, typeOf, extOf, EMBEDS };
+module.exports = { linkOf, discordFix, fixArgs, moovAfterData, isDiscordBot, isDiscordProxy, pickFile, slowSpeed, PROXY_LIMIT, PLAYER_TARGET, embedTarget, embedPlan, embedRetry, newToken, normalize, create, revoke, find, page, parseRange, handler, tailscaleState, enableUrl, embeds, typeOf, extOf, EMBEDS };

@@ -95,6 +95,7 @@ const msg = {
   queueUpload: (file) => frame32(43, new Writer().str(file).buf()),
   placeInQueueRequest: (file) => frame32(51, new Writer().str(file).buf()),
   folderContentsRequest: (token, folder) => frame32(36, new Writer().u32(token).str(folder).buf()),
+  changePassword: (pass) => frame32(142, new Writer().str(pass).buf()),
 };
 
 function readFileEntry(r) {
@@ -317,6 +318,13 @@ class SlskClient extends EventEmitter {
         if (w) { this.pierceWait.delete(token); w.reject(new Error('The user couldn\'t connect to us')); }
         return;
       }
+      case 142: { // ChangePassword: the server's answer is the new password
+        const pass = r.str();
+        const w = this.passWait;
+        this.passWait = null;
+        if (w) w.resolve(pass);
+        return undefined;
+      }
       default: // everything else (rooms, distributed network, stats) isn't used
     }
   }
@@ -524,6 +532,15 @@ class SlskClient extends EventEmitter {
 
   // ----- Searching -----
   /** Starts a search; results arrive as 'results' events with this token. → token */
+  /** Changes this account's password on the Soulseek server (logged in). → the new password, as the server has it. */
+  changePassword(pass) {
+    if (!this.server || !this.loggedIn) return Promise.reject(new Error('Not logged in to Soulseek.'));
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => { if (this.passWait) { this.passWait = null; reject(new Error("The Soulseek server didn't answer.")); } }, 15000);
+      this.passWait = { resolve: (v) => { clearTimeout(t); resolve(v); } };
+      this.server.write(msg.changePassword(String(pass)));
+    });
+  }
   async search(query) {
     if (!this.loggedIn) await this.connect();
     const token = this.nextToken();

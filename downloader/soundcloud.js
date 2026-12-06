@@ -77,6 +77,8 @@ function parseRow(item, type) {
       duration: Math.round((item.full_duration || item.duration || 0) / 1000) || null,
       // A track without artwork shows the uploader's picture on SoundCloud too.
       thumbnail: bigArt(item.artwork_url) || bigArt(item.user && item.user.avatar_url),
+      // Its waveform (SoundCloud's picture of it; main.js reads the heights: sc-wave)
+      wave: /^https:\/\/(wave|wavis)\.sndcdn\.com\//.test(item.waveform_url || '') ? item.waveform_url : undefined,
     };
   }
   const firstArt = (item.tracks || []).map((t) => t && t.artwork_url).find(Boolean);

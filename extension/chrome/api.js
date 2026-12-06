@@ -120,6 +120,19 @@ async function nabbitSession(service, cookies) {
 }
 
 
+// ---------- Your SoundCloud likes, reposts and comments from Nabbit ----------
+// The ones you pressed in the app, waiting for this browser (Nabbit's status says how many: scJobs).
+async function nabbitScTake() {
+  const token = await getToken();
+  if (!token) throw new NabbitError('unpaired', 'Not connected to Nabbit yet.');
+  return call('/v1/sc-take', { method: 'POST', body: {}, token });
+}
+async function nabbitScDone(id, r) {
+  const token = await getToken();
+  if (!token) throw new NabbitError('unpaired', 'Not connected to Nabbit yet.');
+  return call('/v1/sc-done', { method: 'POST', body: { id, status: r.status || 0, text: r.text || '', error: r.error || null }, token });
+}
+
 // ---------- Updates ----------
 // Firefox updates the extension from Firefox Add-ons by itself (about once a day). Nabbit says when a
 // newer one is out (extLatest); this opens it (Firefox asks to update).

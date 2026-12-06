@@ -1,12 +1,12 @@
 // Playlist Converter (Converter → Playlists): read a playlist (a link to Spotify, Apple Music, YouTube
 // Music, SoundCloud, Deezer, TIDAL…, one of your Nabbit playlists, or a pasted list of songs), find each
 // song where you want it, and make the playlist there: in your YouTube Music or SoundCloud account, as
-// a Nabbit playlist of your own files, or as a file (M3U8, CSV, text). main.js (plc-*) does the work.
+// a Nabbit playlist of your own files (or of songs streamed from YouTube Music / SoundCloud), or as a file (M3U8, CSV, text). main.js (plc-*) does the work.
 (() => {
   const $ = (id) => document.getElementById(id);
   const h = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null && k !== '')); return n; };
   const clock = (s) => { s = Math.round(Number(s) || 0); return s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : ''; };
-  const NAMES = { ytmusic: 'YouTube Music', soundcloud: 'SoundCloud', nabbit: 'YouTube Music and SoundCloud', library: 'your library', file: 'a file' };
+  const NAMES = { ytmusic: 'YouTube Music', soundcloud: 'SoundCloud', nabbit: 'YouTube Music and SoundCloud', stream: 'YouTube Music and SoundCloud', library: 'your library', file: 'a file' };
   const FILES_HINT = 'Convert video, audio, images, PDFs and Office documents. Add files to see the presets that fit them.';
   const PL_HINT = 'Move a playlist from one place to another: paste its link (or a list of songs), pick where it goes, and Nabbit finds each song there.';
 
@@ -127,6 +127,7 @@
         note.append(b);
       }
     } else if (target === 'library') note.append('Finds the songs among your own files and makes a Nabbit playlist of them.');
+    else if (target === 'stream') note.append('Finds each song on YouTube Music (else SoundCloud) and makes a Nabbit playlist that streams them: nothing is downloaded, and your own files aren\'t used.');
     else if (target === 'nabbit') note.append('Uses the songs you already have, downloads the rest (from YouTube Music, else SoundCloud) into Music\\Nabbit\\Music\\Playlist\\<name>, and makes a Nabbit playlist of them all.');
     else note.append($('pc-file').value === 'm3u8' ? 'Saves the songs as an M3U8 playlist (their links), for other players.'
       : $('pc-file').value === 'csv' ? 'Saves a spreadsheet of the songs: title, artist, album, length and link. Many playlist sites can import it.'
@@ -172,12 +173,12 @@
       const res = h('span', { className: 'pc-match' });
       if (needsSearch()) {
         if (f === undefined) res.append(h('i', { textContent: '—' }));
-        else if (f === null) res.append(h('i', { textContent: target === 'nabbit' ? 'Not found anywhere' : `Not found on ${NAMES[target]}` }));
+        else if (f === null) res.append(h('i', { textContent: target === 'nabbit' || target === 'stream' ? 'Not found anywhere' : `Not found on ${NAMES[target]}` }));
         else {
           const r = f.row;
           const a = h('b', { textContent: r.title });
           if (r.url) { a.className = 'pc-link'; a.title = 'Open'; a.onclick = () => window.api.openExternal(r.url); }
-          const where = target !== 'nabbit' ? '' : f.have ? 'have it' : /soundcloud\.com/i.test(r.url || '') ? 'SoundCloud' : 'YouTube Music';
+          const where = target !== 'nabbit' && target !== 'stream' ? '' : f.have ? 'have it' : /soundcloud\.com/i.test(r.url || '') ? 'SoundCloud' : 'YouTube Music';
           res.append(a, h('i', { textContent: [r.artist, clock(r.duration), where, f.loose ? 'different length: check it' : ''].filter(Boolean).join(' · ') }));
         }
       }
@@ -217,7 +218,7 @@
     const signedOut = (target === 'ytmusic' || target === 'soundcloud') && !(accounts && accounts[target] && accounts[target].signedIn);
     $('pc-make').disabled = !!run || !ok || signedOut;
     const get = target === 'nabbit' ? m.filter((f) => f && !f.skip && !f.have).length : 0;
-    $('pc-make').textContent = target === 'file' ? 'Save file…' : target === 'library' ? 'Make Nabbit playlist' : target === 'nabbit' ? (get ? `Download ${get} and make playlist` : 'Make Nabbit playlist') : `Make it on ${NAMES[target]}`;
+    $('pc-make').textContent = target === 'file' ? 'Save file…' : target === 'library' ? 'Make Nabbit playlist' : target === 'stream' ? 'Make streamed playlist' : target === 'nabbit' ? (get ? `Download ${get} and make playlist` : 'Make Nabbit playlist') : `Make it on ${NAMES[target]}`;
   }
 
   // ---------- Finding ----------
@@ -259,6 +260,13 @@
     $('pc-make').disabled = true;
     try {
       if (target === 'nabbit') { await makeNabbit(name); return; }
+      if (target === 'stream') {
+        const pl = window.Player && window.Player.createStreamPlaylist ? window.Player.createStreamPlaylist(name, rows) : null;
+        if (!pl) throw new Error("Couldn't make the playlist.");
+        done(`Made “${name}” with ${pl.count} streamed songs.`, 'Open it', () => window.Player.openPlaylist(pl.id));
+        fillMine();
+        return;
+      }
       if (target === 'library') {
         const paths = rows.map((r) => r.path).filter(Boolean);
         const pl = window.Player && window.Player.createPlaylist ? await window.Player.createPlaylist(name, paths) : null;

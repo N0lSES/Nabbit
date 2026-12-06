@@ -165,6 +165,10 @@
     if ((t.album || t.albumUrl) && !isSrv(t.url)) {
       sep(); head(t.album ? `Album · ${t.album}` : 'Album');
       item('View album', () => viewAlbum(t));
+      if (t.albumUrl && window.Sources && window.Sources.addAlbumToNabbit) {
+        const at = { type: 'albums', kind: 'Album', title: t.album || 'Album', artist: t.artist, artistLinks: t.artistLinks || [], url: t.albumUrl, thumbnail: t.thumbnail };
+        item('Add album to Nabbit', () => window.Sources.addAlbumToNabbit(tabOf(t.albumUrl), at)).title = 'Keep the album as one of your Nabbit playlists (its songs stream)';
+      }
       if (typeof window.quickDownloadAlbum === 'function') {
         item('Download album', async () => { const u = await albumLink(t); if (u) window.quickDownloadAlbum(u, t.album || t.title); }).title = 'Download the whole album now, in the format used last, into its Artist\\Album folder';
       }
@@ -227,7 +231,7 @@
     love._paint = paint;
   }
   // Loved or not, anywhere: every ♥ for that song follows.
-  if (window.Loves) window.Loves.on((k) => { for (const b of document.querySelectorAll('.sm-heart')) if (b.dataset.love === k && b._paint) b._paint(); });
+  if (window.Loves) window.Loves.on((k) => { for (const b of document.querySelectorAll('.sm-heart')) if ((k === '*' || b.dataset.love === k) && b._paint) b._paint(); });
   // On a row or tile: right-click (or the menu key) opens it.
   // Each row's song, for anything that only has the row (the lists' badges, looking it up on hover).
   const items = window.SongItems || (window.SongItems = new WeakMap());

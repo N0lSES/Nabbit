@@ -347,12 +347,125 @@
     return `${n} ${u}${n === 1 ? '' : 's'} ago`;
   };
   const LIB = [['likes', 'Likes'], ['playlists', 'Playlists'], ['albums', 'Albums'], ['history', 'History'], ['following', 'Following']];
+  // A song's waveform, like SoundCloud's: read when it scrolls into view; the part played in the accent
+  // colour while it's the song playing; click it to play from there (or to move along it, playing).
+  function scWave(t, start) {
+    const box = h('div', { className: 'sc-wave', title: 'Click to play from here' });
+    const cv = h('canvas', {});
+    box.append(cv);
+    let bars = null, hover = -1;
+    const isMe = () => { const n = window.Player && window.Player.nowPlaying; return !!(n && n.url === t.url); };
+    const frac = () => { if (!isMe()) return 0; const d = window.Player.duration || t.duration || 0; return d ? Math.min(1, window.Player.playTime / d) : 0; };
+    function draw() {
+      if (!bars || !box.isConnected) return;
+      const w = box.clientWidth, H = box.clientHeight, dpr = window.devicePixelRatio || 1;
+      if (!w || !H) return;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(H * dpr); }
+      const g = cv.getContext('2d');
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, w, H);
+      const cs = getComputedStyle(box);
+      const on = cs.getPropertyValue('--red').trim() || '#ff2a1f', off = cs.getPropertyValue('--muted').trim() || '#888', hi = cs.getPropertyValue('--text').trim() || '#eee';
+      const step = 3, n = Math.max(1, Math.floor(w / step)), top = Math.round(H * 0.7), low = H - top - 1;
+      const played = frac() * w;
+      for (let i = 0; i < n; i++) {
+        const v = bars[Math.min(bars.length - 1, Math.floor((i / n) * bars.length))] || 0;
+        const x = i * step, a = Math.max(1, Math.round(v * top)), b = Math.max(1, Math.round(v * low));
+        g.fillStyle = x < played ? on : hover >= 0 && x < hover ? hi : off;
+        g.globalAlpha = x < played ? 1 : hover >= 0 && x < hover ? 0.75 : 0.55;
+        g.fillRect(x, top - a, 2, a);
+        g.globalAlpha *= 0.45;
+        g.fillRect(x, top + 1, 2, b);
+      }
+      g.globalAlpha = 1;
+    }
+    box.addEventListener('mousemove', (e) => { hover = e.clientX - box.getBoundingClientRect().left; draw(); });
+    box.addEventListener('mouseleave', () => { hover = -1; draw(); });
+    box.addEventListener('dblclick', (e) => e.stopPropagation());
+    box.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const f = Math.min(1, Math.max(0, (e.clientX - box.getBoundingClientRect().left) / (box.clientWidth || 1)));
+      if (isMe()) { window.Player.seek(f * (window.Player.duration || t.duration || 0)); draw(); return; }
+      start();
+      // Once it's playing, to where you clicked.
+      const t0 = Date.now();
+      const go = () => {
+        if (Date.now() - t0 > 15000) return;
+        const d = window.Player.duration;
+        if (isMe() && window.Player.isPlaying && d > 0) { if (f > 0.01) window.Player.seek(f * d); return; }
+        setTimeout(go, 200);
+      };
+      setTimeout(go, 200);
+    });
+    waveIO.observe(box);
+  waveRO.observe(box);
+    // Its timed comments, like SoundCloud's: the commenters' pictures along the line at their moment;
+    // point at one for what they said, and while it plays each shows as the song reaches it.
+    const notes = h('div', { className: 'sc-wc' });
+    const pop = h('div', { className: 'sc-wc-pop' });
+    box.append(notes, pop);
+    let list = [], shown = null, popHover = false;
+    const showNote = (c, el) => {
+      if (shown === c) return;
+      shown = c;
+      if (!c) { pop.classList.remove('on'); return; }
+      pop.textContent = '';
+      pop.append(h('b', { textContent: c.author || 'Someone' }), h('span', { className: 'sc-wc-at', textContent: ` at ${clock(c.at) || '0:00'}` }), h('span', { className: 'sc-wc-text', textContent: c.text }));
+      const x = el ? el.offsetLeft : (c.at / (t.duration || 1)) * box.clientWidth;
+      pop.style.left = `${Math.min(Math.max(0, x - 8), Math.max(0, box.clientWidth - 280))}px`;
+      pop.classList.add('on');
+    };
+    const loadNotes = () => {
+      if (!window.api.scWaveComments || !t.id || !(t.duration > 0)) return;
+      window.api.scWaveComments(t.id).then((cs) => {
+        if (!Array.isArray(cs) || !cs.length) return;
+        list = cs.filter((c) => c.at <= t.duration).sort((a, b) => a.at - b.at);
+        for (const c of list) {
+          const av = c.avatar ? h('img', { className: 'sc-wc-av', src: c.avatar, alt: '', loading: 'lazy' }) : h('span', { className: 'sc-wc-av' });
+          av.style.left = `${(c.at / t.duration) * 100}%`;
+          av.addEventListener('mouseenter', () => { popHover = true; showNote(c, av); });
+          av.addEventListener('mouseleave', () => { popHover = false; showNote(null); });
+          notes.append(av);
+        }
+        box.classList.add('has-notes');
+      }).catch(() => {});
+    };
+    // (While it plays: the latest comment from the last 3 seconds.)
+    box._note = () => {
+      if (popHover || !list.length) return;
+      if (!isMe()) { if (shown) showNote(null); return; }
+      const now = window.Player.playTime;
+      let c = null;
+      for (const x of list) { if (x.at > now) break; if (now - x.at <= 3) c = x; }
+      showNote(c);
+    };
+    box._reloadNotes = () => { notes.textContent = ''; list = []; showNote(null); loadNotes(); };
+    box._load = () => { loadNotes(); return window.api.scWave(t.wave, 200).then((b) => { if (Array.isArray(b) && b.length) { bars = b; box.classList.add('ready'); draw(); } }).catch(() => {}); };
+    box._draw = draw;
+    box._me = isMe;
+    return box;
+  }
+  // (Drawn again when its width changes: the window resized, the side panels opened or closed.)
+const waveRO = new ResizeObserver((ens) => { for (const en of ens) if (en.target._draw) en.target._draw(); });
+const waveIO = new IntersectionObserver((ens) => { for (const en of ens) if (en.isIntersecting) { waveIO.unobserve(en.target); en.target._load(); } }, { rootMargin: '300px' });
+  // The playing song's waveform keeps up with the song (a few times a second, only while one is shown).
+  let waveTick = 0;
+  const waveLoop = () => {
+    const shown = [...document.querySelectorAll('.sc-wave.ready')];
+    if (!shown.length) { waveTick = 0; return; }
+    for (const b of shown) if (b._me() || b.classList.contains('was-me')) { b.classList.toggle('was-me', b._me()); b._draw(); if (b._note) b._note(); }
+    waveTick = setTimeout(waveLoop, 250);
+  };
+  document.addEventListener('nabbit-now', () => { if (!waveTick) waveLoop(); });
+  setInterval(() => { if (!waveTick && document.querySelector('.sc-wave.ready')) waveLoop(); }, 2000);
+
   function paintSoundCloud(v, data) {
     const P = PROVIDERS[v], T = data.tabs || {};
     const acc = data.account || {};
     home.textContent = '';
     $('lp-pstats').textContent = acc.name ? `Signed in as ${acc.name}` : 'Signed in';
     let tab = scRead('nabbit.scTab', 'home'), lib = scRead('nabbit.scLib', 'likes');
+    let libQ = '', libSort = scRead('nabbit.scSort', 'new');
     if (!['home', 'feed', 'library'].includes(tab)) tab = 'home';
     if (!LIB.some(([k]) => k === lib)) lib = 'likes';
     const bar = h('div', { className: 'sc-bar' });
@@ -386,8 +499,13 @@
       if (acc.url) item('Your profile', () => openArtistHere(acc.url, { title: acc.name }));
       menu.append(h('div', { className: 'sc-menu-sep' }));
       item('Refresh', () => showProvider(v, { refresh: true }), 'dim');
-      item('Sign out of SoundCloud', async () => { await P.signOut().catch(() => {}); delete cache[v]; showProvider(v, { refresh: true }); }, 'dim');
+      item('Sign out', async () => { await P.signOut().catch(() => {}); delete cache[v]; showProvider(v, { refresh: true }); }, 'dim');
       bar.append(menu);
+      // Snug under the button: as wide as it, its edges in line, the borders meeting.
+      const br = bar.getBoundingClientRect(), mr = me.getBoundingClientRect();
+      menu.style.right = `${br.right - mr.right}px`;
+      menu.style.top = `${mr.bottom - br.top - 1}px`;
+      menu.style.minWidth = `${mr.width}px`;
       me.setAttribute('aria-expanded', 'true');
       document.addEventListener('pointerdown', away, true);
     };
@@ -426,10 +544,17 @@
         play.setAttribute('aria-label', `Play ${t.title}`);
         play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
         play.onclick = (e) => { e.stopPropagation(); if (song) { const i = songs.indexOf(t); window.Player.play(asItem(t), songs.map(asItem), Math.max(0, i)); } else openTile(v, t); };
+        const wave = song && t.wave && window.api.scWave ? scWave(t, () => play.click()) : null;
+        // Like · Repost · Comment (src/sc-sync.js); a comment made while it plays is at that moment.
+        const acts = song && window.ScSync ? window.ScSync.actions(t, {
+          at: () => (window.Player && window.Player.nowPlaying && window.Player.nowPlaying.url === t.url ? window.Player.playTime : null),
+          done: () => { if (wave && wave._reloadNotes) wave._reloadNotes(); },
+        }) : null;
         const info = h('div', { className: 'sc-post-i' },
           h('div', { className: 'sc-post-t' }, play, h('div', { className: 'sc-post-n' },
             h('span', { className: 'sc-dim', textContent: t.artist || '' }),
             h('span', { className: 'sc-post-title', textContent: t.title }))),
+          wave, acts,
           h('div', { className: 'sc-dim', textContent: song ? [clock(t.duration), t.album].filter(Boolean).join(' · ') : [t.tracks ? `${t.tracks} tracks` : null, t.year].filter(Boolean).join(' · ') }));
         const row = h('article', { className: 'sc-post' }, head, h('div', { className: 'sc-post-b' }, art, info));
         if (song) {
@@ -455,14 +580,92 @@
         pills.append(b);
       }
       body.append(pills);
+      // The home brings the first page of each; the whole list is read the first time you open it.
+      const whole = (T.libraryAll = T.libraryAll || {});
+      if (!whole[lib] && api.scLibraryAll) {
+        const k = lib;
+        whole[k] = 'loading';
+        api.scLibraryAll(k).then((rows) => {
+          if (Array.isArray(rows) && rows.length >= (L[k] || []).length) { L[k] = rows; whole[k] = true; } else whole[k] = 'failed';
+          // (Shown again where you were: the list grew below you, the pills' counts too.)
+          if (tab === 'library' && body.isConnected) { const keep = home.scrollTop; show('library'); home.scrollTop = keep; }
+        }).catch(() => { whole[k] = 'failed'; });
+      }
       const items = L[lib] || [];
       if (!items.length) { empty({ likes: 'No liked tracks yet.', playlists: 'No playlists yet.', albums: 'No albums saved yet.', history: 'Nothing played yet.', following: "You don't follow anyone yet." }[lib]); return; }
       const kind = lib === 'likes' || lib === 'history' ? 'songs' : 'tiles';
-      const sec = section(v, { title: LIB.find(([k]) => k === lib)[1], kind, items });
-      // (Library shows the whole list, not the first few)
-      for (const x of sec.querySelectorAll('.extra')) x.classList.remove('extra');
-      const m = sec.querySelector('.ap-more'); if (m) m.remove();
-      body.append(sec);
+      const holder = h('div', {});
+      const paintList = () => {
+        let list = items;
+        // Songs: filtered and sorted as the bar above says.
+        if (kind === 'songs') {
+          const q = libQ.trim().toLowerCase();
+          if (q) list = list.filter((t) => [t.title, t.artist, t.album].some((x) => String(x || '').toLowerCase().includes(q)));
+          const by = (f) => (a, b) => String(f(a) || '').localeCompare(String(f(b) || ''), undefined, { sensitivity: 'base', numeric: true });
+          if (libSort === 'old') list = list.slice().reverse();
+          else if (libSort === 'title') list = list.slice().sort(by((t) => t.title));
+          else if (libSort === 'artist') list = list.slice().sort((a, b) => by((t) => t.artist)(a, b) || by((t) => t.title)(a, b));
+          else if (libSort === 'long') list = list.slice().sort((a, b) => (b.duration || 0) - (a.duration || 0));
+          else if (libSort === 'short') list = list.slice().sort((a, b) => (a.duration || 0) - (b.duration || 0));
+        }
+        holder.textContent = '';
+        if (!list.length) { holder.append(h('p', { className: 'hm-note', textContent: `Nothing matches “${libQ.trim()}”.` })); return list; }
+        const sec = section(v, { title: LIB.find(([k]) => k === lib)[1], kind, items: list });
+        // (Library shows the whole list, not the first few)
+        for (const x of sec.querySelectorAll('.extra')) x.classList.remove('extra');
+        const m = sec.querySelector('.ap-more'); if (m) m.remove();
+        if (whole[lib] === 'loading') sec.querySelector('.ap-title').append(h('span', { className: 'sc-loading', textContent: 'Loading the rest…' }));
+        holder.append(sec);
+        return list;
+      };
+      const repaint = () => paintList();
+      if (kind === 'songs') body.append(songBar(repaint));
+      body.append(holder);
+      repaint.last = paintList();
+    }
+    // Likes / History: Play, Shuffle, Add to Nabbit (kept up to date when it's in), a filter and the order.
+    function songBar(repaint) {
+      const all = () => (T.library[lib] || []);
+      const btn = (text, fn, cls = 'ghost') => { const b = h('button', { type: 'button', className: cls, textContent: text }); b.onclick = fn; return b; };
+      const playAll = (mix) => {
+        const q = (repaint.last || all()).map(asItem);
+        if (mix) for (let k = q.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [q[k], q[j]] = [q[j], q[k]]; }
+        if (q.length) window.Player.play(q[0], q, 0);
+      };
+      const bar = h('div', { className: 'sc-songbar' });
+      bar.append(btn('Play', () => playAll(false), 'primary'), btn('⤮ Shuffle', () => playAll(true)));
+      // Add to Nabbit: your likes (or history) as a Nabbit playlist that streams them, newest first.
+      const src = acc.url ? `${String(acc.url).replace(/\/$/, '')}/${lib === 'likes' ? 'likes' : 'history'}` : `https://soundcloud.com/you/${lib}`;
+      const name = lib === 'likes' ? 'SoundCloud Likes' : 'SoundCloud History';
+      const add = h('button', { type: 'button', className: 'ghost hm-add-nb' });
+      const paintAdd = () => {
+        const had = window.Player && window.Player.playlistFrom ? window.Player.playlistFrom(src) : null;
+        add.textContent = had ? 'Update in Nabbit' : '+ Add to Nabbit';
+        add.classList.toggle('on', !!had);
+        add.title = had ? `“${had.name}” is in your playlists: bring it up to date with your ${lib} here` : `Keep your ${lib} as a Nabbit playlist (the songs stream from SoundCloud)`;
+      };
+      add.onclick = () => {
+        if (!window.Player || !window.Player.createStreamPlaylist) return;
+        const items = all().map(asItem);
+        const had = window.Player.playlistFrom(src);
+        if (had) { const n = window.Player.setStreamSongs(had.id, items); if (window.Player.toast) window.Player.toast(`“${had.name}” is up to date (${n} songs)`); }
+        else { const pl = window.Player.createStreamPlaylist(name, items, { source: src }); if (pl && window.Player.toast) window.Player.toast(`Added “${pl.name}” to Nabbit (${pl.count} songs)`); }
+        paintAdd();
+      };
+      paintAdd();
+      bar.append(add);
+      const find = h('input', { type: 'search', className: 'sc-find', placeholder: `Filter ${lib}…`, value: libQ });
+      find.setAttribute('aria-label', `Filter your ${lib}`);
+      let t = 0;
+      find.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { libQ = find.value; repaint.last = repaint(); }, 120); });
+      find.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape' && find.value) { find.value = ''; libQ = ''; repaint.last = repaint(); } });
+      const sort = h('select', { className: 'sc-sort' });
+      sort.setAttribute('aria-label', 'Order');
+      for (const [k, label] of [['new', lib === 'likes' ? 'Recently liked' : 'Recently played'], ['old', 'Oldest first'], ['title', 'Title A–Z'], ['artist', 'Artist A–Z'], ['long', 'Longest'], ['short', 'Shortest']]) sort.append(new Option(label, k));
+      sort.value = libSort;
+      sort.onchange = () => { libSort = sort.value; scKeep('nabbit.scSort', libSort); repaint.last = repaint(); };
+      // (Two rows: what to do with them, then which and in what order.)
+      return h('div', { className: 'sc-songbars' }, bar, h('div', { className: 'sc-songbar sc-songbar-find' }, find, sort));
     }
     show(tab);
   }
@@ -470,6 +673,8 @@
   // so Back (the ← button, the mouse's back button, Alt+←) returns to where you were. Typing more on the
   // results page changes that page rather than piling up new ones.
   function searchBox(v, value = '', onPage = false) {
+    // (Searching is the bar at the top of the window now: global-search.js searches this tab when it's open.)
+    if (!window.__tabSearchBoxes) return h('span', { className: 'hm-search-gone' });
     const P = PROVIDERS[v];
     const q = h('input', { type: 'search', className: 'hm-search', placeholder: v === 'server' ? 'Search your server…' : `Search ${P.name}…`, spellcheck: false, value });
     q.setAttribute('aria-label', `Search ${P.name}`);
@@ -496,7 +701,7 @@
     if (push) { if (replace) pages[pages.length - 1] = { type: 'search', v, q }; else pages.push({ type: 'search', v, q }); }
     $('lp-ptitle').textContent = P.name;
     $('lp-pstats').textContent = `Search: ${q}`;
-    const box = searchBox(v, q, true), body = h('div', { className: 'hm-body' }, h('p', { className: 'hm-note', textContent: 'Searching…' }));
+    const box = h('p', { className: 'hm-search-for' }, 'Results for ', h('b', { textContent: `“${q}”` }), ` on ${P.name}`), body = h('div', { className: 'hm-body' }, h('p', { className: 'hm-note', textContent: 'Searching…' }));
     const typing = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('hm-search');
     home.textContent = '';
     home.append(backBar(v), box, body);
@@ -566,6 +771,7 @@
       tile.title = t.type === 'artists' ? `Open ${t.title}'s artist page` : `Play ${t.title}`;
       tile.onclick = () => openTile(v, t);
       if (t.type === 'songs' && window.StreamMenu) window.StreamMenu.attach(tile, t, sec.items.filter((x) => x.type === 'songs'));
+      else if (t.type !== 'artists' && t.url) tile.addEventListener('contextmenu', (e) => { e.preventDefault(); tileMenu(v, t, e.clientX, e.clientY); });
       grid.append(tile);
     });
     box.append(grid);
@@ -614,6 +820,214 @@
     const top = pages[pages.length - 1];
     if (top && top.type === 'album' && top.v === 'spotify' && top.t && top.t.url === d.url && source === 'spotify') openAlbumHere('spotify', top.t, { push: false });
   });
+  // ---------- Add to Nabbit ----------
+  // An album or playlist from any source, kept as one of your Nabbit playlists that streams its songs
+  // (in order, its name and where it came from kept). Once in, the page says so and opens it.
+  function addToNabbit(a, items) {
+    if (!window.Player || !window.Player.createStreamPlaylist) return null;
+    const had = window.Player.playlistFrom && window.Player.playlistFrom(a.url);
+    if (had) return had;
+    const pl = window.Player.createStreamPlaylist(a.title || 'Playlist', items, { source: a.url });
+    // Its cover: the album's / playlist's own picture.
+    if (pl) coverFor(pl.id, a.thumbnail || (items[0] && items[0].thumbnail));
+    if (pl && window.Player.toast) window.Player.toast(`Added “${pl.name}” to Nabbit (${pl.count} song${pl.count === 1 ? '' : 's'})`);
+    return pl;
+  }
+  const coverFor = (id, pic) => { if (id && pic && window.Player.setPlaylistCoverUrl) window.Player.setPlaylistCoverUrl(id, String(pic)).catch(() => {}); };
+  function addButton(a, items) {
+    if (!items.length || !window.Player || !window.Player.createStreamPlaylist) return null;
+    const b = h('button', { type: 'button', className: 'ghost hm-add-nb' });
+    // Kept in step: added without a cover, or the page's picture changed since (a cover you chose
+    // yourself stays).
+    const was = window.Player.playlistFrom && window.Player.playlistFrom(a.url);
+    const pic = a.thumbnail || (items[0] && items[0].thumbnail);
+    if (was && pic && (!was.cover || (was.coverFrom && was.coverFrom !== pic))) coverFor(was.id, pic);
+    const paint = () => {
+      const had = window.Player.playlistFrom && window.Player.playlistFrom(a.url);
+      b.textContent = had ? 'In Nabbit ✓' : '+ Add to Nabbit';
+      b.classList.toggle('on', !!had);
+      b.title = had ? `Open “${had.name}” in your playlists` : 'Keep it as one of your Nabbit playlists (its songs stream from here)';
+    };
+    paint();
+    b.onclick = () => {
+      const had = window.Player.playlistFrom && window.Player.playlistFrom(a.url);
+      if (had) { window.Player.openPlaylist(had.id); return; }
+      addToNabbit(a, items);
+      paint();
+    };
+    return b;
+  }
+  // Right-click an album / playlist tile: open it, add it to Nabbit (or open yours), or on its site.
+  let tmenu = null;
+  const tmenuClose = () => { if (tmenu) { tmenu.remove(); tmenu = null; document.removeEventListener('pointerdown', tmenuAway, true); } };
+  const tmenuAway = (e) => { if (tmenu && !tmenu.contains(e.target)) tmenuClose(); };
+  function tileMenu(v, t, x, y) {
+    tmenuClose();
+    tmenu = h('div', { className: 'lp-ctx', role: 'menu' });
+    const item = (label, fn) => { const b = h('button', { type: 'button', className: 'lp-ctx-i', textContent: label }); b.setAttribute('role', 'menuitem'); b.onclick = () => { tmenuClose(); fn(); }; tmenu.append(b); };
+    item('Open', () => openTile(v, t));
+    const had = window.Player && window.Player.playlistFrom && window.Player.playlistFrom(t.url);
+    if (had) item(`Open “${had.name}” in Nabbit`, () => window.Player.openPlaylist(had.id));
+    else if (window.Player && window.Player.createStreamPlaylist) item('Add to Nabbit', () => addAlbumToNabbit(v, t));
+    if (v !== 'server') item(`Open on ${PROVIDERS[v] ? PROVIDERS[v].name : 'its site'} ↗`, () => api.openExternal(t.url));
+    document.body.append(tmenu);
+    const r = tmenu.getBoundingClientRect();
+    tmenu.style.left = `${Math.min(x, innerWidth - r.width - 6)}px`;
+    tmenu.style.top = `${Math.min(y, innerHeight - r.height - 6)}px`;
+    document.addEventListener('pointerdown', tmenuAway, true);
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') tmenuClose(); });
+  // ---------- Playlist manager ----------
+  // Every playlist of yours on the services you're signed in to (YouTube Music, SoundCloud, Spotify,
+  // your server), to pick which go into Nabbit (as playlists that stream their songs, covers kept).
+  // Ones already in can be brought up to date with where they came from.
+  const pmMine = (v, acc, t) => {
+    const owner = String(t.artist || t.note || '').trim().toLowerCase();
+    const me = String((acc && acc.name) || '').trim().toLowerCase();
+    if (v === 'server') return true;
+    if (t.liked) return true;
+    return !owner || !me || owner === me;
+  };
+  async function pmGather(onSource) {
+    const out = [];
+    await Promise.all(['youtube', 'soundcloud', 'spotify', 'server'].map(async (v) => {
+      const P = PROVIDERS[v];
+      if (!P) return;
+      let acc = null;
+      try { acc = await P.account(); } catch { acc = null; }
+      if (!acc || !acc.signedIn) { onSource(v, 'signed-out'); return; }
+      let data = cache[v];
+      if (!data) { try { data = await P.home(); cache[v] = data; } catch { onSource(v, 'failed'); return; } }
+      let items = [];
+      if (data && data.tabs && data.tabs.library) items = [...(data.tabs.library.playlists || []), ...(data.tabs.library.albums || []).filter((t) => pmMine(v, acc, t))];
+      else for (const sec of (data && data.sections) || []) if (sec.kind === 'tiles' && /^your playlists|playlists and albums/i.test(sec.title || '')) items.push(...sec.items);
+      const seen = new Set();
+      items = items.filter((t) => t && t.url && t.type !== 'artists' && t.type !== 'songs' && !seen.has(t.url) && seen.add(t.url));
+      for (const t of items) out.push({ v, t, mine: pmMine(v, acc, t) });
+      onSource(v, items.length);
+    }));
+    return out;
+  }
+  let pmBox = null;
+  function playlistManager() {
+    if (pmBox) return;
+    const order = { youtube: 0, soundcloud: 1, spotify: 2, server: 3 };
+    let rows = [], onlyMine = true, busy = false;
+    const pick = new Set();
+    pmBox = h('div', { className: 'wn-back' });
+    const close = () => { if (busy || !pmBox) return; pmBox.remove(); pmBox = null; document.removeEventListener('keydown', key, true); };
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+    document.addEventListener('keydown', key, true);
+    pmBox.addEventListener('pointerdown', (e) => { if (e.target === pmBox) close(); });
+    const x = h('button', { type: 'button', className: 'wn-x', title: 'Close' });
+    x.setAttribute('aria-label', 'Close');
+    x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+    x.onclick = close;
+    const note = h('p', { className: 'pm-note', textContent: 'Looking for your playlists…' });
+    const mineBox = h('input', { type: 'checkbox', checked: true });
+    const tools = h('div', { className: 'pm-tools' },
+      h('label', { className: 'check pm-mine' }, mineBox, h('span', { textContent: 'Only ones I made' })));
+    const allBtn = h('button', { type: 'button', className: 'link-btn', textContent: 'Select all new' });
+    const noneBtn = h('button', { type: 'button', className: 'link-btn', textContent: 'None' });
+    tools.append(allBtn, noneBtn);
+    const list = h('ul', { className: 'pm-list' });
+    const status = h('span', { className: 'pm-status' });
+    const go = h('button', { type: 'button', className: 'primary', textContent: 'Add to Nabbit', disabled: true });
+    const foot = h('div', { className: 'wn-foot pm-foot' }, status, go);
+    const box = h('div', { className: 'wn pm', role: 'dialog' },
+      h('div', { className: 'wn-head' }, h('div', {}, h('div', { className: 'wn-kick', textContent: 'All your platforms' }), h('h2', { textContent: 'Playlist manager' })), x),
+      h('div', { className: 'pm-body' }, note, tools, list), foot);
+    box.setAttribute('aria-modal', 'true');
+    pmBox.append(box);
+    document.body.append(pmBox);
+    const had = (t) => (window.Player.playlistFrom ? window.Player.playlistFrom(t.url) : null);
+    const keyOf = (r) => `${r.v}|${r.t.url}`;
+    const paintFoot = () => {
+      const n = [...pick].length;
+      const upd = rows.filter((r) => pick.has(keyOf(r)) && had(r.t)).length;
+      go.disabled = busy || !n;
+      go.textContent = !n ? 'Add to Nabbit' : upd === n ? `Update ${n} in Nabbit` : upd ? `Add ${n - upd} · update ${upd}` : `Add ${n} to Nabbit`;
+    };
+    const rowState = new Map(); // key → the row's state line
+    function paint() {
+      list.textContent = '';
+      rowState.clear();
+      const shown = rows.filter((r) => !onlyMine || r.mine).sort((a, b) => order[a.v] - order[b.v]);
+      let lastV = null;
+      for (const r of shown) {
+        if (r.v !== lastV) { lastV = r.v; list.append(h('li', { className: 'pm-src', textContent: PROVIDERS[r.v].name })); }
+        const k = keyOf(r), in_ = had(r.t);
+        const cb = h('input', { type: 'checkbox', checked: pick.has(k) });
+        cb.dataset.k = k;
+        cb.onchange = () => { if (cb.checked) pick.add(k); else pick.delete(k); paintFoot(); };
+        const state = h('span', { className: `pm-state${in_ ? ' in' : ''}`, textContent: in_ ? 'In Nabbit ✓' : '' });
+        rowState.set(k, state);
+        const sub = [r.t.kind || 'Playlist', r.mine ? null : r.t.artist || r.t.note, r.t.tracks ? `${r.t.tracks} songs` : null].filter(Boolean).join(' · ');
+        list.append(h('li', { className: 'pm-row' }, h('label', { className: 'pm-lab' }, cb,
+          h('span', { className: 'pm-pic' }, r.t.liked ? likedArt() : pic(r.t)),
+          h('span', { className: 'pm-txt' }, h('b', { textContent: r.t.title }), h('i', { textContent: sub }))), state));
+      }
+      if (!shown.length && rows.length) list.append(h('li', { className: 'pm-none', textContent: 'None made by you here: untick “Only ones I made” to see the ones you saved.' }));
+      paintFoot();
+    }
+    mineBox.onchange = () => { onlyMine = mineBox.checked; paint(); };
+    allBtn.onclick = () => { for (const r of rows) if ((!onlyMine || r.mine) && !had(r.t)) pick.add(keyOf(r)); paint(); };
+    noneBtn.onclick = () => { pick.clear(); paint(); };
+    const where = {};
+    pmGather((v, n) => { where[v] = n; }).then((got) => {
+      if (!pmBox) return;
+      rows = got;
+      const names = Object.entries(where);
+      const out = names.filter(([, n]) => n === 'signed-out').map(([v]) => PROVIDERS[v].name);
+      const bad = names.filter(([, n]) => n === 'failed').map(([v]) => PROVIDERS[v].name);
+      note.textContent = !rows.length && out.length === names.length ? 'Sign in to YouTube Music, SoundCloud or Spotify (or connect your server) in the Player to see your playlists here.'
+        : [`${rows.length} playlist${rows.length === 1 ? '' : 's'} found.`, out.length ? `Not signed in: ${out.join(', ')}.` : '', bad.length ? `Couldn't read: ${bad.join(', ')}.` : ''].filter(Boolean).join(' ');
+      paint();
+    });
+    go.onclick = async () => {
+      const todo = rows.filter((r) => pick.has(keyOf(r)));
+      if (!todo.length || busy) return;
+      busy = true; paintFoot(); x.disabled = true;
+      let added = 0, updated = 0, failed = 0;
+      for (const r of todo) {
+        const k = keyOf(r), state = rowState.get(k);
+        if (state) { state.className = 'pm-state busy'; state.textContent = 'Reading…'; }
+        status.textContent = `${added + updated + failed + 1} of ${todo.length}`;
+        try {
+          const { list: songs, meta } = await albumTracks(r.v, r.t);
+          const al = meta.isAlbum !== false && /album|ep|single/i.test(r.t.kind || '');
+          const items = (songs || []).map((y) => asItem({ ...y, album: y.album || (al ? r.t.title : null), thumbnail: y.thumbnail || (al ? r.t.thumbnail : null) }));
+          if (!items.length) throw new Error('no songs');
+          const was = had(r.t);
+          const picUrl = r.t.thumbnail || meta.thumbnail || (items[0] && items[0].thumbnail);
+          if (was) { window.Player.setStreamSongs(was.id, items); if (picUrl && (!was.cover || (was.coverFrom && was.coverFrom !== picUrl))) coverFor(was.id, picUrl); updated++; }
+          else { const pl = window.Player.createStreamPlaylist(r.t.title || 'Playlist', items, { source: r.t.url }); if (pl) coverFor(pl.id, picUrl); added++; }
+          if (state) { state.className = 'pm-state in'; state.textContent = `${was ? 'Updated' : 'Added'} · ${items.length} song${items.length === 1 ? '' : 's'}`; }
+          pick.delete(k);
+        } catch {
+          failed++;
+          if (state) { state.className = 'pm-state bad'; state.textContent = "Couldn't read its songs"; }
+        }
+      }
+      busy = false; x.disabled = false;
+      for (const cb of list.querySelectorAll('.pm-row input[type=checkbox]')) cb.checked = pick.has(cb.dataset.k); // (the ones that failed stay picked)
+      status.textContent = [added ? `${added} added` : '', updated ? `${updated} updated` : '', failed ? `${failed} couldn't be read` : ''].filter(Boolean).join(' · ');
+      paintFoot();
+    };
+  }
+  window.PlaylistManager = { open: playlistManager };
+  if ($('lib-pm')) $('lib-pm').addEventListener('click', (e) => { e.stopPropagation(); playlistManager(); });
+  // From a song's menu (stream-menu.js): its album added, read first.
+  async function addAlbumToNabbit(v, t) {
+    const had = window.Player && window.Player.playlistFrom && window.Player.playlistFrom(t.url);
+    if (had) { if (window.Player.toast) window.Player.toast(`“${had.name}” is already in Nabbit`); return had; }
+    const { list, meta } = await albumTracks(v, t);
+    const a = { title: t.title || meta.title || 'Album', url: t.url, thumbnail: t.thumbnail || meta.thumbnail || null };
+    const al = meta.isAlbum !== false && !/playlist|mix|station/i.test(t.kind || meta.kind || '');
+    const items = (list || []).map((x) => asItem({ ...x, album: x.album || (al ? a.title : null), thumbnail: x.thumbnail || (al ? t.thumbnail || meta.thumbnail : null) }));
+    if (!items.length) { if (window.Player && window.Player.toast) window.Player.toast(`Couldn't read ${a.title}'s songs.`); return null; }
+    return addToNabbit(a, items);
+  }
   // ---------- An album's page, in this tab ----------
   // Cover, title, artist (opens their page here), songs, length and year; Play / Shuffle, a song plays
   // from there on; Download… opens it in the Music Downloader.
@@ -648,6 +1062,7 @@
       : btn('Download…', () => window.Player.toMusic(() => { if (typeof musicOpen === 'function') musicOpen(a.url, { ...t, title: a.title }, false); }));
     dl.title = v === 'server' ? 'Save the songs’ original files to your Music folder' : 'Open it in the Music Downloader, to download its songs';
     const out = v === 'server' ? null : btn(`Open on ${where} ↗`, () => api.openExternal(a.url));
+    const add = addButton(a, items);
     // The artist: their page here (their link, else a search by name).
     const links = (meta.artistLinks && meta.artistLinks.length ? meta.artistLinks : t.artistLinks) || [];
     const who = h('div', { className: 'meta-line hm-al-artist' });
@@ -662,7 +1077,7 @@
         h('h2', { className: 'ap-name', textContent: a.title }),
         who.childNodes.length ? who : null,
         stats ? h('div', { className: 'meta-line dim', textContent: stats }) : null,
-        h('div', { className: 'ap-btns' }, btn('Play', () => play(0), 'primary hm-al-play'), btn('⤮ Shuffle', shuffle), dl, out))));
+        h('div', { className: 'ap-btns' }, btn('Play', () => play(0), 'primary hm-al-play'), btn('⤮ Shuffle', shuffle), dl, out, add))));
     let showRows = null;
     // The song whose title was clicked: picked out, and scrolled to.
     const f = t.focus;
@@ -885,6 +1300,6 @@
       }, 1200);
     });
   }
-  window.Sources = { set: setSource, get: () => source, page: showPage, likedArtists, peek: (v) => cache[v] || null, openArtist: (url, hint) => openArtistHere(url, hint || {}), openArtistNamed, openAlbum: (v, t) => openAlbumHere(v, t), refresh: () => { if (PROVIDERS[source]) showProvider(source, { refresh: true }); } };
+  window.Sources = { search: (v, q) => openSearchHere(v, q), canSearch: (v) => !!(PROVIDERS[v] && PROVIDERS[v].search), nameOf: (v) => (PROVIDERS[v] ? PROVIDERS[v].name : ''), set: setSource, get: () => source, page: showPage, likedArtists, peek: (v) => cache[v] || null, openArtist: (url, hint) => openArtistHere(url, hint || {}), openArtistNamed, openAlbum: (v, t) => openAlbumHere(v, t), addAlbumToNabbit, refresh: () => { if (PROVIDERS[source]) showProvider(source, { refresh: true }); } };
   setSource(source);
 })();

@@ -113,6 +113,7 @@ async function signinPoll() {
     for (const service of (st.wants || []).filter((w) => SIGNIN[w])) {
       if (await browser.permissions.contains({ origins: SIGNIN[service].origins })) await trySignin(service);
     }
+    if (st.paired && st.scJobs) runScJobs().catch(() => {});
   } catch { /* Nabbit not running */ }
 }
 setInterval(signinPoll, 4000);
@@ -124,6 +125,60 @@ if (browser.alarms) {
 }
 browser.runtime.onStartup.addListener(() => { signinPoll(); });
 signinPoll();
+
+// ---------- SoundCloud: your like / repost / comment from Nabbit ----------
+// Done on soundcloud.com in this browser (content/sc-actions.js), where you're signed in: in a SoundCloud
+// tab you have open, else one opened in the background (not switched to) and closed again after.
+// Only the actions you pressed in Nabbit; SoundCloud's own check, if it asks, is shown to you there.
+let scRunning = null, scOwnTab = null, scCloseTimer = 0, scToldAllow = false;
+function runScJobs() {
+  if (!scRunning) scRunning = runScJobsNow().finally(() => { scRunning = null; });
+  return scRunning;
+}
+const scWait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function scTab() {
+  clearTimeout(scCloseTimer);
+  if (scOwnTab != null) { try { const t = await browser.tabs.get(scOwnTab); if (t && !t.discarded) return t.id; } catch { scOwnTab = null; } }
+  const open = (await browser.tabs.query({ url: ['https://soundcloud.com/*'] }).catch(() => [])).filter((t) => !t.discarded && !t.incognito);
+  if (open.length) return (open.find((t) => t.status === 'complete') || open[0]).id;
+  const t = await browser.tabs.create({ url: 'https://soundcloud.com/discover', active: false });
+  scOwnTab = t.id;
+  for (let i = 0; i < 40; i++) { await scWait(500); try { if ((await browser.tabs.get(t.id)).status === 'complete') break; } catch { break; } }
+  return t.id;
+}
+async function scAsk(tabId, job) {
+  let last = null;
+  for (let i = 0; i < 12; i++) { // (its script may still be loading)
+    try { const r = await browser.tabs.sendMessage(tabId, { type: 'nabbit-sc-act', job }); if (r) return r; } catch (e) { last = e; }
+    await scWait(800);
+  }
+  return { status: 0, error: `Couldn’t reach the SoundCloud tab${last ? ` (${last.message})` : ''}.` };
+}
+async function runScJobsNow() {
+  if (!(await browser.permissions.contains({ origins: SIGNIN.soundcloud.origins }))) {
+    const { jobs } = await nabbitScTake();
+    for (const j of jobs || []) await nabbitScDone(j.id, { status: 0, error: 'Let the Nabbit extension use SoundCloud: click its toolbar button → Sign Nabbit in to SoundCloud, and allow it.' }).catch(() => {});
+    if (!scToldAllow) { scToldAllow = true; notify('To like, repost and comment from Nabbit: click the Nabbit toolbar button → Sign Nabbit in to SoundCloud, and allow it.'); }
+    return;
+  }
+  for (let round = 0; round < 5; round++) {
+    const { jobs } = await nabbitScTake();
+    if (!jobs || !jobs.length) break;
+    const tabId = await scTab();
+    for (const job of jobs) {
+      const r = await scAsk(tabId, job);
+      // SoundCloud's check: shown to you in that tab (and the tab is left open for it).
+      if (/captcha-delivery|datadome/i.test(r.text || '')) {
+        try { const t = await browser.tabs.update(tabId, { active: true }); if (t && t.windowId != null) await browser.windows.update(t.windowId, { focused: true }); } catch { /* left as is */ }
+        if (scOwnTab === tabId) scOwnTab = null;
+        notify('SoundCloud wants a quick check in your browser. Do it there, then try again in Nabbit.');
+      }
+      await nabbitScDone(job.id, r).catch(() => {});
+    }
+  }
+  // The tab opened for this: closed after a minute without more to do.
+  if (scOwnTab != null) { const id = scOwnTab; scCloseTimer = setTimeout(() => { if (scOwnTab === id) { scOwnTab = null; browser.tabs.remove(id).catch(() => {}); } }, 60000); }
+}
 
 // Pairing runs here, not in the popup: the popup closes as soon as Nabbit's window takes focus
 // to ask for permission, which would drop the request.

@@ -9,6 +9,8 @@
 //    Only a hash of each token is stored.
 //  - The actions are "open this link in the Video / Music Downloader" and "download this link with
 //    these options" (from the extension's download menu, which the user clicks).
+//  - Your SoundCloud like / repost / comment, pressed in Nabbit, done by the extension on soundcloud.com in
+//    your browser (where you're signed in): only those actions, on a track id, each one you pressed.
 //  - And signing Nabbit in to YouTube Music / SoundCloud from your browser: only while you've asked
 //    for it in Nabbit (Sign in → in your browser), for that service only, and only once. Nabbit says
 //    what it's waiting for in /v1/status ("wants"), so the extension sends nothing otherwise.
@@ -60,9 +62,10 @@ function cleanName(s) {
  * @param {() => string[]} [o.wants]                                            services a sign-in is awaited for
  * @param {(req:{service:string, cookies:object[]}) => Promise<boolean>} [o.session]  takes that sign-in
  * @param {() => ?string} [o.extLatest]                                      the newest extension version out
+ * @param {{count:()=>number, take:()=>object[], done:(id:string, r:object)=>void}} [o.scJobs]  SoundCloud actions waiting for the extension
  * @param {number} [o.port]
  */
-function createBridge({ storeFile, version, confirmPair, open, options, download, theme, accent, wants, session, extLatest, port = PORT, log = () => {} }) {
+function createBridge({ storeFile, version, confirmPair, open, options, download, theme, accent, wants, session, extLatest, scJobs, port = PORT, log = () => {} }) {
   const seen = new Map(); // a client's hash → { at, ext } (its last status check, this run)
   let store = loadStore(storeFile);
   let pairing = false;
@@ -112,7 +115,7 @@ function createBridge({ storeFile, version, confirmPair, open, options, download
         // The extension's own version (0.7.1 on: ?ext=), for telling you when it's out of date.
         if (client) seen.set(client.hash, { at: Date.now(), ext: /^\d+(\.\d+){1,3}$/.test(url.searchParams.get('ext') || '') ? url.searchParams.get('ext') : null });
         return send(res, 200, { app: 'Nabbit', version, paired: !!client, theme: theme ? theme() : 'dark', accent: accent ? accent() : '', ...(client && wants ? { wants: wants() } : {}),
-          ...(client && extLatest && extLatest() ? { extLatest: extLatest() } : {}) });
+          ...(client && extLatest && extLatest() ? { extLatest: extLatest() } : {}), ...(client && scJobs && scJobs.count() ? { scJobs: scJobs.count() } : {}) });
       }
       if (req.method === 'GET' && url.pathname === '/v1/options') {
         if (!client) return send(res, 401, { error: 'Not connected. Click Connect in the extension.' });
@@ -168,6 +171,20 @@ function createBridge({ storeFile, version, confirmPair, open, options, download
         if (!cookies.length) return send(res, 400, { error: 'No sign-in.' });
         const ok = await session({ service, cookies });
         return send(res, ok ? 200 : 400, ok ? { ok: true } : { error: 'That sign-in didn\'t work.' });
+      }
+      // SoundCloud actions: the extension takes the waiting ones, and says how each went.
+      if (url.pathname === '/v1/sc-take') {
+        if (!scJobs) return send(res, 404, { error: 'Not found' });
+        await readJson(req);
+        return send(res, 200, { jobs: scJobs.take() });
+      }
+      if (url.pathname === '/v1/sc-done') {
+        if (!scJobs) return send(res, 404, { error: 'Not found' });
+        const body = await readJson(req, 64 * 1024);
+        const id = String(body.id || '');
+        if (!/^[a-f0-9]{16,64}$/.test(id)) return send(res, 400, { error: 'Bad id' });
+        scJobs.done(id, { status: Number(body.status) || 0, text: String(body.text || '').slice(0, 4000), error: body.error ? String(body.error).slice(0, 300) : null });
+        return send(res, 200, { ok: true });
       }
       if (url.pathname === '/v1/unpair') {
         store.clients = store.clients.filter((c) => c !== client);

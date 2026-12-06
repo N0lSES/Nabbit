@@ -524,11 +524,23 @@
     const sp = songPic(t);
     if (sp) { art.style.backgroundImage = `url("${sp}")`; art.classList.add('pic'); } else if (!t.stream) { art.dataset.path = t.path; thumbIO.observe(art); }
     const st = el('span', 'st');
-    const sub = el('span', 'a');
+    const sub = el('span', t.stream ? 'a sl-sub' : 'a');
     if (t.artist) { if (t.stream) sub.append(t.artist); else sub.append(artistLinks(t.artist)); }
     if (t.album) sub.append(`${t.artist ? ' · ' : ''}${t.album}`);
-    st.append(el('span', 't', t.title), sub);
-    r.append(el('span', 'n', String(i + 1)), art, st, stars(t), lengthCell(t));
+    st.append(el('span', 't sl-title', t.title), sub);
+    // The number, and a play button in its place on hover.
+    const n = el('span', 'n');
+    const play = el('button', 'lp-n-play');
+    play.type = 'button';
+    play.title = `Play ${t.title}`;
+    play.setAttribute('aria-label', `Play ${t.title}`);
+    play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+    play.addEventListener('click', (e) => { e.stopPropagation(); const k = shown.indexOf(t); if (k >= 0) playFrom(k); });
+    play.addEventListener('dblclick', (e) => e.stopPropagation());
+    n.append(el('span', 'lp-n-num', String(i + 1)), play);
+    r.append(n, art, st, stars(t), lengthCell(t));
+    // Title → its album (the song picked out); artist → their page; album → the album.
+    if (window.SongLinks) { window.SongLinks.bind(r, t, () => shown); if (!t.stream && t.album) window.SongLinks.wrapAlbum(sub, t.album); }
     return r;
   }
   // A playlist's songs, in its order, as one list: drag a row to move it, ✕ to take it out.
@@ -1384,6 +1396,12 @@
   $('lp-cover').addEventListener('dblclick', (e) => {
     if (e.target.closest('video, button, .lp-ytinfo, .lp-swapinfo, .lp-swaplist') || $('lp-cover').classList.contains('video') || $('lp-cover').classList.contains('ytsync')) return;
     showFullCover();
+  });
+  // One click on the cover: its other pictures' ◂ ▸ and label, when it has some (again: hidden).
+  $('lp-cover').addEventListener('click', (e) => {
+    const cov = $('lp-cover');
+    if (!cov.querySelector('.lp-pics') || e.target.closest('video, button, .lp-ytinfo, .lp-swapinfo, .lp-swaplist')) return;
+    cov.classList.toggle('pics-on');
   });
   $('lp-np-thumb').addEventListener('dblclick', () => showFullCover());
   $('lp-np-thumb').title = 'Double-click for the cover at full size';
@@ -3286,7 +3304,7 @@
     if (!t || t.stream || !window.api.libPictures) { pics = { path: null, list: [], i: 0 }; paintPics(); return; }
     if (pics.path === t.path) { paintPics(); return; }
     pics = { path: t.path, list: [], i: 0 };
-    $('lp-cover').classList.remove('alt-pic');
+    $('lp-cover').classList.remove('alt-pic', 'pics-on');
     paintPics();
     const list = await window.api.libPictures(t.path).catch(() => []);
     if (!current || current.path !== t.path) return;
@@ -3298,7 +3316,7 @@
     const cov = $('lp-cover');
     let ui = cov.querySelector('.lp-pics');
     const n = pics.list.length;
-    if (n < 2) { if (ui) ui.remove(); cov.classList.remove('alt-pic'); return; }
+    if (n < 2) { if (ui) ui.remove(); cov.classList.remove('alt-pic', 'pics-on'); return; }
     if (!ui) {
       ui = el('div', 'lp-pics');
       const b = (cls, label, d) => { const x = el('button', `lp-pics-b ${cls}`); x.type = 'button'; x.title = label; x.setAttribute('aria-label', label); x.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`; return x; };
@@ -3358,12 +3376,16 @@
     $('lp-un-count').textContent = left ? `${left.toLocaleString()} after this` : '';
     if (!$('lp-un-pop').classList.contains('hidden')) paintQueue();
   }
+  // As the panel's Up next tab (now-tabs.js) it has room: 50 to start, then 100 more at a time.
+  let unMore = 0;
   function paintQueue() {
     const ol = $('lp-upnext');
+    const keep = ol.scrollTop;
     unIO.disconnect();
     ol.textContent = '';
     if (!current) { ol.append(el('li', 'lp-un-empty', 'Nothing playing.')); return; }
-    const from = Math.max(0, qi), list = queue.slice(from, from + UN_MAX);
+    const max = $('lp-now').classList.contains('np-tab-next') ? 51 + unMore : UN_MAX;
+    const from = Math.max(0, qi), list = queue.slice(from, from + max);
     list.forEach((t, k) => {
       const li = el('li', k === 0 ? 'now' : '');
       const art = coverBox('lp-mini', t.album || t.title || ' ', t.path || '');
@@ -3380,13 +3402,24 @@
       if (window.SongLinks) window.SongLinks.bind(li, t, () => queue.filter((x) => x.stream), { menu: true });
       ol.append(li);
     });
-    if (queue.length - from > UN_MAX) ol.append(el('li', 'lp-un-empty', `… and ${(queue.length - from - UN_MAX).toLocaleString()} more`));
+    const rest = queue.length - from - max;
+    if (rest > 0) {
+      const li = el('li', 'lp-un-empty');
+      if (max > UN_MAX) {
+        const b = el('button', 'lp-un-more', `Show ${Math.min(100, rest).toLocaleString()} more (${rest.toLocaleString()} left)`);
+        b.type = 'button';
+        b.onclick = () => { unMore += 100; paintQueue(); };
+        li.append(b);
+      } else li.textContent = `… and ${rest.toLocaleString()} more`;
+      ol.append(li);
+    }
+    ol.scrollTop = keep;
   }
   function toggleQueue(open = $('lp-un-pop').classList.contains('hidden')) {
     $('lp-un-pop').classList.toggle('hidden', !open);
     $('lp-un').classList.toggle('open', open);
     $('lp-un-btn').setAttribute('aria-expanded', String(open));
-    if (open) { paintQueue(); $('lp-upnext').scrollTop = 0; }
+    if (open) { unMore = 0; paintQueue(); $('lp-upnext').scrollTop = 0; }
     else { unIO.disconnect(); $('lp-upnext').textContent = ''; }
   }
   $('lp-un-btn').addEventListener('click', (e) => { e.stopPropagation(); toggleQueue(); });
@@ -3397,8 +3430,10 @@
     setMode('player');
     newPlaylist(paths);
   });
-  document.addEventListener('mousedown', (e) => { if (!$('lp-un-pop').classList.contains('hidden') && !$('lp-un').contains(e.target)) toggleQueue(false); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('lp-un-pop').classList.contains('hidden')) toggleQueue(false); });
+  // (As the panel's Up next tab, now-tabs.js, it stays: clicking elsewhere or Esc doesn't close it.)
+  const queueTab = () => $('lp-now').classList.contains('np-tab-next');
+  document.addEventListener('mousedown', (e) => { if (!queueTab() && !$('lp-un-pop').classList.contains('hidden') && !$('lp-un').contains(e.target)) toggleQueue(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !queueTab() && !$('lp-un-pop').classList.contains('hidden')) toggleQueue(false); });
   // Lyrics: the file's tags, else a .lrc beside it, else LRCLIB (online); synced ones follow the song.
   const lyricsOnline = () => { try { return localStorage.getItem('nabbit.lpLrclib') !== '0'; } catch { return true; } };
   let lyricsFor = null;
@@ -3571,6 +3606,36 @@
     /** A song's album (your file's in the library; focus: the song picked out). */
     goToAlbum: (t, focus) => goToAlbum(t, focus),
     /** A new playlist of your own files, named. → { id, name } */
+    /** Your playlist added from this album / playlist page (its link), or null. */
+    playlistFrom(url) { const p = url ? playlists.find((x) => x.source === url) : null; return p ? { id: p.id, name: p.name, count: p.items.length, cover: !!p.cover, coverFrom: p.coverFrom || null } : null; },
+    /** The playlist's cover from a picture's address (the album's / playlist's own). → true when set. */
+    async setPlaylistCoverUrl(id, url) {
+      if (!url || !window.api.plCoverUrl || !playlists.some((p) => p.id === id)) return false;
+      const stamp = await window.api.plCoverUrl(id, url).catch(() => null);
+      if (!stamp) return false;
+      editPlaylist(id, (p) => PC.setCover(p, stamp, Date.now(), url));
+      renderSide();
+      return true;
+    },
+    /** A playlist's songs replaced by these streamed ones (its name, cover and the rest kept): an added
+     *  playlist brought up to date with where it came from. → the new count */
+    setStreamSongs(id, songs) {
+      const list = (songs || []).filter((t) => t && t.url && PC.isStreamItem(t.url));
+      let n = 0;
+      editPlaylist(id, (p) => { const next = PC.addSongs({ ...p, items: [], songs: {} }, list); n = next.items.length; return next; });
+      renderSide();
+      return n;
+    },
+    /** A new playlist of streamed songs ({ url, title, artist, album, duration, thumbnail }), in order. → { id, name } */
+    createStreamPlaylist(name, songs, { source = null } = {}) {
+      const list = (songs || []).filter((t) => t && t.url && PC.isStreamItem(t.url));
+      const pl = PC.addSongs(PC.newPlaylist(`Playlist ${playlists.length + 1}`, []), list);
+      const named = { ...(name ? PC.rename(pl, name) : pl), ...(source ? { source } : {}) };
+      savePlaylists([...playlists, named]);
+      if (window.api.xpNote) window.api.xpNote('playlist').catch(() => {});
+      renderSide();
+      return { id: named.id, name: named.name, count: named.items.length };
+    },
     async createPlaylist(name, paths) {
       paths = (paths || []).filter((p) => typeof p === 'string' && p);
       // Songs not in the library yet (just downloaded): read so the playlist shows them.

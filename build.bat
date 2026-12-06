@@ -75,6 +75,17 @@ if defined NEED_SETUP (
   echo [OK] Engines already present: bin\yt-dlp.exe, bin\deno.exe and vendor\engines
 )
 
+rem ---- 3b. Nabbit's built-in Tailscale helper (Remote access), when Go is installed ----
+where go >nul 2>&1
+if errorlevel 1 (
+  if not exist "bin\nabbit-net.exe" echo [!] Go isn't installed, so Remote access's helper isn't built (winget install GoLang.Go^). The app works without it.
+) else (
+  echo [..] Building the Remote access helper (net-helper\build.bat^)...
+  call net-helper\build.bat
+  if errorlevel 1 echo [!] Couldn't build the Remote access helper (the app works without it^).
+  cd /d "%~dp0"
+)
+
 rem ---- 4. Run the converter tests ----
 echo.
 echo [..] Running tests (npm test)...

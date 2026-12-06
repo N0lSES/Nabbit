@@ -9,6 +9,9 @@
 <body>
   <!-- Title bar drawn by the app (so it fades with the theme); Windows adds the window buttons on the right -->
   <header class="titlebar"><span id="win-title">Nabbit</span><span class="tb-code">// _B42;</span><span class="ticks run tb-ticks" aria-hidden="true"></span>
+    <label class="gs" title="Search everything (Ctrl+K)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="gs-input" type="text" placeholder="Search songs, albums, artists, or paste a link" spellcheck="false" autocomplete="off" aria-label="Search everything" aria-expanded="false" aria-autocomplete="list" />
+      <kbd>Ctrl K</kbd></label><span class="ticks run tb-ticks" aria-hidden="true"></span>
     <div class="tb-ctrl hidden" id="tb-ctrl">
       <button type="button" id="tb-min" aria-label="Minimize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" stroke-width="1"/></svg></button>
       <button type="button" id="tb-max" aria-label="Maximize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path class="i-max" d="M.5.5h9v9h-9z" fill="none" stroke="currentColor" stroke-width="1"/><path class="i-restore" d="M2.5.5h7v7M.5 2.5h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1"/></svg></button>
@@ -30,7 +33,7 @@
       <!-- Each section folds away (its heading is a toggle; remembered: player-mode.js) -->
       <div class="lib-label"><button type="button" class="lib-fold" data-fold="views" aria-expanded="true" aria-controls="lib-views">Library</button></div>
       <div class="lib-views" id="lib-views" role="listbox" aria-label="Library views" data-fold-body="views"></div>
-      <div class="lib-label"><button type="button" class="lib-fold" data-fold="pls" aria-expanded="true" aria-controls="lib-pls">Playlists</button> <button type="button" class="lib-mini" id="lib-newpl" title="A new, empty playlist">+ New</button></div>
+      <div class="lib-label"><button type="button" class="lib-fold" data-fold="pls" aria-expanded="true" aria-controls="lib-pls">Playlists</button> <button type="button" class="lib-mini" id="lib-pm" title="Playlist manager: your playlists from YouTube Music, SoundCloud, Spotify and your server, to add to Nabbit">Manage</button> <button type="button" class="lib-mini" id="lib-newpl" title="A new, empty playlist">+ New</button></div>
       <div class="lib-pls" id="lib-pls" role="listbox" aria-label="Playlists" data-fold-body="pls"></div>
       <div class="lib-label"><button type="button" class="lib-fold" data-fold="artists" aria-expanded="true" aria-controls="lib-artists">Artists</button></div>
       <div class="lib-artists" id="lib-artists" role="listbox" aria-label="Artists" data-fold-body="artists"></div>
@@ -281,6 +284,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
               <button type="button" class="seg" data-t="ytmusic" role="radio">YouTube Music</button>
               <button type="button" class="seg" data-t="soundcloud" role="radio">SoundCloud</button>
               <button type="button" class="seg" data-t="nabbit" role="radio">Nabbit playlist</button>
+              <button type="button" class="seg" data-t="stream" role="radio">Streamed playlist</button>
               <button type="button" class="seg" data-t="library" role="radio">My library</button>
               <button type="button" class="seg" data-t="file" role="radio">File</button>
             </div>
@@ -688,6 +692,11 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
       <div class="hud-title"><h1>Settings</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
       <p class="hint">Saved as soon as you change them.</p>
 
+      <div class="set-group" id="st-account">
+        <h2>Account</h2>
+        <div class="acct-set"></div>
+      </div>
+
       <div class="set-group win-only">
         <h2>Startup</h2>
         <label class="check"><input id="st-login" type="checkbox" /> Start Nabbit when Windows starts</label>
@@ -984,16 +993,31 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <p class="hint small">Your plays per song (Local Files → Most played, and under the song playing) come from your Last.fm history: fetch it once in Player → Last.fm stats, and it keeps up from then on.</p>
       </div>
 
+      <div class="set-group" id="st-net">
+        <h2>Remote access</h2>
+        <p class="hint small">Nabbit's own Tailscale connection: share links (and your other devices) without installing the Tailscale app. Sign in once in your browser with Google, Microsoft, GitHub or Apple; Tailscale's Personal plan is free. Nabbit shows up on your tailnet as its own device.</p>
+        <p class="lf-status" id="net-status">Off</p>
+        <label class="check"><input id="net-on" type="checkbox" /> Connect Nabbit to Tailscale</label>
+        <div class="row lf-acts">
+          <button type="button" class="ghost hidden" id="net-signin">Sign in to Tailscale…</button>
+          <button type="button" class="ghost hidden" id="net-signout">Sign out</button>
+        </div>
+        <p class="hint small hidden" id="net-missing">The helper isn't built yet: install Go (<code>winget install GoLang.Go</code>), then run <code>net-helper\build.bat</code> in Nabbit's folder and restart Nabbit. Share links still work through the Tailscale app meanwhile.</p>
+        <label>Your own control server (Headscale), or empty for Tailscale's
+          <input id="net-control" type="text" placeholder="https://headscale.example.com" spellcheck="false" />
+        </label>
+      </div>
+
       <div class="set-group" id="sh-group">
         <h2>Share links</h2>
-        <p class="hint small">Share a video on your PC as a link that plays right in Discord, while Nabbit is open. It goes through Tailscale Funnel (free), so your IP address stays hidden. <button type="button" class="linkish" id="sh-get">Get Tailscale</button> (downloads the installer), sign in, then turn this on. Videos that wouldn't play in Discord get an MP4 copy automatically.</p>
+        <p class="hint small">Share a video on your PC as a link that plays right in Discord, while Nabbit is open. It goes through Tailscale Funnel (free), so your IP address stays hidden: turn on <b>Remote access</b> above (no app needed), or <button type="button" class="linkish" id="sh-get">get the Tailscale app</button> and sign in, then turn this on. Videos that wouldn't play in Discord get an MP4 copy automatically.</p>
         <p class="lf-status" id="sh-status">Off</p>
         <div class="row lf-acts">
           <button type="button" class="ghost hidden" id="sh-enable">Turn on Funnel for your tailnet</button>
           <button type="button" class="ghost hidden" id="sh-retry">Try again</button>
         </div>
         <label class="check"><input id="sh-on" type="checkbox" /> Share links while Nabbit is open</label>
-        <label class="check"><input id="sh-embed" type="checkbox" /> Lighter copy for Discord's player when a video is too big</label>
+        <label class="check"><input id="sh-embed" type="checkbox" /> Copies made for Discord when a video is too big for it</label>
         <p class="hint small" id="sh-embed-info">Discord downloads the whole video within about 10 seconds, so big ones get a smaller copy (for Discord only; the link's page keeps the original).</p>
         <label>Copy links as
           <select id="sh-style">
@@ -1387,9 +1411,11 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <div id="gbar" aria-hidden="true"></div>
   <script src="addon-promo.js"></script>
   <script src="loves.js"></script>
+  <script src="sc-sync.js"></script>
   <script src="stream-menu.js"></script>
   <script src="song-links.js"></script>
   <script src="playlist-convert.js"></script>
+  <script src="account-ui.js"></script>
   <script src="renderer.js"></script>
   <script src="update-ui.js"></script>
   <script src="settings-nav.js"></script>
@@ -1474,5 +1500,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="video-settings.js"></script>
   <script src="video-search.js"></script>
   <script src="music-tidy.js"></script>
+  <script src="global-search.js"></script>
+  <script src="now-tabs.js"></script>
 </body>
 </html>

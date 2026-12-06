@@ -153,9 +153,9 @@ test('share links: an MP4 with its index at the end gets a copy with it first', 
 });
 
 test('share links: a lighter copy for Discord, sized to the upload', () => {
-  assert.strictEqual(S.embedTarget(), 6e6); // 1.2 MB/s × 5 s
-  assert.strictEqual(S.embedTarget(200e3), 3e6); // never under 3 MB
-  assert.strictEqual(S.embedTarget(50e6), 45e6); // never over 45 MB
+  assert.strictEqual(S.embedTarget(), 4e6); // 1 MB/s × 4 s
+  assert.strictEqual(S.embedTarget(200e3), 2.5e6); // never under 2.5 MB
+  assert.strictEqual(S.embedTarget(50e6), 40e6); // never over 40 MB
   const p = S.embedPlan(60, 20e6, 1080); // a minute in 20 MB: about 2.4 Mbps
   assert.ok(p.vKbps > 2000 && p.vKbps < 2500 && p.height === 720 && p.aKbps === 96 && !p.mono);
   const long = S.embedPlan(600, 10e6, 1080); // ten minutes in 10 MB
@@ -206,9 +206,28 @@ test('share links: the clean link goes straight to the video', async () => {
     let r = await get(`/v/${share.token}.mp4`);
     assert.deepStrictEqual([r.code, r.type, r.n], [200, 'video/mp4', 5000]);
     assert.deepStrictEqual(views, [share.token]);
-    list[0].embed = light; // with a lighter copy, the clean link is that copy for everyone
-    assert.strictEqual((await get(`/v/${share.token}.mp4`)).n, 700);
+    list[0].embed = light; // with a lighter copy: Discordbot gets it, a browser the original
+    assert.strictEqual((await get(`/v/${share.token}.mp4`, 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)')).n, 700);
+    assert.strictEqual((await get(`/v/${share.token}.mp4`)).n, 5000);
     assert.strictEqual((await get(`/v/${share.token}/video.mp4`)).n, 5000); // the page's player: the original
     assert.strictEqual((await get(`/v/${share.token}.mkv`)).code, 404);
   } finally { srv.close(); fs.unlinkSync(full); fs.unlinkSync(light); fs.rmdirSync(dir); }
+});
+
+test('Discord: Discordbot gets the quick copy, its media proxy the original or the player copy, others the original', () => {
+  const S = require('../share');
+  const sizes = { '/o.mp4': 50e6, '/big.mp4': 300e6, '/e.mp4': 4e6, '/p.mp4': 74e6 };
+  const sizeOf = (p) => sizes[p] || 0;
+  const bot = 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)';
+  const proxy = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.10; rv:38.0) Gecko/20100101 Firefox/38.0';
+  const ff = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:161.0) Gecko/20100101 Firefox/161.0';
+  assert.equal(S.pickFile({ path: '/o.mp4', embed: '/e.mp4' }, bot, sizeOf), '/e.mp4');
+  assert.equal(S.pickFile({ path: '/o.mp4', embed: '/e.mp4' }, proxy, sizeOf), '/o.mp4');
+  assert.equal(S.pickFile({ path: '/o.mp4', embed: '/e.mp4' }, ff, sizeOf), '/o.mp4');
+  assert.equal(S.pickFile({ path: '/big.mp4', embed: '/e.mp4', player: '/p.mp4' }, proxy, sizeOf), '/p.mp4');
+  assert.equal(S.pickFile({ path: '/big.mp4', embed: '/e.mp4' }, proxy, sizeOf), '/e.mp4');
+  assert.equal(S.pickFile({ path: '/big.mp4', embed: '/gone.mp4' }, bot, sizeOf), '/big.mp4');
+  assert.equal(S.slowSpeed([3.8e6, 1.2e6, 2.1e6, 1.8e6]), 1.8e6);
+  assert.equal(S.slowSpeed([2e6]), 2e6);
+  assert.equal(S.embedTarget(1.2e6), 4.8e6);
 });

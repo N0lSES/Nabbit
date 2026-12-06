@@ -40,6 +40,10 @@
     }
     if (my !== seq) return;
     box.textContent = '';
+    // Your own comment, when the song is on SoundCloud (src/sc-sync.js): at the moment playing.
+    const scSong = window.ScSync && window.ScSync.isSc(now) ? now
+      : r && r.source === 'soundcloud' && r.trackUrl && (r.trackUrl === now.url || (r.trackDuration && now.duration && Math.abs(r.trackDuration - now.duration) <= 3)) ? { url: r.trackUrl } : null;
+    if (scSong && window.ScSync.signedIn && window.ScSync.canWrite) box.append(window.ScSync.composer(scSong, { at: () => (window.Player ? window.Player.playTime : null), done: () => setTimeout(() => load(true), 800) }));
     if (!r || r.notFound) { box.append(note(`No comments found for ${now.title || 'this song'} on YouTube or SoundCloud.`)); return; }
     if (r.disabled) { box.append(note(`None on SoundCloud, and on YouTube: ${r.message || 'comments are turned off for this video.'}`)); return; }
     // SoundCloud's moments line up only with the same recording (within a few seconds' length).
