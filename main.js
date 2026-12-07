@@ -455,7 +455,24 @@ function createWindow() {
   for (const ev of ['enter-full-screen', 'enter-html-full-screen']) win.on(ev, applyBlur);
   for (const ev of ['unmaximize', 'leave-full-screen', 'leave-html-full-screen']) win.on(ev, reapplyBlur);
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
-  win.once('ready-to-show', () => { if (!startHidden || shownOnce) win.show(); shownOnce = true; });
+  win.once('ready-to-show', () => {
+    const reveal = () => {
+      if (!startHidden || shownOnce) {
+        if (splashWin && !splashWin.isDestroyed()) {
+          setSplash({ mode: 'boot', message: mockUpdate ? `Updated to v${app.getVersion()}` : 'Ready', detail: `Nabbit v${app.getVersion()}`, percent: 100, stage: 'READY' });
+          setTimeout(() => {
+            if (win && !win.isDestroyed()) win.show();
+            closeSplash();
+          }, 240);
+        } else {
+          win.show();
+        }
+      }
+      shownOnce = true;
+    };
+    if (mockSplashPromise) mockSplashPromise.then(reveal);
+    else reveal();
+  });
   // Settings → Mini player: it opens when Nabbit is minimized or closed to the tray (with a song loaded).
   for (const ev of ['minimize', 'hide']) win.on(ev, () => { if (readSettings().miniOnMinimize && nowState && nowState.has) openMini(); });
   // Closing the window keeps Nabbit running in the tray (jobs and the browser extension keep working).
@@ -469,8 +486,92 @@ function createWindow() {
   });
 }
 let shownOnce = false;
+const mockUpdate = !app.isPackaged && process.argv.includes('--updated') && !startHidden;
+let mockSplashPromise = null;
+function runMockUpdateSplash() {
+  const v = app.getVersion();
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const steps = [
+    [350, { mode: 'update', version: v, message: `Updating to v${v}…`, detail: 'Connecting to GitHub Releases…', percent: 0, stage: 'CONNECTING', error: false }],
+    [350, { mode: 'update', version: v, message: `Downloading Nabbit v${v}…`, detail: '4.2 MB of 28.4 MB', percent: 15, stage: 'DOWNLOADING' }],
+    [350, { mode: 'update', version: v, message: `Downloading Nabbit v${v}…`, detail: '11.4 MB of 28.4 MB', percent: 40, stage: 'DOWNLOADING' }],
+    [350, { mode: 'update', version: v, message: `Downloading Nabbit v${v}…`, detail: '19.3 MB of 28.4 MB', percent: 68, stage: 'DOWNLOADING' }],
+    [350, { mode: 'update', version: v, message: `Downloading Nabbit v${v}…`, detail: '28.4 MB of 28.4 MB', percent: 100, stage: 'DOWNLOADING' }],
+    [450, { mode: 'update', version: v, message: `Verifying Nabbit v${v}…`, detail: 'Checking SHA-512 signature…', percent: 100, stage: 'VERIFYING' }],
+    [550, { mode: 'update', version: v, message: `Installing Nabbit v${v}…`, detail: 'Applying update…', percent: 100, stage: 'INSTALLING' }],
+    [400, { mode: 'boot', version: v, message: `Updated to v${v}`, detail: 'Starting Nabbit…', percent: 95, stage: 'BOOT' }],
+  ];
+  return (async () => {
+    for (const [ms, patch] of steps) {
+      if (!splashWin || splashWin.isDestroyed()) return;
+      setSplash(patch);
+      await wait(ms);
+    }
+  })();
+}
+// ---------- Startup & update splash popup (src/splash.html) ----------
+let splashWin = null;
+let splashData = { version: app.getVersion(), mode: 'boot', message: 'Starting Nabbit…', detail: '', percent: 10, stage: 'BOOT', error: false };
+function setSplash(patch) {
+  splashData = { ...splashData, ...patch };
+  if (splashWin && !splashWin.isDestroyed()) splashWin.webContents.send('splash-state', splashData);
+}
+function showSplash(patch) {
+  setSplash(patch);
+  if (splashWin && !splashWin.isDestroyed()) {
+    if (!splashWin.isVisible()) splashWin.show();
+    return;
+  }
+  const { screen } = require('electron');
+  const b = defaultBoundsOn(screen.getPrimaryDisplay());
+  splashWin = new BrowserWindow({
+    width: b.width,
+    height: b.height,
+    x: b.x,
+    y: b.y,
+    frame: false,
+    resizable: false,
+    show: false,
+    backgroundColor: windowBackground(),
+    title: app.isPackaged ? 'Nabbit' : 'Nabbit (dev)',
+    icon: path.join(__dirname, 'src', 'assets', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  splashWin.setMenuBarVisibility(false);
+  splashWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  splashWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  splashWin.loadFile(path.join(__dirname, 'src', 'splash.html'));
+  splashWin.webContents.on('did-finish-load', () => {
+    const a = readSettings().accent;
+    if (/^#[0-9a-f]{6}$/i.test(a || '')) splashWin.webContents.insertCSS(`:root { --red: ${a} !important; }`).catch(() => {});
+    splashWin.webContents.send('splash-state', splashData);
+  });
+  splashWin.once('ready-to-show', () => { if (splashWin && !splashWin.isDestroyed()) splashWin.show(); });
+  splashWin.on('closed', () => { splashWin = null; });
+}
+function closeSplash() {
+  if (splashWin && !splashWin.isDestroyed()) splashWin.close();
+  splashWin = null;
+}
+ipcMain.handle('splash-state', () => splashData);
+
 // (Saved sign-ins opened first: secretsWarm.)
-app.whenReady().then(() => secretsWarm()).then(() => {
+app.whenReady().then(async () => {
+  nativeTheme.themeSource = savedTheme();
+  if (!startHidden) {
+    showSplash({
+      mode: mockUpdate ? 'update' : 'boot',
+      version: app.getVersion(),
+      message: mockUpdate ? `Updating to v${app.getVersion()}…` : process.argv.includes('--updated') ? `Updated to v${app.getVersion()}` : 'Starting Nabbit…',
+      detail: mockUpdate ? 'Connecting to GitHub Releases…' : 'Warming saved sessions…',
+      percent: mockUpdate ? 0 : 15,
+      stage: mockUpdate ? 'CONNECTING' : 'SESSION',
+      error: false,
+    });
+    if (mockUpdate) mockSplashPromise = runMockUpdateSplash();
+  }
+  await secretsWarm();
+  if (!mockUpdate) setSplash({ message: 'Loading interface…', detail: 'Preparing workspace…', percent: 45, stage: 'UI' });
   // A hidden menu whose only job is the keyboard shortcuts. It backs up the before-input-event
   // handler below (which handles them first and stops the menu from firing twice).
   Menu.setApplicationMenu(Menu.buildFromTemplate([{
@@ -483,8 +584,8 @@ app.whenReady().then(() => secretsWarm()).then(() => {
       ...(app.isPackaged ? [] : [{ label: 'Developer tools', accelerator: 'F12', click: () => win && win.webContents.toggleDevTools() }]),
     ],
   }]));
-  nativeTheme.themeSource = savedTheme();
   createWindow();
+  if (!mockUpdate) setSplash({ message: 'Initializing services…', detail: 'Tray, bridge & defaults…', percent: 75, stage: 'SERVICES' });
   createTray();
   startBridge();
   applyDefaults();
@@ -11920,7 +12021,10 @@ ipcMain.handle('update-install', async () => {
   if (upd.state === 'downloading' || upd.state === 'installing') return updView();
   const dir = path.join(app.getPath('temp'), 'nabbit-update');
   const file = path.join(dir, info.installer.name.replace(/[^\w .-]/g, '_'));
+  const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
   upd.state = 'downloading'; upd.got = 0; upd.total = info.installer.size; upd.error = ''; updTell();
+  showSplash({ mode: 'update', version: info.version, message: `Updating to v${info.version}…`, detail: 'Connecting to GitHub Releases…', percent: 0, stage: 'CONNECTING', error: false });
+  if (win && !win.isDestroyed() && win.isVisible()) win.hide();
   try {
     fs.mkdirSync(dir, { recursive: true });
     const res = await net.fetch(info.installer.url, { headers: { 'User-Agent': `Nabbit/${app.getVersion()}` } });
@@ -11934,22 +12038,31 @@ ipcMain.handle('update-install', async () => {
       hash.update(b);
       if (!out.write(b)) await new Promise((r) => out.once('drain', r));
       upd.got += b.length;
-      if (Date.now() - told > 250) { told = Date.now(); updTell(); }
+      if (Date.now() - told > 250) {
+        told = Date.now();
+        updTell();
+        const pct = upd.total ? Math.round((upd.got / upd.total) * 100) : 0;
+        setSplash({ mode: 'update', version: info.version, message: `Downloading Nabbit v${info.version}…`, detail: `${mb(upd.got)}${upd.total ? ` of ${mb(upd.total)}` : ''}`, percent: pct, stage: 'DOWNLOADING' });
+      }
     }
     await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
     if (info.installer.size && upd.got !== info.installer.size) throw new Error('the download was cut short');
     // Checked against the release's own list, when it has one.
     if (info.checksums) {
+      setSplash({ mode: 'update', version: info.version, message: `Verifying Nabbit v${info.version}…`, detail: 'Checking SHA-512 signature…', percent: 100, stage: 'VERIFYING' });
       const yml = await (await net.fetch(info.checksums, { signal: AbortSignal.timeout(20000) })).text().catch(() => '');
       const want = updater.sha512For(yml, info.installer.name);
       if (want && want !== hash.digest('base64')) throw new Error("the download doesn't match the release (try again)");
     }
     upd.state = 'installing'; updTell();
+    setSplash({ mode: 'update', version: info.version, message: `Installing Nabbit v${info.version}…`, detail: 'Nabbit will close and reopen automatically.', percent: 100, stage: 'INSTALLING' });
     // Quietly, then Nabbit opens again (the installer's --force-run).
     spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     setTimeout(() => { quitting = true; app.quit(); }, 800);
   } catch (e) {
     try { fs.rmSync(file, { force: true }); } catch { /* gone */ }
+    closeSplash();
+    if (win && !win.isDestroyed()) showWindow();
     upd.state = 'available'; upd.error = `Update failed: ${e.message}`; updTell();
   }
   return updView();
