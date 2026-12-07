@@ -389,4 +389,7 @@ contextBridge.exposeInMainWorld('api', {
   onPathsMoved: (cb) => ipcRenderer.on('paths-moved', (_e, d) => cb(d)),
   magickGet: () => ipcRenderer.invoke('magick-get'),
   magickRemove: () => ipcRenderer.invoke('magick-remove'),
+  // Startup & update splash popup (src/splash.html)
+  splashState: () => ipcRenderer.invoke('splash-state'),
+  onSplashState: (cb) => ipcRenderer.on('splash-state', (_e, s) => cb(s)),
 });
