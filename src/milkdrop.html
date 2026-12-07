@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <!-- MilkDrop presets (Butterchurn), sealed off: opened by src/visualizers/milkdrop.js in a sandboxed frame. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-EBTUR8/M4dgtEkvVVVwFqjhAvip4b8o80O14miKv6cI=' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ZxcM/nLcq40yjCxWrAAQ6j5EBDbf7goqST+Ci6fdkmY=' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:" />
 <style>html, body { margin: 0; height: 100%; background: #000; overflow: hidden; } canvas { display: block; width: 100%; height: 100%; }</style>
 </head>
 <body>
@@ -15,7 +15,7 @@
 (() => {
   'use strict';
   const cv = document.getElementById('c');
-  let viz = null, actx = null, presets = {}, opts = {}, want = null, eff = null, edits = null, w = 0, h = 0, levels = null, raf = 0, lib = null, again = 0;
+  let viz = null, actx = null, presets = {}, opts = {}, want = null, eff = null, edits = null, w = 0, h = 0, levels = null, raf = 0, lib = null, again = 0, host = null;
   const tell = (m) => parent.postMessage(m, '*');
   const oops = (e) => tell({ type: 'error', message: String((e && (e.stack || e.message)) || e) });
   const pick = (g) => (g && typeof g.getPresets !== 'function' && g.default ? g.default : g);
@@ -136,7 +136,12 @@ void main(){
     try { viz.render({ audioLevels: levels }); } catch (e) { cancelAnimationFrame(raf); raf = 0; viz = null; oops(e); }
   }
   addEventListener('message', (e) => {
-    if (e.source !== parent) return;
+    // When popped out (popout.js), the iframe's parent is the pop-out window while milkdrop.js
+    // posts from the app's main window; lock onto that host on its first opts message.
+    if (e.source !== parent && e.source !== host) {
+      if (host || !e.data || e.data.type !== 'opts') return;
+      host = e.source;
+    }
     const m = e.data || {};
     try {
       if (m.type === 'lib') {
