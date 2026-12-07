@@ -2923,21 +2923,66 @@
   // Speed is kept between runs (on / off and the slider).
   const SPEED_KEY = 'nabbit.lpSpeed';
   // The play bar's right side is as wide as its buttons need: its width (--rw) keeps the song's name on
-  // the left as wide, so the buttons in the middle stay centred.
+  // the left as wide, so the buttons in the middle stay centred. When the bar gets too narrow for all
+  // right-side icons + a usable waveform bar, secondary icons collapse into the ⋯ overflow menu.
   {
-    const right = document.querySelector('#lp-bar .lp-bar-right');
-    if (right && window.ResizeObserver) new ResizeObserver(() => $('lp-bar').style.setProperty('--rw', `${Math.ceil(right.getBoundingClientRect().width)}px`)).observe(right);
-  }
-  // Full-screen lyrics and the visualizer (the play bar moved into them, .in-fsl): the speed slider goes
-  // onto the play bar, before its buttons (the Now playing panel it lives in isn't shown there), and back.
-  {
-    const bar = $('lp-bar'), sp = document.querySelector('#lp-now .lp-speed');
+    const bar = $('lp-bar'), right = bar && bar.querySelector('.lp-bar-right'), sec = $('lp-bar-sec'), moreBtn = $('lp-more');
+    let fullRightW = 394;
+    const closeMore = () => {
+      if (!sec || !sec.classList.contains('open')) return;
+      sec.classList.remove('open');
+      sec.style.right = '';
+      sec.style.bottom = '';
+      if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
+    };
+    const fitBar = () => {
+      if (!bar || !right) return;
+      const w = Math.floor(bar.getBoundingClientRect().width);
+      if (!w) return;
+      const spEl = bar.querySelector('.lp-speed.in-bar');
+      const speedW = spEl ? Math.ceil(spEl.getBoundingClientRect().width) : 0;
+      const need = 540 + fullRightW + speedW;
+      const isMore = bar.classList.contains('is-more') ? w < need + 16 : w < need;
+      if (isMore !== bar.classList.contains('is-more')) {
+        bar.classList.toggle('is-more', isMore);
+        if (!isMore) closeMore();
+      }
+    };
+    if (bar && right && window.ResizeObserver) {
+      new ResizeObserver(() => {
+        const rw = Math.ceil(right.getBoundingClientRect().width);
+        if (rw > 0) {
+          bar.style.setProperty('--rw', `${rw}px`);
+          if (!bar.classList.contains('is-more')) fullRightW = rw;
+        }
+      }).observe(right);
+      new ResizeObserver(fitBar).observe(bar);
+    }
+    if (moreBtn && sec) {
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (sec.classList.contains('open')) { closeMore(); return; }
+        sec.classList.add('open');
+        const r = moreBtn.getBoundingClientRect();
+        sec.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+        sec.style.bottom = `${window.innerHeight - r.top + 8}px`;
+        moreBtn.setAttribute('aria-expanded', 'true');
+      });
+      sec.addEventListener('click', (e) => {
+        if (sec.classList.contains('open') && e.target.closest('button')) setTimeout(closeMore, 0);
+      });
+      document.addEventListener('mousedown', (e) => { if (sec.classList.contains('open') && !e.target.closest('#lp-bar-sec, #lp-more')) closeMore(); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sec.classList.contains('open')) { e.stopPropagation(); closeMore(); moreBtn.focus(); } }, true);
+    }
+    // Full-screen lyrics and the visualizer (the play bar moved into them, .in-fsl): the speed slider goes
+    // onto the play bar, before its buttons (the Now playing panel it lives in isn't shown there), and back.
+    const sp = document.querySelector('#lp-now .lp-speed');
     if (bar && sp) {
       const home = { parent: sp.parentElement, next: sp.nextSibling };
       const place = () => {
         const inFs = bar.classList.contains('in-fsl');
-        if (inFs && sp.parentElement !== bar) { bar.insertBefore(sp, bar.querySelector('.lp-bar-right')); sp.classList.add('in-bar'); }
-        else if (!inFs && sp.parentElement === bar) { home.parent.insertBefore(sp, home.next); sp.classList.remove('in-bar'); }
+        if (inFs && sp.parentElement !== bar) { bar.insertBefore(sp, bar.querySelector('.lp-bar-right')); sp.classList.add('in-bar'); fitBar(); }
+        else if (!inFs && sp.parentElement === bar) { home.parent.insertBefore(sp, home.next); sp.classList.remove('in-bar'); fitBar(); }
       };
       new MutationObserver(place).observe(bar, { attributes: true, attributeFilter: ['class'] });
     }

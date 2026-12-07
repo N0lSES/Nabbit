@@ -7,7 +7,7 @@
 // and look; keys pressed in it go to this page too (Space, the arrows, …); NabbitPop.close(name, quiet).
 (() => {
   const pops = new Map(); // name → { w, onClose, quiet }
-  const SKIP_BODY = new Set(['vis-on', 'vis-idle', 'fsl-on']);
+  const SKIP_BODY = new Set(['vis-on', 'vis-idle', 'fsl-on', 'pop-win']);
 
   // The page's look: its styles, the <html> attributes (theme, accent …) and the <body> classes, kept in step.
   function dress(w, title) {
