@@ -1796,10 +1796,10 @@ body.mode-player .sidebar { width: 230px; }
    buttons), while the bar still lays out as if this were 240 px wide: the buttons stay in the middle. */
 /* --side: as wide as the right side (the middle centred) while the middle keeps 600 px; narrower windows
    give the middle the room, down to 220 px for the song's name (the middle shifts left). */
-.lp-bar-meta { --side: clamp(220px, calc(100% - var(--rw, 240px) - 600px), calc(var(--rw, 240px) - 48px)); /* (− 48: the cover on the left is 64 px, the bar's right padding 16) */ --meta-w: max(var(--side), calc(50% - 362px)); width: var(--meta-w); margin-right: calc(var(--side) - var(--meta-w)); position: relative; z-index: 1; box-sizing: border-box; }
+.lp-bar-meta { --side: clamp(140px, calc(100% - var(--rw, 240px) - 600px), calc(var(--rw, 240px) - 48px)); /* (− 48: the cover on the left is 64 px, the bar's right padding 16) */ --meta-w: max(var(--side), calc(50% - 362px)); width: var(--meta-w); margin-right: calc(var(--side) - var(--meta-w)); position: relative; z-index: 1; box-sizing: border-box; }
 .lp-bar-meta b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lp-bar-meta > span:not(.lp-np-rate) { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lp-bar-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.lp-bar-mid { flex: 1; min-width: 214px; display: flex; flex-direction: column; align-items: center; }
 .lp-transport { display: flex; align-items: center; gap: 12px; }
 .lp-ico { width: 32px; height: 32px; padding: 0; border: 0; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
 .lp-ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -1815,6 +1815,24 @@ body.mode-player .sidebar { width: 230px; }
 .lp-time input { flex: 1; height: 22px; margin: 0; }
 .lp-bar-right { display: flex; align-items: center; gap: 6px; flex: none; min-width: 240px; justify-content: flex-end; }
 .lp-bar-right > * { flex: none; } /* (the volume slider never squeezed: the bar's right side is as wide as its buttons, --rw) */
+.lp-bar-sec { display: flex; align-items: center; gap: 6px; flex: none; }
+.lp-more { display: none; }
+.lp-bar.is-more .lp-more { display: grid; }
+.lp-bar.is-more .lp-bar-right { min-width: 0; }
+.lp-bar.is-more .lp-bar-sec:not(.open) { display: none; }
+.lp-bar.is-more .lp-bar-sec.open { position: fixed; z-index: 3050; display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-width: 196px; padding: 6px; border: 1px solid var(--text); background: var(--panel); box-shadow: 0 10px 28px rgba(0, 0, 0, .35); }
+.lp-bar.is-more .lp-bar-sec.open .lp-ico { width: 100%; height: 32px; padding: 0 8px; display: flex; align-items: center; gap: 10px; justify-content: flex-start; font: 11px var(--mono); color: var(--text); }
+.lp-bar.is-more .lp-bar-sec.open .lp-ico.hidden { display: none; }
+.lp-bar.is-more .lp-bar-sec.open .lp-ico:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.lp-bar.is-more .lp-bar-sec.open .lp-ico.on { color: var(--red); }
+.lp-bar.is-more .lp-bar-sec.open .lp-ico::after { content: attr(aria-label); white-space: nowrap; }
+.lp-bar.is-more .lp-bar-sec.open .lp-dj span { width: 18px; text-align: center; flex: none; }
+@media (max-width: 1050px) {
+  .lp-transport { gap: 8px; }
+  .lp-bar-right, .lp-bar-sec { gap: 3px; }
+  .lp-volwrap { width: 72px; }
+}
+.lp-bar.is-more.in-fsl > .lp-speed.in-bar { width: 160px; padding: 0 8px 0 4px; }
 #lp-vol { width: 90px; margin: 0; }
 @media (max-width: 1150px) { .lp-now { display: none; } }
 .lp-now-body > * { flex-shrink: 0; }
