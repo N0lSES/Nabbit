@@ -1674,7 +1674,7 @@ function buildArtistPage(a, page, o = {}) {
     a.thumbnail ? el('div', { className: 'ap-pic' }, el('img', { src: a.thumbnail, alt: '' })) : null,
     el('div', { className: 'ap-meta' },
       el('div', { className: 'album-kind', textContent: `Artist · ${where}` }),
-      el('h2', { className: 'ap-name', textContent: a.name || 'Artist' }),
+      (() => { const n = el('h2', { className: 'ap-name', textContent: a.name || 'Artist' }); if (window.AiTags) window.AiTags.markArtist(n, a.name); return n; })(),
       a.subs ? el('div', { className: 'meta-line', textContent: a.subs }) : null,
       desc,
       o.extra && o.extra.length ? el('div', { className: 'ap-btns' }, out, ...o.extra) : out)));
@@ -2134,7 +2134,9 @@ $('tb-min').onclick = () => window.api.winControl('min');
 $('tb-max').onclick = () => window.api.winControl('max').then(showFilled);
 $('tb-close').onclick = () => window.api.winControl('close');
 document.querySelector('.titlebar').addEventListener('dblclick', (e) => {
-  if (document.documentElement.classList.contains('glass') && !e.target.closest('button')) window.api.winControl('max').then(showFilled);
+  // (Not on the search bar, its results, or anything else you can click or type in.)
+  if (e.target.closest('button, input, textarea, select, a, .gs, .gs-panel, [role="menu"], [role="listbox"]')) return;
+  if (document.documentElement.classList.contains('glass')) window.api.winControl('max').then(showFilled);
 });
 window.api.onWinState(showFilled);
 // Maximized / full screen: solid (main.js turns the blur off there and back on after).

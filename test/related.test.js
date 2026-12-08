@@ -21,3 +21,15 @@ test('related: the tab, then its sections in order', () => {
   assert.equal(s[1].items[0].type, 'artists');
   assert.equal(s[2].text, 'A duo from Leeds.');
 });
+
+test('song radio: the up-next list in order, the song it started from left out', () => {
+  const Y = require('../downloader/ytmusic');
+  const pv = (videoId, title, artist) => ({ playlistPanelVideoRenderer: { videoId, title: { runs: [{ text: title }] }, shortBylineText: { runs: [{ text: artist }] }, lengthText: { runs: [{ text: '3:05' }] } } });
+  const json = { contents: { x: { playlistPanelRenderer: { contents: [pv('aaaaaaaaaaa', 'Seed', 'A'), pv('bbbbbbbbbbb', 'Two', 'B'), { playlistPanelVideoWrapperRenderer: { primaryRenderer: pv('ccccccccccc', 'Three', 'C') } }] } } } };
+  const r = Y.parseRadio(json, 'aaaaaaaaaaa');
+  assert.deepStrictEqual(r.map((x) => [x.url, x.title, x.artist, x.duration]), [['https://music.youtube.com/watch?v=bbbbbbbbbbb', 'Two', 'B', 185], ['https://music.youtube.com/watch?v=ccccccccccc', 'Three', 'C', 185]]);
+  const rq = Y.radioRequest('aaaaaaaaaaa');
+  const body = JSON.parse(rq.init.body);
+  assert.equal(body.playlistId, 'RDAMVMaaaaaaaaaaa');
+  assert.equal(body.videoId, 'aaaaaaaaaaa');
+});

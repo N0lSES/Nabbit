@@ -70,4 +70,32 @@ function playIndex(store) {
   return out;
 }
 
-module.exports = { songKey, parseLoved, planLoves, playIndex };
+/** Your most played songs from the history: [{ artist, title, album, image, n, last (ms) }], most
+ *  played first (ties: played last first), at most limit. skip(key) leaves a song out. */
+function topSongs(store, limit = 2000, skip = null) {
+  const out = new Map();
+  if (!store || !Array.isArray(store.rows)) return [];
+  const split = (s) => { const i = String(s || '').indexOf('\u0001'); return i < 0 ? ['', String(s || '')] : [s.slice(0, i), s.slice(i + 1)]; };
+  const keys = store.tracks.map((s) => { const [a, t] = split(s); return songKey(a, t); });
+  for (const r of store.rows) {
+    const k = keys[r[3]];
+    if (!k || (skip && skip(k))) continue;
+    let o = out.get(k);
+    if (!o) {
+      const [artist, title] = split(store.tracks[r[3]]);
+      o = { artist, title, album: '', image: '', n: 0, last: 0 };
+      out.set(k, o);
+    }
+    o.n++;
+    const ms = r[0] * 1000;
+    // Its album and picture as of the latest play that has them.
+    if (ms >= o.last) {
+      o.last = ms;
+      if (r[2] >= 0 && store.albums && store.albums[r[2]]) o.album = split(store.albums[r[2]])[1];
+      if (r[4] >= 0 && store.images && /^https:\/\//.test(store.images[r[4]] || '')) o.image = store.images[r[4]];
+    }
+  }
+  return [...out.values()].sort((a, b) => (b.n - a.n) || (b.last - a.last)).slice(0, limit);
+}
+
+module.exports = { songKey, parseLoved, planLoves, playIndex, topSongs };

@@ -168,7 +168,7 @@
     commonDefaults: { gain: 0.7, smooth: 0, beat: 1.05, analyzer: 'bank', bpo: '36', release: 305, dbFloor: 30, res: '1', fps: '0' },
     setup(v) {
       const s = v.state;
-      s.hist = []; // the last spectra (newest first), for each layer's delay
+      s.hist = []; s.histT = []; // the last spectra (newest first) and when each was (s.t), for each layer's delay
       s.prev = null; // last frame's, for smoothing over time
       s.parts = []; s.fire = [];
       s.spin = 0; s.t = 0; s.shake = [0, 0];
@@ -274,7 +274,13 @@
       s.graph = { raw: Float32Array.from(raw), out: spec };
       }
       s.hist.unshift(spec);
-      if (s.hist.length > MAXL * 12 + 1) s.hist.length = MAXL * 12 + 1;
+      s.histT.unshift(s.t);
+      // Kept for as long as the slowest layer looks back (in time: the same at any frame rate).
+      const keepS = (MAXL * 12) / 60 + 0.1;
+      let n0 = s.hist.length;
+      while (n0 > 2 && s.t - s.histT[n0 - 1] > keepS) n0--;
+      if (n0 > 600) n0 = 600;
+      s.hist.length = n0; s.histT.length = n0;
       // The bass for bounce and rumble, smoothed the same way.
       const b0 = Math.min(1, a.bass * 1.4);
       s.bassS = (s.bassS || 0) + (b0 - (s.bassS || 0)) * (b0 > (s.bassS || 0) ? 1 - (1 - T.bassAttack) ** (a.dt * 60) : 1 - (1 - T.bassRelease) ** (a.dt * 60));
@@ -318,7 +324,13 @@
       for (let k = L - 1; k >= 0; k--) {
         const color = p[`c${k + 1}`];
         const web = p.mode === 'web' || p.mode === 'combo';
-        const lag = p.delay && web ? Math.min(s.hist.length - 1, k * T.delayF) : 0;
+        // Each layer behind the one in front by Delay frames at 60 fps, as a time: so the gap between
+        // the layers stays the same however fast it's drawn.
+        let lag = 0;
+        if (p.delay && web && k) {
+          const at = s.t - (k * T.delayF) / 60;
+          while (lag < s.hist.length - 1 && s.histT[lag] > at) lag++;
+        }
         const sp = s.hist[lag] || spec;
         let hk = 1 + k * sepK * T.stepH, rk = R * (1 + k * sepK * T.stepR);
         if (p.mode === 'stack' || p.mode === 'combo') hk = 1 + k * sepK * T.stepH * 4;

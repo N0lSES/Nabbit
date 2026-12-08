@@ -165,4 +165,24 @@ function matchLocal(want, tracks) {
   return best ? best.x : null;
 }
 
-module.exports = { parseTextList, isLink, videoIdOf, ytmCreateRequest, ytmAddRequest, ytmRemoveRequest, ytmSetIds, syncPlan, ytmPlaylistUrl, scCreateBody, toM3U, toCSV, toText, matchLocal, norm };
+/** Your songs most like want (for picking by hand): up to n library objects, best first. q: words typed instead. */
+function nearLocal(want, tracks, n = 8, q = '') {
+  const words = (x) => String(x || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1);
+  const tw = q ? words(q) : words(want.title), aw = q ? [] : words(String(want.artist || '').split(/,|&| x /i)[0]);
+  if (!tw.length) return [];
+  const out = [];
+  for (const x of tracks || []) {
+    if (!x || !x.path) continue;
+    const xt = new Set(words(x.title)), xa = new Set([...words(x.artist), ...words(x.albumArtist)]);
+    const all = q ? new Set([...xt, ...xa, ...words(x.album)]) : xt;
+    const hit = tw.filter((w) => all.has(w)).length;
+    if (!hit) continue;
+    let score = hit / tw.length + (norm(x.title) === norm(want.title) ? 1 : 0);
+    if (aw.length) score += aw.filter((w) => xa.has(w)).length / aw.length;
+    if (!q && want.duration && x.duration) score += Math.max(0, 1 - Math.abs(want.duration - x.duration) / 30) * 0.5;
+    out.push({ score, x });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, n).map((o) => o.x);
+}
+
+module.exports = { parseTextList, nearLocal, isLink, videoIdOf, ytmCreateRequest, ytmAddRequest, ytmRemoveRequest, ytmSetIds, syncPlan, ytmPlaylistUrl, scCreateBody, toM3U, toCSV, toText, matchLocal, norm };

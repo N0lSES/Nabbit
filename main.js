@@ -454,6 +454,10 @@ function createWindow() {
   });
   for (const ev of ['enter-full-screen', 'enter-html-full-screen']) win.on(ev, applyBlur);
   for (const ev of ['unmaximize', 'leave-full-screen', 'leave-html-full-screen']) win.on(ev, reapplyBlur);
+  // Running from source, the taskbar button belongs to electron.exe and can take its icon: name Nabbit's own.
+  if (process.platform === 'win32' && !app.isPackaged) {
+    try { win.setAppDetails({ appId: 'com.nabbit.app', appIconPath: path.join(__dirname, 'src', 'assets', 'icon.ico'), appIconIndex: 0, relaunchDisplayName: 'Nabbit (dev)' }); } catch { /* the window's own icon stays */ }
+  }
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
   win.once('ready-to-show', () => {
     const reveal = () => {
@@ -532,6 +536,8 @@ function showSplash(patch) {
     frame: false,
     resizable: false,
     show: false,
+    // (Not its own taskbar button: the main window is Nabbit's. An update keeps one, as the main window is hidden then.)
+    skipTaskbar: splashData.mode !== 'update',
     backgroundColor: windowBackground(),
     title: app.isPackaged ? 'Nabbit' : 'Nabbit (dev)',
     icon: path.join(__dirname, 'src', 'assets', 'icon.png'),
@@ -558,7 +564,8 @@ ipcMain.handle('splash-state', () => splashData);
 // (Saved sign-ins opened first: secretsWarm.)
 app.whenReady().then(async () => {
   nativeTheme.themeSource = savedTheme();
-  if (!startHidden) {
+  // (The splash shows only just after an update — or the dev --updated preview — not on every start.)
+  if (!startHidden && process.argv.includes('--updated')) {
     showSplash({
       mode: mockUpdate ? 'update' : 'boot',
       version: app.getVersion(),
@@ -828,7 +835,7 @@ ipcMain.handle('settings-set', async (_e, patch = {}) => {
   if ('discordAppId' in p && (p.discordAppId === '' || /^\d{15,25}$/.test(String(p.discordAppId)))) writeSettings({ discordAppId: String(p.discordAppId) });
   if ('discordLookServer' in p && (p.discordLookServer === '' || /^https:\/\/[\w.-]+(:\d+)?\/?$/.test(String(p.discordLookServer)))) { writeSettings({ discordLookServer: String(p.discordLookServer).replace(/\/+$/, '') }); setImmediate(dcUpdate); }
   for (const k of ['discordAlbum', 'discordTime', 'discordPlay']) if (k in p) writeSettings({ [k]: !!p[k] });
-  if (Object.keys(p).some((k) => k.startsWith('discord'))) dcUpdate();
+  if (Object.keys(p).some((k) => k.startsWith('discord'))) { dcUpdate(); dcNetSync(); }
   if ('mediaKeys' in p) { writeSettings({ mediaKeys: !!p.mediaKeys }); applyMediaKeys(); }
   if ('windowBlur' in p) {
     writeSettings({ windowBlur: !!p.windowBlur });
@@ -3183,6 +3190,31 @@ async function streamYtPick(meta, next) {
   if (!yt) throw new Error(next ? 'No other music video found.' : 'No music video found on YouTube.');
   return yt;
 }
+// No music video found (or the wrong one): one you picked from a YouTube search, kept for that song
+// (your file: in the library; a streamed song: by artist and title), then fetched like a found one.
+// o: { path } (your file) or { meta: { title, artist } } (streamed); v: { id, title, channel }.
+ipcMain.handle('yt-video-pick', async (_e, o = {}, v = {}) => {
+  const id = String(v.id || '');
+  if (!/^[\w-]{6,20}$/.test(id)) throw new Error('Not a YouTube video.');
+  const yt = { id, title: String(v.title || '').slice(0, 300), channel: String(v.channel || '').slice(0, 200), picked: true };
+  if (o.path) {
+    if (!libKnown(o.path)) throw new Error('Not in the library.');
+    const L = libLoad();
+    const u = (L.user[o.path] = { ...(L.user[o.path] || {}) });
+    u.yt = yt; u.ytV = YT_PICK_V;
+    if (u.ytSkip) u.ytSkip = u.ytSkip.filter((x) => x !== id);
+    libSave();
+    return { ...yt, file: await ytVideoFile(id, o.path) };
+  }
+  const meta = o.meta || {};
+  const title = music.searchTitle(String(meta.title || '').trim());
+  const artist = libCore.firstArtist(meta.artist);
+  if (!title) throw new Error('No title.');
+  const found = loopFoundGet();
+  found[`${artist.toLowerCase()}|${title.toLowerCase()}`] = { yt, at: Date.now(), skip: [], v: YT_PICK_V };
+  loopFoundSave();
+  return { ...yt, file: await ytVideoFile(id, String(meta.key || '')) };
+});
 ipcMain.handle('stream-yt-video', async (_e, meta = {}) => {
   const who = `${meta.artist || '?'} - ${meta.title || '?'} (streamed)`;
   for (let tries = 0; ; tries++) {
@@ -3888,6 +3920,7 @@ function netStart() {
     if (tsNet.state !== 'off') Object.assign(tsNet, { state: 'error', error: tsNet.error || `It stopped (${code}).` });
     netNotify();
     if (share.via === 'net') setShare({ state: 'error', error: 'Remote access stopped.', via: '' });
+    if (dcNet.on) { dcNet.on = false; dcUpdate(); }
   });
   return true;
 }
@@ -3902,6 +3935,8 @@ function netEvent(m) {
     // Just connected: share links come up through it when they're on.
     // (Also when they were on through the Tailscale app: Nabbit's own connection is used from then on.)
     if (tsNet.state === 'Running' && was !== 'Running' && readSettings().shareOn && share.via !== 'net') { shareStop(true); shareStart(); }
+    // Discord's pictures come up on it too (or go back to the other ways when it drops).
+    if ((tsNet.state === 'Running') !== (was === 'Running')) { if (tsNet.state !== 'Running') dcNet.on = false; dcNetSync(); }
     return;
   }
   if (m.type === 'serve') {
@@ -3914,6 +3949,7 @@ function netEvent(m) {
 function netStop() {
   const c = tsNet.child;
   tsNet.child = null;
+  if (dcNet.on) { dcNet.on = false; setTimeout(dcUpdate, 0); }
   Object.assign(tsNet, { state: 'off', login: '', error: '' });
   if (c) { try { c.stdin.write('{"cmd":"quit"}\n'); } catch { /* gone */ } setTimeout(() => { try { c.kill(); } catch { /* gone */ } }, 3000); }
   netNotify();
@@ -4070,7 +4106,7 @@ function dcOpts() {
 }
 function dcAvatarUrl() {
   if (dcOpts().picture !== 'mine') return null;
-  const b = shareBase();
+  const b = dcBase();
   // Dancing (or asleep): the animated badge, once it's online (badgeUrl).
   const anim = badgeUrl();
   if (anim) return anim;
@@ -4160,12 +4196,12 @@ const dcCovers = new Map();   // hash → cover file, served at /n/<token>-<hash
 function dcArtOf(p) {
   const c = dcArtCache.get(p);
   // A shared cover is only good while Share links are on; one found online is kept.
-  if (!c || (c.shared && !shareBase()) || (!c.shared && shareBase())) return null;
+  if (!c || (c.shared && c.shared !== dcBase()) || (!c.shared && dcBase())) return null;
   return c.url;
 }
 const dcNorm = (x) => String(x || '').toLowerCase().replace(/\s*[([][^)\]]*(?:deluxe|edition|remaster|version|expanded|anniversary|bonus)[^)\]]*[)\]]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
 async function dcLocalArt(p, song) {
-  const base = shareBase();
+  const base = dcBase();
   let url = '';
   if (base) {
     const f = await coverFile(p, 512).catch(() => null);
@@ -4179,7 +4215,7 @@ async function dcLocalArt(p, song) {
   // Data saver: no looking it up on YouTube Music (it shows without a cover).
   if (!url && readSettings().dataSaver) return '';
   if (!url) url = await dcFindCover(song).catch(() => '');
-  dcArtCache.set(p, { url, shared: !!base });
+  dcArtCache.set(p, { url, shared: base });
   if (dcArtCache.size > 500) dcArtCache.delete(dcArtCache.keys().next().value);
   return url;
 }
@@ -4228,12 +4264,13 @@ ipcMain.on('discord-look', (_e, look = {}) => {
 function dcServe(req, res) {
   let p;
   try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { return false; }
-  const m = /^(?:\/nabbit)?\/n\/([A-Za-z0-9_-]{22})-([0-9a-f]{12})\.(png|jpg|gif)$/.exec(p);
+  const m = /^(?:\/nabbit|\/nabbit-dc)?\/n\/([A-Za-z0-9_-]{22})-([0-9a-f]{12})\.(png|jpg|gif)$/.exec(p);
   if (!m) return false;
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return true; }
   // .png: your Nabbit; .jpg: the cover of the song you're playing (only covers Nabbit gave Discord);
   // .gif: his badge, dancing or asleep (badge-gif.js).
-  const file = m[3] === 'png' ? dcAvatarFile() : m[3] === 'gif' ? (badgeGifs.get(m[2]) || null) : dcCovers.get(m[2]);
+  // (A GIF from an earlier run is still on disk: Discord may ask for it again.)
+  const file = m[3] === 'png' ? dcAvatarFile() : m[3] === 'gif' ? (badgeGifs.get(m[2]) || path.join(app.getPath('userData'), 'badges', `${m[2]}.gif`)) : dcCovers.get(m[2]);
   if (m[1] !== dcToken() || !file || !isFile(file)) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); return true; }
   res.writeHead(200, { 'Content-Type': m[3] === 'png' ? 'image/png' : m[3] === 'gif' ? 'image/gif' : 'image/jpeg', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Content-Length': fs.statSync(file).size });
   if (req.method === 'HEAD') { res.end(); return true; }
@@ -4241,6 +4278,50 @@ function dcServe(req, res) {
   return true;
 }
 app.whenReady().then(() => setTimeout(dcUpdate, 3000));
+
+// Discord's pictures (your Nabbit, his dancing GIF, your songs' covers) on Nabbit's own Tailscale
+// (Remote access): https://<this PC>.ts.net/nabbit-dc/n/…, through Funnel, whether Share links are on
+// or not. A tiny server on 127.0.0.1 answers only those addresses. Without Remote access, Share links'
+// address is used (when on), else the look server.
+const DC_MOUNT = '/nabbit-dc';
+const dcNet = { server: null, port: 0, on: false, starting: false, error: '' };
+function dcBase() {
+  if (dcNet.on && netReady()) return `https://${tsNet.dns}${DC_MOUNT}`;
+  return shareBase();
+}
+function dcNetServer() {
+  if (dcNet.server) return Promise.resolve(dcNet.port);
+  return new Promise((resolve, reject) => {
+    const srv = require('http').createServer((req, res) => {
+      const t0 = Date.now();
+      res.on('close', () => shareLog(`${new Date().toISOString()} ${req.method} ${String(req.url).replace(/\/n\/[A-Za-z0-9_-]{22}-/, '/n/…-')} → ${res.statusCode} ${res.writableFinished ? 'done' : 'cut off'} ${Date.now() - t0} ms · ${String(req.headers['user-agent'] || '-').slice(0, 120)}`));
+      if (dcServe(req, res)) return;
+      res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found');
+    });
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => { dcNet.server = srv; dcNet.port = srv.address().port; resolve(dcNet.port); });
+  });
+}
+// Called when Remote access connects or drops, and when the Discord settings change.
+async function dcNetSync() {
+  const o = dcOpts();
+  const want = netReady() && o.mode !== 'off' && o.picture === 'mine';
+  if (!want) {
+    if (dcNet.on) { dcNet.on = false; if (tsNet.child) netSend({ cmd: 'unserve', id: 'discord' }); dcUpdate(); }
+    return;
+  }
+  if (dcNet.on || dcNet.starting) return;
+  dcNet.starting = true;
+  try {
+    const port = await dcNetServer();
+    await netServe('discord', DC_MOUNT, port, true);
+    dcNet.on = true; dcNet.error = '';
+    dcUpdate();
+  } catch (e) {
+    dcNet.error = e.message;
+    dcLog(`Couldn't put Discord's pictures on Remote access (${e.message})`);
+  } finally { dcNet.starting = false; }
+}
 
 // ---------- His status badge: Discord and the stream widget (src/nabbit-badge.js, src/badge-dance.js) ----------
 // Discord: an animated GIF of him dancing to the song (a loop at its tempo) or asleep (paused): at your
@@ -4269,7 +4350,7 @@ function badgeCheck(o) {
 }
 function badgeUrl() {
   if (!dcBadge) return null;
-  const b = shareBase();
+  const b = dcBase();
   if (b) {
     if (!badgeGifs.has(dcBadge.hash)) {
       try {
@@ -4400,12 +4481,11 @@ function shareServer() {
     // Every request in userData/share-log.txt (who asked for what, and the answer): shows what Discord
     // fetched when an embed doesn't appear. Kept short.
     const srv = require('http').createServer((req, res) => {
-      if (dcServe(req, res)) return; // your Nabbit, for Discord
       const t0 = Date.now(), sock = req.socket, w0 = sock ? sock.bytesWritten : 0;
       res.on('close', () => {
         const ms = Date.now() - t0, bytes = sock ? Math.max(0, sock.bytesWritten - w0) : 0;
         const mb = bytes >= 1e6 ? ` ${(bytes / 1e6).toFixed(1)} MB${ms > 50 ? ` at ${((bytes / 1e6) / (ms / 1000)).toFixed(1)} MB/s` : ''}` : bytes ? ` ${Math.round(bytes / 1e3)} KB` : '';
-        shareLog(`${new Date().toISOString()} ${req.method} ${String(req.url).replace(/\/v\/[A-Za-z0-9_-]{8}[A-Za-z0-9_-]*/, (m) => `${m.slice(0, 11)}…`)} ${req.headers.range || '-'} → ${res.statusCode} ${res.writableFinished ? 'done' : 'cut off'}${mb} ${ms} ms · ${String(req.headers['user-agent'] || '-').slice(0, 120)}`);
+        shareLog(`${new Date().toISOString()} ${req.method} ${String(req.url).replace(/\/v\/[A-Za-z0-9_-]{8}[A-Za-z0-9_-]*/, (m) => `${m.slice(0, 11)}…`).replace(/\/n\/[A-Za-z0-9_-]{22}-/, '/n/…-')} ${req.headers.range || '-'} → ${res.statusCode} ${res.writableFinished ? 'done' : 'cut off'}${mb} ${ms} ms · ${String(req.headers['user-agent'] || '-').slice(0, 120)}`);
         // Discord's whole-file downloads show how fast your upload reaches it: kept (averaged) to size
         // the lighter copies.
         // A download Discord gave up on counts too: what got through in that time is the speed.
@@ -4418,6 +4498,7 @@ function shareServer() {
           shareNotify();
         }
       });
+      if (dcServe(req, res)) return; // your Nabbit and covers, for Discord (logged too)
       handle(req, res);
     });
     srv.on('error', reject);
@@ -4702,7 +4783,7 @@ function secretsWarm() {
 }
 function secretsWarm1() {
   const s = readSettings(), a = accountsRead();
-  const saved = [s.lastfmSecret, s.lastfmSk, s.slskPass, (a.soundcloud || {}).token, (a.server || {}).pass, (a.server || {}).key, (a.spotify || {}).refresh].filter(Boolean);
+  const saved = [s.lastfmSecret, s.lastfmSk, s.slskPass, s.lyrTrKey, s.sidKey_audd, s.sidKey_acr, s.sidKey_audiotag, s.sidSecret, (a.soundcloud || {}).token, (a.server || {}).pass, (a.server || {}).key, (a.spotify || {}).refresh].filter(Boolean);
   return Promise.race([Promise.all(saved.map(secretOpen)), new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
 }
 let lastfm = null;
@@ -7444,13 +7525,13 @@ ipcMain.handle('sc-comment', async (_e, song, text, at = null) => {
   return { id: j && j.id ? String(j.id) : null };
 });
 // Your SoundCloud library's whole lists (the home reads only the first page of each): likes, playlists
-// and albums, history, who you follow, page by page (up to 2000).
+// and albums, history, who you follow, page by page (up to 10,000).
 const scPaged = async (first, params, take) => {
   const out = [];
   let page = await scApi(first, params);
-  for (let n = 0; page && n < 20; n++) {
+  for (let n = 0; page && n < 60; n++) {
     for (const x of page.collection || []) { const r = take(x); if (r) out.push(r); }
-    if (!page.next_href || out.length >= 2000) break;
+    if (!page.next_href || out.length >= 10000) break;
     const u = new URL(page.next_href);
     page = await scApi(u.pathname.replace(/^\//, ''), Object.fromEntries([...u.searchParams].filter(([k]) => k !== 'client_id')));
   }
@@ -7468,13 +7549,13 @@ ipcMain.handle('sc-library-all', async (_e, kind) => {
   }
   return [];
 });
-// Every song you like on SoundCloud (newest first, up to 2000): for Nabbit's Loved.
+// Every song you like on SoundCloud (newest first, up to 10,000): for Nabbit's Loved.
 ipcMain.handle('sc-likes-all', async () => {
   const me = await scMeId();
   const rows = [];
   let page = await scApi(`users/${me}/track_likes`, { limit: 200 });
   let complete = false;
-  for (let n = 0; page && n < 10; n++) {
+  for (let n = 0; page && n < 50; n++) {
     for (const x of page.collection || []) { const r = x && x.track ? soundcloud.parseRow(x.track, 'songs') : null; if (r) { r.lovedAt = Date.parse(x.created_at) || null; rows.push(r); } }
     if (!page.next_href) { complete = true; break; }
     const u = new URL(page.next_href);
@@ -7699,6 +7780,8 @@ async function plcTitle(url) {
 }
 // One song on the place you picked → { row, loose } or null. loose: matched without its length (check it).
 ipcMain.handle('plc-find', (_e, target, t = {}) => plcFindOne(target, t));
+// Picking a song by hand (Check these): your songs most like it, or like the words typed.
+ipcMain.handle('plc-local-near', (_e, t = {}, q = '') => plc.nearLocal({ title: String(t.title || ''), artist: String(t.artist || ''), duration: Number(t.duration) || null }, Object.values(libLoad().tracks), 8, String(q || '').slice(0, 200)).map(plcSong));
 async function plcFindOne(target, t = {}) {
   const want = { kind: 'track', title: String(t.title || ''), artist: String(t.artist || ''), duration: Number(t.duration) || null };
   if (!want.title) return null;
@@ -9300,11 +9383,54 @@ async function gtx(text, to) {
     roman: sents.map((x) => (typeof x.src_translit === 'string' ? x.src_translit : '')).join(''),
   };
 }
+// Your own translator (Settings → Lyrics translation), for the translation (Google still writes the
+// romanization: they don't): DeepL with your key, or a LibreTranslate server. → [line …] in order.
+async function deeplLines(lines, to, key) {
+  const host = /:fx$/.test(key) ? 'https://api-free.deepl.com' : 'https://api.deepl.com';
+  const out = [];
+  for (let k = 0; k < lines.length; k += 50) {
+    const body = new URLSearchParams();
+    for (const x of lines.slice(k, k + 50)) body.append('text', x);
+    body.append('target_lang', to.toUpperCase() === 'EN' ? 'EN-US' : to.toUpperCase() === 'PT' ? 'PT-BR' : to.toUpperCase());
+    const r = await net.fetch(`${host}/v2/translate`, { method: 'POST', headers: { Authorization: `DeepL-Auth-Key ${key}`, 'content-type': 'application/x-www-form-urlencoded' }, body: body.toString(), signal: AbortSignal.timeout(20000) });
+    if (r.status === 403) throw new Error('DeepL refused the key (check it in Settings → Lyrics translation)');
+    if (r.status === 456) throw new Error("DeepL: this month's free characters are used up");
+    if (!r.ok) throw new Error(`DeepL answered ${r.status}`);
+    const j = await r.json();
+    for (const x of j.translations || []) out.push(String(x.text || ''));
+  }
+  return out;
+}
+async function libreLines(lines, to, url, key) {
+  const r = await net.fetch(`${url.replace(/\/+$/, '')}/translate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ q: lines, source: 'auto', target: to, format: 'text', ...(key ? { api_key: key } : {}) }), signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error(`LibreTranslate answered ${r.status}`);
+  const j = await r.json();
+  const t = j.translatedText;
+  return Array.isArray(t) ? t.map(String) : [String(t || '')];
+}
+const lyrTrOpts = () => {
+  const s = readSettings();
+  const service = ['google', 'deepl', 'libre'].includes(s.lyrTrService) ? s.lyrTrService : 'google';
+  return { service, key: dec(s.lyrTrKey), url: /^https?:\/\/\S+$/i.test(s.lyrTrUrl || '') ? s.lyrTrUrl : '', to: /^[a-z]{2,3}$/.test(s.lyrTrTo || '') ? s.lyrTrTo : '' };
+};
+ipcMain.handle('lyrics-tr-get', () => { const o = lyrTrOpts(); return { service: o.service, hasKey: !!readSettings().lyrTrKey, url: o.url, to: o.to }; });
+ipcMain.handle('lyrics-tr-set', async (_e, o = {}) => {
+  const patch = {};
+  if (['google', 'deepl', 'libre'].includes(o.service)) patch.lyrTrService = o.service;
+  if (typeof o.key === 'string') patch.lyrTrKey = o.key.trim() ? await enc(o.key.trim().slice(0, 200)) : '';
+  if (typeof o.url === 'string') patch.lyrTrUrl = /^https?:\/\/\S+$/i.test(o.url.trim()) ? o.url.trim() : '';
+  if (typeof o.to === 'string') patch.lyrTrTo = /^[a-z]{2,3}$/.test(o.to) ? o.to : '';
+  writeSettings(patch);
+  const x = lyrTrOpts();
+  return { service: x.service, hasKey: !!readSettings().lyrTrKey, url: x.url, to: x.to };
+});
 ipcMain.handle('lyrics-translate', async (_e, lines, to) => {
   const L = (Array.isArray(lines) ? lines : []).slice(0, 400).map((x) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 300));
-  to = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(String(to || '')) ? String(to) : 'en';
+  const opt = lyrTrOpts();
+  to = opt.to || (/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(String(to || '')) ? String(to) : 'en');
   if (!L.some(Boolean)) return null;
-  const key = crypto.createHash('sha1').update(`${to}|${L.join('\n')}`).digest('hex');
+  const own = (opt.service === 'deepl' && opt.key) || (opt.service === 'libre' && opt.url) ? opt.service : '';
+  const key = crypto.createHash('sha1').update(`${own}|${to}|${L.join('\n')}`).digest('hex');
   const kept = lyrXCache.get(key);
   if (kept.hit) return kept.value;
   // Lines in groups of up to ~3000 letters (blank lines left out and put back after).
@@ -9329,10 +9455,134 @@ ipcMain.handle('lyrics-translate', async (_e, lines, to) => {
         }
       }
     }
-  } catch (e) { console.warn('Lyrics translation:', e.message); return null; }
-  const out = { lang, to, translation, romanization };
+  } catch (e) { console.warn('Lyrics translation:', e.message); if (!own) return null; }
+  // Your own translator for the translation itself (Google's romanization kept).
+  let by = 'Google';
+  if (own) {
+    const idxs = L.map((x, i) => (x ? i : -1)).filter((i) => i >= 0);
+    try {
+      const got = own === 'deepl' ? await deeplLines(idxs.map((i) => L[i]), to, opt.key) : await libreLines(idxs.map((i) => L[i]), to, opt.url, opt.key);
+      if (got.length === idxs.length) { idxs.forEach((i, k) => { translation[i] = (got[k] || '').trim(); }); by = own === 'deepl' ? 'DeepL' : 'LibreTranslate'; }
+    } catch (e) { console.warn('Lyrics translation:', e.message); if (!translation.some(Boolean)) return { lang, to, translation, romanization, error: e.message }; }
+  }
+  const out = { lang, to, translation, romanization, by };
   lyrXCache.set(key, out);
   return out;
+});
+// ---------- Backup / restore (backup.js; Settings → Backup) ----------
+const backup = require('./backup');
+const bkDir = () => { const d = readSettings().backupDir; return typeof d === 'string' && path.isAbsolute(d) ? d : path.join(app.getPath('documents'), 'Nabbit', 'Backups'); };
+const bkEvery = () => { const n = readSettings().backupEvery; return [0, 1, 7, 30].includes(n) ? n : 7; };
+const bkInfo = () => ({ dir: bkDir(), every: bkEvery(), last: Number(readSettings().backupLast) || 0, lastFile: readSettings().backupLastFile || '' });
+function bkWrite(file, local) {
+  // (the library as it is now, not as last saved)
+  if (lib) { clearTimeout(libSaveTimer); try { fs.writeFileSync(libFile(), JSON.stringify(lib)); } catch { /* as saved */ } }
+  const { buf, counts } = backup.make(app.getPath('userData'), local, { version: app.getVersion(), pc: require('os').hostname() });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.part`, buf);
+  fs.renameSync(`${file}.part`, file);
+  writeSettings({ backupLast: Date.now(), backupLastFile: file });
+  return { file, bytes: buf.length, ...counts };
+}
+ipcMain.handle('backup-info', () => bkInfo());
+ipcMain.handle('backup-set', async (_e, o = {}) => {
+  const patch = {};
+  if ([0, 1, 7, 30].includes(Number(o.every))) patch.backupEvery = Number(o.every);
+  if (o.pickDir) {
+    const r = await dialog.showOpenDialog(win, { title: 'Where automatic backups go', defaultPath: bkDir(), properties: ['openDirectory', 'createDirectory'] });
+    if (!r.canceled && r.filePaths[0]) patch.backupDir = r.filePaths[0];
+  }
+  writeSettings(patch);
+  return bkInfo();
+});
+ipcMain.handle('backup-open-dir', () => { try { fs.mkdirSync(bkDir(), { recursive: true }); } catch { /* shown anyway */ } return shell.openPath(bkDir()); });
+ipcMain.handle('backup-make', async (_e, local = {}) => {
+  const r = await dialog.showSaveDialog(win, { title: 'Back up Nabbit', defaultPath: path.join(bkDir(), backup.autoName().replace(/ \d{4}(\.nabbit-backup)$/, '$1')), filters: [{ name: 'Nabbit backup', extensions: ['nabbit-backup'] }] });
+  if (r.canceled || !r.filePath) return null;
+  return bkWrite(r.filePath, local);
+});
+// The window asks now and then (with its own saved data); made when one is due.
+ipcMain.handle('backup-auto', (_e, local = {}) => {
+  const every = bkEvery();
+  if (!every) return null;
+  if (Date.now() - (Number(readSettings().backupLast) || 0) < every * 864e5 - 36e5) return null;
+  try {
+    const out = bkWrite(path.join(bkDir(), backup.autoName().replace('.nabbit-backup', ' (auto).nabbit-backup')), local);
+    backup.prune(bkDir(), 5);
+    return out;
+  } catch (e) { console.warn('Automatic backup:', e.message); return { error: e.message }; }
+});
+let bkPicked = null;
+ipcMain.handle('backup-inspect', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Restore a Nabbit backup', defaultPath: bkDir(), properties: ['openFile'], filters: [{ name: 'Nabbit backup', extensions: ['nabbit-backup'] }, { name: 'All files', extensions: ['*'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const doc = backup.read(fs.readFileSync(r.filePaths[0]));
+  bkPicked = { file: r.filePaths[0], doc };
+  return { file: r.filePaths[0], ...backup.summary(doc) };
+});
+// Restores the backup picked: your current state backed up first (… (before restore)), the files
+// written, the window's saved data handed over at the next start (preload.js), and Nabbit restarts.
+ipcMain.handle('backup-restore', (_e, local = {}, parts = null) => {
+  // parts: some of settings, library, playlists, history, other, themes, window (the window's own data); null: all.
+  const want = Array.isArray(parts) ? parts.filter((x) => typeof x === 'string') : null;
+  if (!bkPicked) throw new Error('Pick a backup first.');
+  const { doc } = bkPicked;
+  let safety = '';
+  try { safety = bkWrite(path.join(bkDir(), backup.autoName().replace('.nabbit-backup', ' (before restore).nabbit-backup')), local).file; } catch (e) { throw new Error(`Couldn't back up what's here first (${e.message}), so nothing was changed.`); }
+  clearTimeout(libSaveTimer);
+  lib = null;
+  backup.restore(doc, app.getPath('userData'), want);
+  if (!want || want.includes('window')) { try { fs.writeFileSync(path.join(app.getPath('userData'), 'restore-local.json'), JSON.stringify(doc.local || {})); } catch { /* the files are back anyway */ } }
+  bkPicked = null;
+  setTimeout(() => { for (const job of jobs.values()) { try { job.cancel(); } catch { /* gone */ } } app.relaunch(); app.exit(0); }, 600);
+  return { safety };
+});
+// (sync, from preload.js before the page's scripts: the restored window data, once)
+ipcMain.on('backup-pending-local', (e) => {
+  const f = path.join(app.getPath('userData'), 'restore-local.json');
+  let out = null;
+  try { out = JSON.parse(fs.readFileSync(f, 'utf8')); fs.unlinkSync(f); } catch { out = null; }
+  e.returnValue = out;
+});
+// ---------- Song identification (src/song-id.js): your own AudD / ACRCloud / AudioTag key ----------
+const songid = require('./songid');
+const sidOpts = () => {
+  const s = readSettings();
+  const svc = songid.SERVICES.includes(s.sidService) ? s.sidService : 'audiotag';
+  return { svc, key: dec(s[`sidKey_${svc}`]), secret: dec(s.sidSecret), host: s.sidHost || '', secs: [8, 12, 15, 20].includes(s.sidSecs) ? s.sidSecs : 12 };
+};
+const sidPublic = () => { const s = readSettings(), o = sidOpts(); return { service: o.svc, hasKey: !!s[`sidKey_${o.svc}`], hasSecret: !!s.sidSecret, host: o.host, secs: o.secs }; };
+ipcMain.handle('songid-get', () => sidPublic());
+ipcMain.handle('songid-set', async (_e, o = {}) => {
+  const patch = {};
+  if (songid.SERVICES.includes(o.service)) patch.sidService = o.service;
+  const svc = patch.sidService || sidOpts().svc; // (a key for each service)
+  if (typeof o.key === 'string') patch[`sidKey_${svc}`] = o.key.trim() ? await enc(o.key.trim().slice(0, 300)) : '';
+  if (typeof o.secret === 'string') patch.sidSecret = o.secret.trim() ? await enc(o.secret.trim().slice(0, 300)) : '';
+  if (typeof o.host === 'string') patch.sidHost = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(o.host.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '')) ? o.host.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '') : '';
+  if ([8, 12, 15, 20].includes(Number(o.secs))) patch.sidSecs = Number(o.secs);
+  writeSettings(patch);
+  return sidPublic();
+});
+ipcMain.handle('songid-identify', async (_e, wav) => {
+  if (!wav || !(wav.byteLength > 44) || wav.byteLength > 8e6) return { error: 'No sound was recorded' };
+  const o = sidOpts();
+  try { return await songid.identify({ ...o, wav: Buffer.from(wav), fetch: (u, x) => net.fetch(u, { ...x, signal: AbortSignal.timeout(45000) }) }); }
+  catch (e) { return { error: /abort|timeout/i.test(e.message) ? 'The recognition service didn\'t answer' : `Couldn't reach the recognition service (${e.message})` }; }
+});
+// "This PC" listening: the renderer asks for the screen with system sound ("loopback"); only granted
+// for a few seconds after song ID asks (songid-arm), and the picture is dropped right away.
+let sidArmed = 0;
+ipcMain.handle('songid-arm', () => { sidArmed = Date.now() + 5000; return true; });
+app.whenReady().then(() => {
+  try {
+    const { session, desktopCapturer } = require('electron');
+    session.defaultSession.setDisplayMediaRequestHandler((req, cb) => {
+      if (Date.now() > sidArmed) { cb({}); return; }
+      sidArmed = 0;
+      desktopCapturer.getSources({ types: ['screen'] }).then((src) => cb(src[0] ? { video: src[0], audio: 'loopback' } : {})).catch(() => cb({}));
+    });
+  } catch (e) { console.warn('Song ID loopback:', e.message); }
 });
 // ---------- SponsorBlock: the non-music parts of a music video (src/player-mode.js skips them) ----------
 // The community's list (sponsor.ajay.app) of a video's intros, skits and outros (its "music_offtopic"
@@ -10385,6 +10635,81 @@ ipcMain.handle('ytm-related', async (_e, song = {}) => {
   try { const out = await job; relatedCache.set(key, out); if (relatedCache.size > 100) relatedCache.delete(relatedCache.keys().next().value); ytmRelatedCache.set(key, out); return out; } catch (e) { relatedCache.delete(key); throw e; }
 });
 
+// ---------- AI music (src/ai-tags.js) ----------
+// Zoundhub's public list of artists with signs of AI-made music (zoundhub.com, which grew out of Soul
+// Over AI): fetched once a day into <userData>/ai-artists.json as names (and their Zoundhub score), so
+// songs by them get an "AI" tag. A list of signals, not proof: Settings says so, and "Not AI" overrides it.
+const AI_URL = 'https://zoundhub.com/data/artists-all.json';
+const aiFile = () => path.join(app.getPath('userData'), 'ai-artists.json');
+let aiList = null, aiBusy = null;
+function aiRead() {
+  if (!aiList) { try { aiList = JSON.parse(fs.readFileSync(aiFile(), 'utf8')); } catch { aiList = { at: 0, artists: [] }; } }
+  return aiList;
+}
+async function aiFetch() {
+  if (aiBusy) return aiBusy;
+  aiBusy = (async () => {
+    const r = await net.fetch(AI_URL, { headers: { 'User-Agent': `Nabbit/${app.getVersion()}` }, signal: AbortSignal.timeout(60000) });
+    if (!r.ok) throw new Error(`Zoundhub answered ${r.status}`);
+    const j = await r.json();
+    const rows = (Array.isArray(j && j.artists) ? j.artists : []).filter((a) => a && typeof a.name === 'string' && a.name.trim())
+      .map((a) => ({ name: a.name.trim().slice(0, 120), slug: typeof a.slug === 'string' ? a.slug.slice(0, 120) : '', score: Number(a.sh_score) || 0, rating: Number(a.rating) || 0 }));
+    if (!rows.length) throw new Error('Zoundhub sent an empty list');
+    aiList = { at: Date.now(), artists: rows };
+    try { fs.writeFileSync(aiFile(), JSON.stringify(aiList)); } catch { /* kept in memory */ }
+    send('ai-list-changed');
+    return aiList;
+  })().finally(() => { aiBusy = null; });
+  return aiBusy;
+}
+const aiStale = () => Date.now() - (aiRead().at || 0) > 24 * 3600e3;
+ipcMain.handle('ai-list', async (_e, o = {}) => {
+  if (o.refresh || (aiStale() && !aiRead().artists.length)) { try { await aiFetch(); } catch (e) { if (o.refresh) throw e; } }
+  else if (aiStale()) aiFetch().catch((e) => console.warn('AI list:', e.message)); // (in the background: the one kept is used meanwhile)
+  const L = aiRead();
+  return { at: L.at || 0, artists: L.artists || [] };
+});
+
+// ---------- Song radio (Player: when the queue runs out, "Keep going") ----------
+// YouTube Music's radio from a song: a streamed one by its id, any other found there by name first.
+// → { items: [streamed songs], seed } (items empty when it isn't on YouTube Music).
+const radioCache = new Map();
+// What it asked and got, in userData\radio-log.txt (kept short).
+function radioLog(line) {
+  try {
+    const f = path.join(app.getPath('userData'), 'radio-log.txt');
+    let old = '';
+    try { old = fs.readFileSync(f, 'utf8'); } catch { /* new */ }
+    fs.writeFileSync(f, `${old}${new Date().toISOString()} ${line}\n`.split('\n').slice(-200).join('\n'));
+  } catch { /* not kept */ }
+}
+ipcMain.handle('ytm-radio', async (_e, song = {}) => {
+  try {
+    const out = await radioFor(song);
+    radioLog(`"${String(song.title || '').slice(0, 80)}" ${song.url ? 'by link' : 'by name'} → ${out.items.length} songs${out.seed ? ` (from ${out.seed})` : ' (not found on YouTube Music)'}`);
+    return out;
+  } catch (e) { radioLog(`"${String(song.title || '').slice(0, 80)}" failed: ${e.message}`); throw e; }
+});
+async function radioFor(song) {
+  let vid = ytVideoId(song.url);
+  if (!vid) {
+    if (!song.title) return { items: [] };
+    const row = await findOnYtm({ kind: 'track', title: String(song.title), artist: song.artist ? String(song.artist) : null, duration: Number(song.duration) || null }).catch(() => null);
+    vid = row ? ytVideoId(row.url) : null;
+    if (!vid) return { items: [] };
+  }
+  const kept = radioCache.get(vid);
+  if (kept && Date.now() - kept.at < 30 * 60e3) return kept.out;
+  const rq = ytmusic.radioRequest(vid);
+  const r = await net.fetch(rq.url, { ...rq.init, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error(`YouTube Music answered ${r.status}.`);
+  const out = { items: ytmusic.parseRadio(await r.json(), vid).slice(0, 50), seed: vid };
+  // Nothing in the answer: kept for a moment only (it may have been a hiccup).
+  if (out.items.length) radioCache.set(vid, { at: Date.now(), out });
+  if (radioCache.size > 50) radioCache.delete(radioCache.keys().next().value);
+  return out;
+}
+
 // ---------- Comments (Player → beside the song; read only) ----------
 // The song's comments: SoundCloud's first, else YouTube's (a YouTube song as it is, anything else
 // found on YouTube Music first).
@@ -10712,6 +11037,21 @@ ipcMain.handle('hist-add', (_e, entries) => {
   for (const e of list) if (e.t > Date.now() - 3 * 3600e3) xpEvent({ kind: 'listen', s: e.s, whole: e.s >= 90 });
   return list.length;
 });
+// When each of your songs was last played (Never played / Not played in a year, in Local Files): from
+// Nabbit's own history (every year; a file by its path, or the same song by artist and title) and the
+// Last.fm history Nabbit keeps. → { [path]: last play (ms) } for songs that have one.
+ipcMain.handle('hist-last-played', () => {
+  const byKey = new Map(), bySong = new Map();
+  const note = (m, k, t) => { if (k && t > (m.get(k) || 0)) m.set(k, t); };
+  for (const y of histYears()) for (const e of histRead(y)) { note(byKey, e.key, e.t); note(bySong, lfsync.songKey(e.artist, e.title), e.t); }
+  const out = {};
+  for (const t of Object.values(libLoad().tracks)) {
+    if (!t || !t.path) continue;
+    const last = Math.max(byKey.get(`p:${t.path}`) || 0, bySong.get(lfsync.songKey(t.artist || t.albumArtist, t.title)) || 0, Number(t.lfLast) || 0);
+    if (last) out[t.path] = last;
+  }
+  return out;
+});
 // Song info (Player → right-click a song → Song info): Last.fm's page for it (your own API key; with your
 // username, your plays and whether you loved it) and how often you've played it in Nabbit (your
 // history, every year): { lf, hist: { plays, secs, first, last } }.
@@ -10893,6 +11233,18 @@ function lfsAddPlay(t, ts) {
     lfsSaveTimer = setTimeout(() => { lfsSave(st); send('lib-changed'); }, 3000);
   } catch { /* stats later */ }
 }
+// Most played: your most played songs that aren't among your files (those come with Local Files'
+// lfPlays), to stream. → [{ artist, title, album, image, n, last }]
+ipcMain.handle('lastfm-top-songs', (_e, limit = 2000) => {
+  const user = lfsUser();
+  const st = user ? lfsLoad(user) : null;
+  if (!st || !st.rows.length) return [];
+  const mine = new Set();
+  const L = libLoad();
+  const hidden = libHiddenTest(L);
+  for (const t of Object.values(L.tracks)) if (!hidden(t.path)) { const k = lfsync.songKey(t.artist || t.albumArtist, t.title); if (k) mine.add(k); }
+  return lfsync.topSongs(st, Math.max(1, Math.min(5000, Number(limit) || 2000)), (k) => mine.has(k));
+});
 // The song playing (a streamed one too): your plays of it.
 ipcMain.handle('lastfm-plays-of', (_e, artist, title) => {
   const ix = lfPlays();
@@ -11367,6 +11719,28 @@ ipcMain.handle('conv-engine', () => ({
 // through the page's media session.
 const MEDIA_KEYS = { MediaPlayPause: 'playpause', MediaNextTrack: 'next', MediaPreviousTrack: 'prev', MediaStop: 'stop' };
 const media = { has: false, playing: false, held: false, failed: [] };
+// Nabbit shown or tucked away (double-press play / pause, or your own shortcut).
+function toggleWindow() {
+  if (!win || win.isDestroyed()) { showWindow(); return; }
+  if (win.isVisible() && !win.isMinimized() && win.isFocused()) {
+    if (readSettings().closeToTray !== false) win.hide(); else win.minimize();
+  } else showWindow();
+}
+// A media key: play / pause pressed twice quickly shows or hides Nabbit (Settings: on by default), the
+// second press putting playback back as it was.
+let ppAt = 0;
+function mediaKeyPressed(name, acc) {
+  mediaKeyAt = Date.now();
+  const send = (n) => { if (win && !win.isDestroyed()) win.webContents.send('media-key', n); };
+  if (name === 'playpause' && readSettings().mediaDouble !== false && Date.now() - ppAt < 450) {
+    ppAt = 0;
+    send('playpause-undo'); // (the first press's play / pause, put back)
+    toggleWindow();
+    return;
+  }
+  if (name === 'playpause') ppAt = Date.now();
+  send(name);
+}
 function applyMediaKeys() {
   const want = media.has && readSettings().mediaKeys !== false && !!win && !win.isDestroyed();
   if (want === media.held) return;
@@ -11375,8 +11749,8 @@ function applyMediaKeys() {
   for (const [acc, name] of Object.entries(MEDIA_KEYS)) {
     try {
       if (want) {
-        const ok = globalShortcut.register(acc, () => { mediaKeyAt = Date.now(); if (win && !win.isDestroyed()) win.webContents.send('media-key', name); });
-        if (!ok) media.failed.push(acc); // another app holds it
+        const ok = globalShortcut.register(acc, () => mediaKeyPressed(name, acc));
+        if (!ok) media.failed.push(acc); // another app holds it (Windows' media controls still reach Nabbit)
       } else if (globalShortcut.isRegistered(acc)) globalShortcut.unregister(acc);
     } catch { media.failed.push(acc); }
   }
@@ -11417,6 +11791,39 @@ function applyThumbar() {
     ]);
   } catch { /* the window isn't on the taskbar right now */ }
 }
+// Your own shortcuts that work everywhere (Settings → Keyboard shortcuts): { action: 'Ctrl+Alt+P', … }.
+const GLOBAL_ACTIONS = ['playpause', 'next', 'prev', 'volup', 'voldown', 'mute', 'like', 'songid', 'show'];
+let globalHeld = new Map(); // accelerator → action
+let globalFailed = [];
+function applyGlobalKeys() {
+  for (const acc of globalHeld.keys()) { try { globalShortcut.unregister(acc); } catch { /* gone */ } }
+  globalHeld = new Map();
+  globalFailed = [];
+  const keys = readSettings().globalKeys || {};
+  for (const a of GLOBAL_ACTIONS) {
+    const acc = typeof keys[a] === 'string' ? keys[a].trim() : '';
+    if (!acc || globalHeld.has(acc) || Object.prototype.hasOwnProperty.call(MEDIA_KEYS, acc)) continue;
+    try {
+      const ok = globalShortcut.register(acc, () => {
+        if (a === 'show') { toggleWindow(); return; }
+        mediaKeyAt = Date.now();
+        if (win && !win.isDestroyed()) win.webContents.send('media-key', a);
+      });
+      if (ok) globalHeld.set(acc, a); else globalFailed.push(a);
+    } catch { globalFailed.push(a); }
+  }
+}
+app.whenReady().then(() => applyGlobalKeys());
+ipcMain.handle('global-keys-get', () => ({ keys: readSettings().globalKeys || {}, failed: globalFailed, mediaFailed: media.failed, double: readSettings().mediaDouble !== false }));
+ipcMain.handle('global-keys-set', (_e, o = {}) => {
+  const now = { ...(readSettings().globalKeys || {}) };
+  for (const a of GLOBAL_ACTIONS) if (a in (o.keys || {})) { const v = String(o.keys[a] || '').trim(); if (v && /^[\w+ ,./\\[\]\-=;'`]{1,40}$/.test(v)) now[a] = v; else delete now[a]; }
+  const patch = { globalKeys: now };
+  if (typeof o.double === 'boolean') patch.mediaDouble = o.double;
+  writeSettings(patch);
+  applyGlobalKeys();
+  return { keys: now, failed: globalFailed, mediaFailed: media.failed, double: readSettings().mediaDouble !== false };
+});
 ipcMain.handle('media-state', (_e, st = {}) => {
   const has = !!(st && st.has), playing = !!(st && st.playing);
   const changed = has !== media.has || playing !== media.playing;

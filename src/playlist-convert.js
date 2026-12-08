@@ -16,6 +16,7 @@
   let foundFor = '';      // the target the matches are for
   let run = 0;            // the search running (a new one or Stop ends it)
   let accounts = null;
+  let view = null;        // Check these: the rows being checked (their numbers), else all of them
 
   // ---------- Files / Playlists ----------
   function setMode(m) {
@@ -71,8 +72,10 @@
     $('pc-read-note').textContent = 'Reading…';
     try {
       list = await window.api.plcRead(mine ? { playlistId: mine } : { text });
+      { const rb = $('pc-resume'); if (rb) rb.remove(); }
       found = new Array(list.tracks.length);
       foundFor = '';
+      view = null;
       $('pc-read-note').textContent = '';
       // Where it came from isn't where it goes: pick another place.
       if ((list.from === 'YouTube Music' || list.from === 'YouTube') && target === 'ytmusic') target = 'soundcloud';
@@ -81,6 +84,7 @@
       paintHead();
       paintTarget();
       paintList();
+      keep();
     } catch (e) {
       $('pc-read-note').textContent = clean(e);
     } finally {
@@ -91,7 +95,7 @@
   $('pc-read').addEventListener('click', read);
   $('pc-src').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || !/\n/.test($('pc-src').value))) { e.preventDefault(); $('pc-mine').value = ''; read(); } });
   $('pc-src').addEventListener('input', () => { if ($('pc-src').value.trim()) $('pc-mine').value = ''; });
-  $('pc-clear').addEventListener('click', () => { stop(); $('pc-src').value = ''; $('pc-mine').value = ''; list = null; found = []; $('pc-box').classList.add('hidden'); $('pc-read-note').textContent = ''; });
+  $('pc-clear').addEventListener('click', () => { stop(); closePick(); $('pc-src').value = ''; $('pc-mine').value = ''; list = null; found = []; view = null; $('pc-box').classList.add('hidden'); $('pc-read-note').textContent = ''; forget(); });
 
   function paintHead() {
     $('pc-box').classList.toggle('hidden', !list);
@@ -137,9 +141,12 @@
   for (const b of document.querySelectorAll('#pc-targets .seg')) b.addEventListener('click', () => {
     if (target === b.dataset.t) return;
     stop();
+    closePick();
     target = b.dataset.t;
+    view = null;
     paintTarget();
     paintList();
+    keep();
   });
   $('pc-file').addEventListener('change', paintTarget);
 
@@ -155,11 +162,12 @@
     ol.style.height = '';
     rowsJob = null;
     if (!list) { paintFoot(); return; }
-    rowsJob = window.LazyList.virtual(ol, list.tracks.length, rowFor);
+    if (view && (!needsSearch() || foundFor !== target)) view = null;
+    rowsJob = window.LazyList.virtual(ol, view ? view.length : list.tracks.length, (k) => rowFor(view ? view[k] : k));
     paintFoot();
   }
   function paintRows(idx) {
-    if (rowsJob) for (const i of idx) rowsJob.refresh(i);
+    if (rowsJob) for (const i of idx) { const k = view ? view.indexOf(i) : i; if (k >= 0) rowsJob.refresh(k); }
     paintFoot();
   }
   function rowFor(i) {
@@ -183,10 +191,16 @@
         }
       }
       li.append(res);
+      // Pick the right one by hand: a match to check, a song not found, or (on hover) any match.
+      if (needsSearch() && f !== undefined) {
+        const p = h('button', { type: 'button', className: `pc-pick${state === 'ok' ? ' quiet' : ''}`, textContent: state === 'miss' ? 'Find…' : state === 'loose' ? 'Check…' : 'Change…', title: 'Pick the right song yourself' });
+        p.onclick = (e) => { e.stopPropagation(); openPick(i, li); };
+        li.append(p);
+      } else li.append(h('span', { className: 'pc-pick-sp' }));
       // A match can be left out (a wrong one).
       if (needsSearch() && f) {
         const x = h('button', { type: 'button', className: 'pc-x', textContent: f.skip ? '+' : '✕', title: f.skip ? 'Put it back' : 'Leave this one out' });
-        x.onclick = () => { f.skip = !f.skip; paintRows([i]); };
+        x.onclick = () => { f.skip = !f.skip; paintRows([i]); keep(); };
         li.append(x);
       } else li.append(h('span', { className: 'pc-x-sp' }));
       return li;
@@ -211,6 +225,11 @@
     else if (!needsSearch()) status.textContent = `${list.tracks.length} songs`;
     else if (!looked) status.textContent = `Find the songs on ${NAMES[target]}, then make the playlist.`;
     else status.textContent = `${ok} of ${list.tracks.length} found${loose ? ` · ${loose} to check` : ''}${looked < list.tracks.length ? ` · ${list.tracks.length - looked} not looked for yet` : ''}`;
+    const toCheck = needsSearch() ? m.filter((f) => f === null || (f && f.loose && !f.skip)).length : 0;
+    const chk = $('pc-check');
+    chk.classList.toggle('hidden', !!run || !(view || toCheck));
+    chk.textContent = view ? 'Show all songs' : `Check these (${toCheck})`;
+    chk.title = view ? '' : 'Only the songs not found and the matches that may be wrong, to pick the right ones yourself';
     $('pc-find').classList.toggle('hidden', !needsSearch());
     $('pc-find').textContent = looked && looked < list.tracks.length ? 'Find the rest' : looked ? 'Find again' : 'Find songs';
     $('pc-find').disabled = !!run;
@@ -229,13 +248,15 @@
     const me = Date.now();
     run = me;
     if (foundFor !== target) { found = new Array(list.tracks.length); foundFor = target; }
+    view = null;
+    closePick();
     const again = found.every((f) => f !== undefined);
     if (again) found = new Array(list.tracks.length);
     const todo = list.tracks.map((_, i) => i).filter((i) => found[i] === undefined);
     paintList();
     let next = 0, painted = 0;
     const dirty = new Set();
-    const tick = (i) => { dirty.add(i); if (Date.now() - painted > 250) { painted = Date.now(); paintRows([...dirty]); dirty.clear(); } };
+    const tick = (i) => { dirty.add(i); keepSoon(); if (Date.now() - painted > 250) { painted = Date.now(); paintRows([...dirty]); dirty.clear(); } };
     await Promise.all(Array.from({ length: target === 'library' ? 8 : 4 }, async () => {
       while (run === me && next < todo.length) {
         const i = todo[next++];
@@ -337,8 +358,171 @@
     fillMine();
   }
   function done(text, label, fn) {
+    forget();
     const status = $('pc-status');
     status.textContent = text;
     if (label && fn) { status.append(' '); const b = h('button', { type: 'button', className: 'link-btn', textContent: label }); b.onclick = fn; status.append(b); }
   }
+  // ---------- Check these: picking the right song by hand ----------
+  $('pc-check').addEventListener('click', () => {
+    closePick();
+    if (view) view = null;
+    else {
+      const m = matchesFor();
+      view = list.tracks.map((_, i) => i).filter((i) => m[i] === null || (m[i] && m[i].loose && !m[i].skip));
+      if (!view.length) view = null;
+    }
+    paintList();
+    if (view) { const ol = $('pc-list'); ol.scrollTop = 0; const first = ol.querySelector('.pc-row'); if (first) openPick(view[0], first); }
+  });
+  const pick = h('div', { className: 'pc-pickbox hidden' });
+  pick.setAttribute('role', 'dialog');
+  pick.setAttribute('aria-label', 'Pick the right song');
+  document.body.append(pick);
+  let pickAt = -1, pickSeq = 0;
+  function closePick() { pickAt = -1; pickSeq++; pick.classList.add('hidden'); }
+  document.addEventListener('mousedown', (e) => { if (pickAt >= 0 && !pick.contains(e.target) && !e.target.closest('.pc-pick')) closePick(); });
+  document.addEventListener('keydown', (e) => { if (pickAt >= 0 && e.key === 'Escape') closePick(); });
+  const sources = () => (target === 'library' ? ['files'] : target === 'nabbit' ? ['files', 'ytmusic', 'soundcloud'] : target === 'stream' ? ['ytmusic', 'soundcloud'] : [target]);
+  const SRC = { files: 'Your files', ytmusic: 'YouTube Music', soundcloud: 'SoundCloud' };
+  let pickSrc = '';
+  function placePick(anchor) {
+    const r = anchor.getBoundingClientRect();
+    const w = Math.min(520, window.innerWidth - 16);
+    pick.style.width = `${w}px`;
+    pick.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)))}px`;
+    const below = r.bottom + 4, hgt = pick.offsetHeight || 360;
+    pick.style.top = `${Math.round(below + hgt > window.innerHeight - 8 ? Math.max(8, r.top - hgt - 4) : below)}px`;
+  }
+  // The next song to check (Check these), after picking one.
+  function nextPick(i) {
+    if (!view) { closePick(); return; }
+    const k = view.indexOf(i);
+    const n = view[k + 1];
+    if (n == null) { closePick(); $('pc-status').textContent = 'All checked.'; return; }
+    rowsJob && rowsJob.scrollTo(k + 1);
+    setTimeout(() => { const row = [...$('pc-list').querySelectorAll('.pc-row')].find((r) => r.querySelector('.pc-n') && Number(r.querySelector('.pc-n').textContent) === n + 1); openPick(n, row || $('pc-list')); }, 60);
+  }
+  function setPick(i, row, have) {
+    found[i] = { row, loose: false, picked: true, ...(have ? { have: true } : {}) };
+    paintRows([i]);
+    keep();
+    nextPick(i);
+  }
+  async function openPick(i, anchor) {
+    if (!list) return;
+    const t = list.tracks[i], f = matchesFor()[i];
+    pickAt = i;
+    const my = ++pickSeq;
+    if (!sources().includes(pickSrc)) pickSrc = sources()[target === 'nabbit' && !(f && f.have) ? 1 : 0];
+    pick.textContent = '';
+    pick.classList.remove('hidden');
+    const head = h('div', { className: 'pc-pk-head' }, h('span', { className: 'pc-pk-n', textContent: `${String(i + 1).padStart(2, '0')}${view ? ` · ${view.indexOf(i) + 1} of ${view.length}` : ''}` }),
+      h('span', { className: 'pc-pk-want' }, h('b', { textContent: t.title }), h('i', { textContent: [t.artist, t.album, clock(t.duration)].filter(Boolean).join(' · ') })));
+    const x = h('button', { type: 'button', className: 'pc-pk-x', textContent: '✕', title: 'Close (Esc)' });
+    x.onclick = closePick;
+    head.append(x);
+    pick.append(head);
+    if (sources().length > 1) {
+      const seg = h('div', { className: 'pc-pk-src' });
+      for (const s of sources()) { const b = h('button', { type: 'button', className: s === pickSrc ? 'on' : '', textContent: SRC[s] }); b.onclick = () => { pickSrc = s; openPick(i, anchor); }; seg.append(b); }
+      pick.append(seg);
+    }
+    const qIn = h('input', { type: 'text', className: 'pc-pk-q', spellcheck: false, value: [t.artist, t.title].filter(Boolean).join(' '), placeholder: 'Search with other words' });
+    qIn.setAttribute('aria-label', 'Search');
+    const list2 = h('div', { className: 'pc-pk-list' });
+    const acts = h('div', { className: 'pc-pk-acts' });
+    if (f && f.loose && !f.skip) { const ok = h('button', { type: 'button', className: 'ghost', textContent: 'The match is right' }); ok.onclick = () => { f.loose = false; paintRows([i]); keep(); nextPick(i); }; acts.append(ok); }
+    if (f !== null && !(f && f.skip)) { const out = h('button', { type: 'button', className: 'ghost', textContent: 'Leave it out' }); out.onclick = () => { if (f) f.skip = true; paintRows([i]); keep(); nextPick(i); }; acts.append(out); }
+    if (view) { const sk = h('button', { type: 'button', className: 'ghost', textContent: 'Skip for now' }); sk.onclick = () => nextPick(i); acts.append(sk); }
+    pick.append(qIn, list2, acts);
+    placePick(anchor);
+    const search = async () => {
+      const q = qIn.value.trim();
+      const me = ++pickSeq;
+      list2.textContent = '';
+      list2.append(h('p', { className: 'hint small', textContent: 'Looking…' }));
+      let rows = [];
+      try {
+        if (pickSrc === 'files') rows = (await window.api.plcLocalNear(t, q === [t.artist, t.title].filter(Boolean).join(' ') ? '' : q)) || [];
+        else if (q) rows = ((await window.api.musicSearch(q, 'songs', pickSrc)) || []).slice(0, 8);
+      } catch { rows = []; }
+      if (me !== pickSeq) return;
+      list2.textContent = '';
+      if (!rows.length) { list2.append(h('p', { className: 'hint small', textContent: 'Nothing found. Try other words.' })); placePick(anchor); return; }
+      for (const r of rows) {
+        const d = t.duration && r.duration ? Math.round(r.duration - t.duration) : null;
+        const off = d != null && Math.abs(d) > 10;
+        const same = f && f.row && ((r.url && f.row.url === r.url) || (r.path && f.row.path === r.path));
+        const item = h('div', { className: `pc-pk-row${same ? ' cur' : ''}` });
+        if (r.thumbnail) item.append(h('span', { className: 'pc-pk-art', style: `background-image:url("${String(r.thumbnail).replace(/"/g, '%22')}")` }));
+        else item.append(h('span', { className: 'pc-pk-art empty' }));
+        item.append(h('span', { className: 'pc-pk-tt' }, h('b', { textContent: r.title || '' }), h('i', { textContent: [r.artist, r.album].filter(Boolean).join(' · ') })));
+        item.append(h('span', { className: `pc-pk-len${off ? ' off' : ''}`, textContent: `${clock(r.duration)}${off ? ` (${d > 0 ? '+' : ''}${d}s)` : ''}`, title: off ? 'A different length from the original' : '' }));
+        if (r.url && pickSrc !== 'files' && window.Player) {
+          const pv = h('button', { type: 'button', className: 'pc-pk-pv', textContent: '▶', title: 'Listen' });
+          pv.onclick = () => window.Player.play({ url: r.url, title: r.title, artist: r.artist, thumbnail: r.thumbnail || null, duration: r.duration || 0 });
+          item.append(pv);
+        }
+        const use = h('button', { type: 'button', className: 'primary pc-pk-use', textContent: same ? 'Chosen' : 'Use this' });
+        use.onclick = () => setPick(i, { title: r.title || '', artist: r.artist || '', album: r.album || '', duration: Number(r.duration) || null, url: r.url || null, path: r.path || null, id: r.id || null, thumbnail: r.thumbnail || null }, pickSrc === 'files');
+        item.append(use);
+        list2.append(item);
+      }
+      placePick(anchor);
+    };
+    qIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+    if (my === pickSeq) { search(); setTimeout(() => qIn.focus(), 0); }
+  }
+
+  // ---------- Picking up where you left off ----------
+  // The playlist read, where it goes and what was found so far are kept on this PC until it's made
+  // (or Clear), so closing Nabbit halfway through finding (or checking) loses nothing.
+  const KEY = 'nabbit.plcSession';
+  let keepTimer = 0;
+  function keep() {
+    clearTimeout(keepTimer); keepTimer = 0;
+    if (!list) return;
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ v: 1, at: Date.now(), list, target, foundFor, name: $('pc-name').value, mine: $('pc-mine').value, src: $('pc-src').value.slice(0, 20000),
+        found: Array.from({ length: list.tracks.length }, (_, i) => (found[i] === undefined ? 0 : found[i])) }));
+    } catch { /* too big to keep */ }
+  }
+  function keepSoon() { if (!keepTimer) keepTimer = setTimeout(keep, 1500); }
+  function forget() { clearTimeout(keepTimer); keepTimer = 0; try { localStorage.removeItem(KEY); } catch { /* fine */ } const b = $('pc-resume'); if (b) b.remove(); }
+  $('pc-name').addEventListener('change', keepSoon);
+  window.addEventListener('beforeunload', () => { if (keepTimer) keep(); });
+  function offerResume() {
+    if (list || $('pc-resume')) return;
+    let s = null;
+    try { s = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { s = null; }
+    if (!s || !s.list || !Array.isArray(s.list.tracks) || !s.list.tracks.length) return;
+    const n = s.list.tracks.length, looked = (s.found || []).filter((f) => f !== 0).length, ok = (s.found || []).filter((f) => f && !f.skip).length;
+    const when = new Date(s.at || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const box = h('div', { className: 'pc-resume', id: 'pc-resume' },
+      h('span', {}, h('b', { textContent: `“${s.name || s.list.title || 'Playlist'}” isn't finished` }),
+        h('i', { textContent: `${n} songs from ${s.list.from}${s.foundFor && looked ? ` · ${ok} of ${n} found on ${NAMES[s.foundFor] || s.foundFor}${looked < n ? ` (${n - looked} not looked for yet)` : ''}` : ''} · ${when}` })));
+    const go = h('button', { type: 'button', className: 'primary', textContent: 'Pick up where I left off' });
+    go.onclick = () => {
+      box.remove();
+      list = s.list;
+      target = s.target || target;
+      foundFor = s.foundFor || '';
+      found = Array.from({ length: n }, (_, i) => { const f = (s.found || [])[i]; return f === 0 || f === undefined ? undefined : f; });
+      view = null;
+      $('pc-src').value = s.src || '';
+      if (s.mine && [...$('pc-mine').options].some((o) => o.value === s.mine)) $('pc-mine').value = s.mine;
+      paintHead();
+      if (s.name) $('pc-name').value = s.name;
+      paintTarget();
+      paintList();
+    };
+    const no = h('button', { type: 'button', className: 'ghost', textContent: 'Forget it' });
+    no.onclick = forget;
+    box.append(no, go);
+    $('pc').prepend(box);
+  }
+  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.cv-mode[data-cvmode="playlists"]')) setTimeout(offerResume, 0); });
+  if (!$('pc').classList.contains('hidden')) fillMine().then(offerResume);
+  window.PlaylistConverter.offerResume = offerResume;
 })();

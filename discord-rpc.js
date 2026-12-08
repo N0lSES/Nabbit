@@ -141,6 +141,17 @@ function toolsText(types) {
   return { text: say(parts[0]), sub: parts.length > 1 ? parts.slice(1).map(say).join(' · ') : 'in Nabbit' };
 }
 
+// An activity without its times (compared on their own: closeTimes).
+const sameKey = (a) => JSON.stringify(a ? { ...a, timestamps: undefined } : null);
+function closeTimes(a, b) {
+  const x = (a && a.timestamps) || {}, y = (b && b.timestamps) || {};
+  for (const k of ['start', 'end']) {
+    if ((x[k] == null) !== (y[k] == null)) return false;
+    if (x[k] != null && Math.abs(x[k] - y[k]) >= 2000) return false;
+  }
+  return true;
+}
+
 // ---------- The connection ----------
 // Connects when there's something to show, keeps trying (every 15 s) while Discord isn't running,
 // and sends the newest activity once connected. set(null) clears it.
@@ -175,7 +186,7 @@ class Presence {
     sock.on('data', decoder((op, msg) => {
       if (op === OP.PING) { sock.write(encode(OP.PONG, msg || {})); return; }
       if (op === OP.CLOSE) { this.log(`Discord closed the connection: ${(msg && msg.message) || ''}`); sock.destroy(); return; }
-      if (msg && msg.evt === 'READY') { this.ready = true; this.sent = undefined; this.flush(); return; }
+      if (msg && msg.evt === 'READY') { this.ready = true; this.sent = undefined; this.sentWant = undefined; this.flush(); return; }
       if (msg && msg.evt === 'ERROR') this.log(`Discord: ${(msg.data && msg.data.message) || 'error'}`);
     }));
     sock.on('error', () => {});
@@ -191,15 +202,26 @@ class Presence {
     if (this.closed || !this.appId) return;
     this.timer = setTimeout(() => { this.timer = null; this.kick(); }, 15000);
   }
+  // Discord takes about 5 updates in 20 s and quietly drops the rest (it then shows an old song), so
+  // they go at most one every GAP ms: changes in between are held, and the newest is sent when the gap
+  // is up. A song's times moved by under 2 s (the same song, reported again) aren't a change.
   flush() {
     if (!this.ready || !this.sock) return;
-    const key = JSON.stringify(this.want);
-    if (key === this.sent) return;
+    const key = sameKey(this.want);
+    if (key === this.sent && closeTimes(this.want, this.sentWant)) return;
+    const wait = (this.sentAt || 0) + Presence.GAP - Date.now();
+    if (wait > 0) {
+      if (!this.paceTimer) this.paceTimer = setTimeout(() => { this.paceTimer = null; this.flush(); }, wait);
+      return;
+    }
     this.sent = key;
+    this.sentWant = this.want;
+    this.sentAt = Date.now();
     this.sock.write(encode(OP.FRAME, { cmd: 'SET_ACTIVITY', args: { pid: process.pid, activity: this.want || null }, nonce: crypto.randomUUID() }));
   }
   drop() {
     clearTimeout(this.timer); this.timer = null;
+    clearTimeout(this.paceTimer); this.paceTimer = null;
     if (this.sock) { const s = this.sock; this.sock = null; this.ready = false; try { s.destroy(); } catch { /* gone */ } }
   }
   close() {
@@ -208,5 +230,7 @@ class Presence {
     this.drop();
   }
 }
+
+Presence.GAP = 4500;
 
 module.exports = { OP, encode, decoder, pipePath, presetFor, playLink, activity, toolsText, stLabel, Presence, PRESETS };

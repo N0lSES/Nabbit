@@ -23,7 +23,7 @@
     title: (a, b) => norm(nameOf(a)).localeCompare(norm(nameOf(b))),
     album: (a, b) => norm(a.album).localeCompare(norm(b.album)) || (a.disc || 0) - (b.disc || 0) || (a.track || 0) - (b.track || 0),
   };
-  let w = null, d = null, all = [], shown = [], sel = -1, sortBy = 'folder', q = '', timer = 0, src = null, panel = false, side = false;
+  let w = null, d = null, all = [], shown = [], sel = -1, sortBy = 'folder', q = '', timer = 0, src = null, panel = false, side = false, dock = null;
   // The list as drawn: album headings and songs, each with its top (px); live: index → row on screen.
   let items = [], tops = [0], songAt = [], live = new Map();
   const pics = new Map(); // an album (or a song) → its cover's address ('' none), Promise while asked
@@ -34,7 +34,7 @@
   const el = (tag, cls, text) => { const n = d.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   let ui = null;
   function build() {
-    const root = el('div', panel ? (side ? 'ml ml-panel ml-side' : 'ml ml-panel') : 'ml');
+    const root = el('div', panel ? (side ? `ml ml-panel ml-side${dock ? ' ml-dock' : ''}` : 'ml ml-panel') : 'ml');
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-label', 'Mini library');
     const head = el('div', 'ml-head');
@@ -84,9 +84,10 @@
     foot.append(cover, meta, ctl);
     root.append(head, list);
     if (!panel) root.append(foot); // (on the play bar, the bar is right there)
-    const host = panel && side ? document.getElementById('lp-now') : d.body;
+    const host = panel && side ? dock || document.getElementById('lp-now') : d.body;
     host.append(root);
     ui = { root, search, sort, count, list, spacer, cover, nt, na, play };
+    if (dock) { dock.classList.add('has-ml'); placeDock(); }
 
     search.addEventListener('input', () => { q = search.value; filter(); });
     search.addEventListener('keydown', (e) => {
@@ -327,9 +328,28 @@
   function show() {
     if (ui) { if (!panel && w) w.focus(); return; }
     panel = true; w = window; d = document;
-    side = sideFree();
+    dock = overlay();
+    side = !!dock || sideFree();
     start();
   }
+  // Full-screen lyrics or the visualizer over the app (in this window): it docks on their right side,
+  // above the play bar, and what they show moves over to make room.
+  const overlay = () => document.querySelector('body.fsl-on > .fsl, body.vis-on > .vis');
+  function placeDock() {
+    if (!ui || !dock) return;
+    const bar = dock.querySelector(':scope > .lp-bar');
+    ui.root.style.bottom = `${bar ? bar.offsetHeight : 0}px`;
+  }
+  // The lyrics or the visualizer opened or closed while it's showing: it moves to where it belongs now.
+  new MutationObserver(() => {
+    if (!ui || !panel) return;
+    const want = overlay();
+    if (want === dock && (!dock || dock.isConnected)) { placeDock(); return; }
+    const keep = q;
+    hide();
+    show();
+    if (keep) setTimeout(() => { if (ui) { ui.search.value = keep; q = keep; filter(); } }, 50);
+  }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   // The right-hand panel (the song playing) is on screen: the mini library goes there.
   const sideFree = () => { const n = document.getElementById('lp-now'); return !!(n && n.offsetWidth > 0 && n.offsetHeight > 0); };
   function hide() {
@@ -337,6 +357,7 @@
     const m = d && d.querySelector('.ml-menu');
     if (m) m.remove();
     if (panel && ui) ui.root.remove();
+    if (dock) { dock.classList.remove('has-ml'); dock = null; }
     else if (!panel && w && w !== window) window.NabbitPop.close('library', true);
     for (const r of live.values()) r.remove();
     live = new Map();
@@ -351,6 +372,7 @@
     const keep = { q, sel };
     if (ui) ui.root.remove();
     ui = null; live = new Map();
+    if (dock) { dock.classList.remove('has-ml'); dock = null; }
     panel = false; side = false; w = nw; d = nw.document;
     d.body.classList.add('ml-on');
     start().then(() => { if (ui && keep.q) { ui.search.value = keep.q; q = keep.q; filter(); } });
@@ -360,12 +382,13 @@
     const keep = q;
     window.NabbitPop.close('library', true);
     ui = null; live = new Map();
-    panel = true; w = window; d = document; side = sideFree();
+    panel = true; w = window; d = document; dock = overlay(); side = !!dock || sideFree();
     start().then(() => { if (ui && keep) { ui.search.value = keep; q = keep; filter(); } });
   }
   document.addEventListener('pointerdown', outside, true);
   window.addEventListener('resize', () => {
     // The right-hand panel came or went (the window's width): the mini library follows.
+    if (dock) { placeDock(); paintRows(); return; }
     if (ui && panel && side !== sideFree()) { const keep = q; hide(); show(); if (keep) setTimeout(() => { if (ui) { ui.search.value = keep; q = keep; filter(); } }, 50); return; }
     placePanel(); paintRows();
   });

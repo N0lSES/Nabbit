@@ -173,7 +173,7 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
       for (const [cid, title] of p.commands) item(title, () => p.worker.postMessage({ t: 'command', id: cid }), 'sub');
     }
     m.append(h('div', { className: 'lp-ctx-sep' }));
-    item('Plug-ins & themes…', () => { if (window.Player) window.Player.toToolbox(); const s = document.querySelector('.tab[data-tool="settings"]'); if (s) s.click(); setTimeout(() => { const g = $('st-px'); if (g) g.scrollIntoView({ block: 'start' }); }, 250); });
+    item('Plug-ins & themes…', () => { const s = document.querySelector('.tab[data-tool="settings"]'); if (s) s.click(); setTimeout(() => { const g = $('st-px'); if (g) g.scrollIntoView({ block: 'start' }); }, 250); });
     document.body.append(m);
     const r = btn.getBoundingClientRect(), mr = m.getBoundingClientRect();
     m.style.left = `${Math.max(4, Math.min(r.right - mr.width, innerWidth - mr.width - 8))}px`;

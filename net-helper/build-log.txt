@@ -1,27 +1,3 @@
-Nabbit net-helper build Sun 12/06/2026  2:07:45.03 
+Nabbit net-helper build Mon 12/07/2026  3:13:10.10 
 go version go1.27.4 windows/amd64
-go: downloading github.com/u-root/u-root v0.16.0
-go: downloading github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f
-go: downloading github.com/tailscale/golang-x-crypto v0.0.0-20260720160339-c86ca1284b96
-go: downloading filippo.io/mkcert v1.4.4
-go: downloading github.com/kr/pretty v0.3.1
-go: downloading software.sslmate.com/src/go-pkcs12 v0.7.3
-go: downloading github.com/axiomhq/hyperloglog v0.2.6
-go: downloading github.com/go4org/hashtriemap v0.0.0-20260925222741-44e5305f85d9
-go: downloading github.com/tailscale/web-client-prebuilt v0.0.0-20260917222731-e0ed2d0d0fea
-go: downloading github.com/creachadair/mds v0.31.0
-go: downloading github.com/safchain/ethtool v0.7.0
-go: downloading github.com/djherbis/times v1.6.0
-go: downloading github.com/tailscale/xnet v0.0.0-20240729143630-8497ac4dab2e
-go: downloading golang.org/x/text v0.44.0
-go: downloading github.com/google/btree v1.1.3
-go: downloading github.com/tc-hib/winres v0.3.1
-go: downloading github.com/benbjohnson/immutable v0.4.3
-go: downloading github.com/kr/text v0.2.0
-go: downloading github.com/rogpeppe/go-internal v1.16.0
-go: downloading github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646
-go: downloading golang.org/x/image v0.46.0
-go: downloading github.com/dgryski/go-metro v0.0.0-20250106013310-edb8663e5e33
-go: downloading github.com/kamstrup/intmap v0.5.2
-go: downloading howett.net/plist v1.0.0
 OK 

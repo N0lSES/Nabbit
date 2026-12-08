@@ -303,6 +303,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           <ol class="pc-list" id="pc-list"></ol>
           <div class="bq-in-foot pc-foot">
             <span class="bq-note hint small" id="pc-status"></span>
+            <button type="button" class="ghost hidden" id="pc-check">Check these</button>
             <button type="button" class="ghost hidden" id="pc-stop">Stop</button>
             <button type="button" class="ghost" id="pc-find">Find songs</button>
             <button type="button" class="primary" id="pc-make" disabled>Make playlist</button>
@@ -703,10 +704,35 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <label class="check sub"><input id="st-min" type="checkbox" /> Start minimized in the system tray</label>
       </div>
 
+      <div class="set-group" id="st-startpage">
+        <h2>Start page</h2>
+        <label>When Nabbit opens, show
+          <select id="st-start"></select>
+        </label>
+        <p class="hint small">“Where I left off” opens Player mode on the tab you were on, or the Toolbox on the tool you used last.</p>
+      </div>
+
       <div class="set-group" id="st-update">
         <h2>Updates</h2>
         <label class="check"><input id="st-updauto" type="checkbox" /> Check for updates (on GitHub, when Nabbit starts and every few hours)</label>
         <div class="row lf-acts"><button type="button" class="ghost small" id="st-updnow">Check now</button><button type="button" class="ghost small hidden" id="st-updgo">Update</button><span class="hint small" id="st-updnote"></span></div>
+      </div>
+
+      <div class="set-group" id="st-backup">
+        <h2>Backup</h2>
+        <p class="hint small">Everything you've made in Nabbit in one file: settings, playlists (with their covers and notes), your ratings, loves and play counts, listening history, queues, streamed loves, quick picks, dislikes and blocks, lyric timings, converter presets, themes and plug-ins. Not your music files, and not saved passwords or keys (sign in again after restoring on another PC).</p>
+        <div class="row lf-acts"><button type="button" class="ghost small" id="st-bk-make">Back up now…</button><button type="button" class="ghost small" id="st-bk-restore">Restore from a backup…</button><span class="hint small" id="st-bk-note"></span></div>
+        <div class="bk-confirm hidden" id="st-bk-confirm"></div>
+        <label>Automatic backups
+          <select id="st-bk-every">
+            <option value="1">Every day</option>
+            <option value="7">Every week</option>
+            <option value="30">Every month</option>
+            <option value="0">Off</option>
+          </select>
+        </label>
+        <div class="row lf-acts"><span class="hint small bk-dir" id="st-bk-dir"></span><button type="button" class="ghost small" id="st-bk-pick">Change…</button><button type="button" class="ghost small" id="st-bk-open">Open folder</button></div>
+        <p class="hint small" id="st-bk-last"></p>
       </div>
 
       <div class="set-group">
@@ -715,6 +741,16 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <p class="hint small">Downloads, conversions and the browser extension keep working while Nabbit is in the tray.</p>
         <label class="check"><input id="st-mediakeys" type="checkbox" /> Media keys always control Nabbit while a song is loaded</label>
         <p class="hint small">So a browser tab or another app can't take over play / pause, next and previous. With the player closed they go back to other apps.</p>
+      </div>
+
+      <div class="set-group" id="st-gkeys">
+        <h2>Keyboard shortcuts</h2>
+        <label class="check"><input id="st-mdouble" type="checkbox" /> Press play / pause twice quickly to show or hide Nabbit</label>
+        <p class="hint small">The second press puts the music back as it was, so it only brings Nabbit up (or tucks it away).</p>
+        <h3 class="set-sub">Your own shortcuts</h3>
+        <p class="hint small">They work everywhere: in other apps, in games, with Nabbit in the tray. Click a box and press the keys (with Ctrl, Alt or Shift); ✕ clears it. The Player's own keys are under <b>?</b> in the Player.</p>
+        <div id="st-gkeys-rows" class="gk-rows"></div>
+        <p class="hint small" id="st-gkeys-note"></p>
       </div>
 
       <div class="set-group">
@@ -732,6 +768,13 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           <button type="button" class="ghost small" id="st-accent-reset" title="Back to Nabbit red">Default</button>
         </div>
         <label class="check" title="While a song plays, the accent takes the most vivid colour of its cover (a grey cover keeps yours). Off: always the colour above"><input id="st-artaccent" type="checkbox" /> Accent follows the album art of the song playing</label>
+        <label title="The colours of the cover, the music video or the canvas spill softly out around it, like a TV's ambient light">Glow around the cover and video
+          <select id="st-glow">
+            <option value="soft">Soft</option>
+            <option value="strong">Strong</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
         <label class="check"><input id="st-smooth" type="checkbox" /> Smooth scrolling (the mouse wheel glides instead of jumping a step at a time)</label>
         <label class="check" title="For gaming: no animations or effects, nothing looked up online by itself, Nabbit takes a nap, and the meters and visualizers stop. Your settings stay as they are."><input id="st-perf" type="checkbox" /> Performance mode (for gaming: everything heavy off until you turn it off)</label>
         <label class="check"><input id="st-perf-auto" type="checkbox" /> Turn Performance mode on by itself while a game runs (Steam, Epic, Riot, Xbox, GOG, EA, Ubisoft and Battle.net games, well-known games, and your game playlists' games)</label>
@@ -864,6 +907,31 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         </label>
         <label class="check"><input id="st-rgclip" type="checkbox" /> Never raise a song past its peak (no clipping)</label>
         <p class="hint small">Uses a song's ReplayGain tags when it has them; otherwise Nabbit measures it (EBU R128) the first time it plays, and remembers. Your files aren't changed.</p>
+      </div>
+
+      <div class="set-group" id="st-cf">
+        <h2>Crossfade</h2>
+        <label>Crossfade between songs
+          <select id="st-cf-len">
+            <option value="0">Off</option>
+            <option value="2">2 seconds</option>
+            <option value="3">3 seconds</option>
+            <option value="5">5 seconds</option>
+            <option value="8">8 seconds</option>
+            <option value="10">10 seconds</option>
+            <option value="12">12 seconds</option>
+          </select>
+        </label>
+        <label>Bring the next song in at
+          <select id="st-cf-entry">
+            <option value="start">Its start</option>
+            <option value="loud">Where it gets loud (skips a quiet intro)</option>
+            <option value="lyrics">Its first lyrics (skips the intro to the singing)</option>
+          </select>
+        </label>
+        <p class="hint small">With “where it gets loud” or “first lyrics”, that moment lands just as the crossfade ends. A song Nabbit can't tell comes in from its start.</p>
+        <label class="check"><input id="st-cf-album" type="checkbox" checked /> Don't crossfade between songs of the same album (they play on as made)</label>
+        <p class="hint small" id="st-cf-note"></p>
       </div>
 
       <div class="set-group" id="st-games">
@@ -1144,6 +1212,72 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <p class="hint small vds-err" id="vds-tool-err" role="status"></p>
       </div>
 
+      <div class="set-group" id="st-lyrtr">
+        <h2>Lyrics translation</h2>
+        <p class="hint small">For the Lyrics panel's <b>文A</b> button. Google Translate is free and needs nothing; your own DeepL key usually translates song lyrics better (DeepL's free plan gives 500,000 characters a month). Romanization (Japanese, Korean, Russian … in Latin letters) always comes from Google.</p>
+        <label>Translate with
+          <select id="st-lyrtr-svc">
+            <option value="google">Google Translate (free, no key)</option>
+            <option value="deepl">DeepL (your own key)</option>
+            <option value="libre">LibreTranslate (your own server)</option>
+          </select>
+        </label>
+        <label id="st-lyrtr-keyrow" class="hidden">Key <input id="st-lyrtr-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" /></label>
+        <label id="st-lyrtr-urlrow" class="hidden">Server address <input id="st-lyrtr-url" type="text" spellcheck="false" placeholder="https://translate.example.com" /></label>
+        <label>Into
+          <select id="st-lyrtr-to"></select>
+        </label>
+        <p class="hint small" id="st-lyrtr-note"></p>
+      </div>
+
+      <div class="set-group" id="st-sid">
+        <h2>Song identification</h2>
+        <p class="hint small">The <b>What's this song?</b> button in the search bar listens to <b>this PC</b> (whatever's playing in any app) or your <b>microphone</b> for a few seconds and asks a recognition service. It uses your own key; the clip goes only to that service.</p>
+        <label>Recognize with
+          <select id="st-sid-svc">
+            <option value="audiotag">AudioTag (free monthly allowance)</option>
+            <option value="audd">AudD</option>
+            <option value="acr">ACRCloud</option>
+          </select>
+        </label>
+        <label>Key <input id="st-sid-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" /></label>
+        <div id="st-sid-acr" class="hidden">
+          <label>Host <input id="st-sid-host" type="text" spellcheck="false" placeholder="identify-eu-west-1.acrcloud.com" /></label>
+          <label>Secret <input id="st-sid-secret" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your access secret" /></label>
+        </div>
+        <label>Listen for
+          <select id="st-sid-secs">
+            <option value="8">8 seconds</option>
+            <option value="12">12 seconds</option>
+            <option value="15">15 seconds</option>
+            <option value="20">20 seconds</option>
+          </select>
+        </label>
+        <div class="row"><button type="button" class="ghost" id="st-sid-try">Try it</button></div>
+        <p class="hint small" id="st-sid-note"></p>
+      </div>
+
+      <div class="set-group" id="st-ai">
+        <h2>AI music blocker</h2>
+        <p class="hint small">Songs by artists on <b>Zoundhub</b>'s public list of artists with signs of AI-made music get a small <span class="ai-tag">AI</span> tag (their artists too). It's a list of signals, not proof, and it can be wrong: right-click a tagged song → <b>Not AI</b> takes the tag off that artist for you.</p>
+        <label>AI-tagged music
+          <select id="st-ai-mode">
+            <option value="tag">Tag it</option>
+            <option value="skip">Tag it, and skip it when it comes up</option>
+            <option value="hide">Tag it, skip it, and hide it from search and recommendations</option>
+            <option value="off">Don't tag it</option>
+          </select>
+        </label>
+        <div class="row"><button type="button" class="ghost" id="st-ai-upd">Update the list now</button><span class="hint small" id="st-ai-stat"></span></div>
+        <div class="ai-nots" id="st-ai-not"></div>
+      </div>
+
+      <div class="set-group" id="st-blocks-group">
+        <h2>Disliked &amp; blocked</h2>
+        <p class="hint small">Disliked songs are skipped when they come up and never picked for you (radio, DJ mode). A blocked artist's songs are skipped and hidden from search, Nabbit Home, Related and Nabbit Holes. Kept on this PC.</p>
+        <div id="st-blocks"></div>
+      </div>
+
       <div class="set-group">
         <h2>Downloads</h2>
         <label class="check" title="Songs, albums and playlists you start wait their turn and download one after the other, in the order you started them: line up as many as you like and leave it"><input id="st-dl-one" type="checkbox" /> One download at a time (the rest wait in line)</label>
@@ -1270,7 +1404,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
               <video id="lp-video" class="lp-video lp-media" playsinline></video>
               <video id="lp-video-b" class="lp-video lp-media" playsinline></video>
               <video id="lp-ytv" class="lp-video lp-ytv" playsinline muted></video>
-              <div class="lp-ytinfo hidden" id="lp-ytinfo"><span id="lp-yt-t"></span><span class="lp-yt-aud" role="radiogroup" aria-label="Audio"><button type="button" data-ytaud="local" role="radio" title="Your file plays; the video follows it, muted">Local</button><button type="button" data-ytaud="youtube" role="radio" title="The video plays with its own sound">YouTube</button></span><button type="button" id="lp-yt-next" title="Wrong video: try the next YouTube result">Not this one</button></div>
+              <div class="lp-ytinfo hidden" id="lp-ytinfo"><span id="lp-yt-t"></span><span class="lp-yt-aud" role="radiogroup" aria-label="Audio"><button type="button" data-ytaud="local" role="radio" title="Your file plays; the video follows it, muted">Local</button><button type="button" data-ytaud="youtube" role="radio" title="The video plays with its own sound">YouTube</button></span><button type="button" id="lp-yt-next" title="Wrong video: try the next YouTube result">Not this one</button><button type="button" id="lp-yt-pick" title="Pick the video yourself from a YouTube search">Pick…</button></div>
               <div class="lp-swapinfo hidden" id="lp-swapinfo"><span id="lp-swap-t"></span><button type="button" id="lp-swap-not" title="Choose another copy of this song">Not this?</button></div>
               <div class="lp-swaplist hidden" id="lp-swaplist" role="dialog" aria-label="Choose the right song"></div>
               <button type="button" class="lp-vtoggle hidden" id="lp-vtoggle" aria-pressed="false" title="Show the music video instead of the cover">Switch to video</button>
@@ -1279,7 +1413,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
               <div class="lp-np-title" id="lp-np-title">Nothing playing</div>
               <div class="lp-np-artist" id="lp-np-artist">Double-click a song to play it.</div>
             </div></div>
-            <div class="lp-np-rate"><button type="button" class="lp-heart" id="lp-np-heart" aria-label="Love this song" aria-pressed="false">♥</button><span class="lp-stars" id="lp-np-stars"></span></div>
+            <div class="lp-np-rate"><button type="button" class="lp-heart" id="lp-np-heart" aria-label="Love this song" aria-pressed="false">♥</button><button type="button" class="lp-dislike" id="lp-np-dis" aria-label="Dislike this song" aria-pressed="false" title="Dislike: skipped from now on, and never picked for you"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 15.5V19a2 2 0 0 0 2 2l3.4-7.6V4H8.2a2 2 0 0 0-2 1.7l-1.1 7.1A2 2 0 0 0 7.1 15.5zM15.4 4h2.8A1.8 1.8 0 0 1 20 5.8v5.8a1.8 1.8 0 0 1-1.8 1.8h-2.8"/></svg></button><span class="lp-stars" id="lp-np-stars"></span></div>
             <div class="lp-np-fmt" id="lp-np-fmt"></div>
             <div class="lp-np-plays" id="lp-np-plays"></div>
             <div class="lp-np-djrow"><div class="lp-np-dj hidden" id="lp-np-dj"></div><span class="lp-np-vers"><button type="button" class="lp-np-alt lp-np-orig hidden" id="lp-np-orig">Original<span class="lp-v"> version</span></button><button type="button" class="lp-np-alt hidden" id="lp-np-alt" aria-haspopup="menu" aria-expanded="false"></button></span></div>
@@ -1305,7 +1439,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           </div>
           <!-- Up next: a bar at the bottom of the panel; click it for the whole queue in a pop-up -->
           <div class="lp-un" id="lp-un">
-            <div class="lp-un-pop hidden" id="lp-un-pop" role="dialog" aria-label="Up next"><div class="lp-un-head"><b>Up next</b><span id="lp-un-count"></span><button type="button" class="lib-mini" id="lp-un-save" title="Your own songs in the queue, as a new playlist">Save as playlist</button></div><ol class="lp-upnext" id="lp-upnext"></ol></div>
+            <div class="lp-un-pop hidden" id="lp-un-pop" role="dialog" aria-label="Up next"><div class="lp-un-head"><b>Up next</b><span id="lp-un-count"></span><button type="button" class="lib-mini" id="lp-un-save" title="Your own songs in the queue, as a new playlist">Save as playlist</button></div><div class="lp-qtabs" id="lp-qtabs" role="tablist" aria-label="Queues"></div><div class="lp-un-opts"><button type="button" class="lib-mini lp-un-opt" id="lp-un-end"></button><button type="button" class="lib-mini lp-un-opt" id="lp-un-stop"></button></div><ol class="lp-upnext" id="lp-upnext"></ol></div>
             <button type="button" class="lp-un-btn" id="lp-un-btn" aria-expanded="false" aria-controls="lp-un-pop" title="The queue"><span class="k">Next</span><span class="t" id="lp-un-next">—</span><span class="c" id="lp-un-n"></span><span class="chev" aria-hidden="true">▴</span></button>
           </div>
         </aside>
@@ -1346,7 +1480,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <!-- The play bar (player-mode.js): one player for your library and for songs played from the Music Downloader -->
   <div class="lp-bar hidden" id="lp-bar">
     <div class="lp-bar-art" id="lp-bar-art"></div>
-    <div class="lp-bar-meta"><b id="lp-bar-title">—</b><span id="lp-bar-artist"></span><span class="lp-np-rate"><button type="button" class="lp-heart" id="lp-bar-heart" aria-label="Love this song" aria-pressed="false">♥</button><span class="lp-stars" id="lp-bar-stars"></span></span><span class="lp-bar-state" id="lp-bar-state"></span></div>
+    <div class="lp-bar-meta"><b id="lp-bar-title">—</b><span id="lp-bar-artist"></span><span class="lp-np-rate"><button type="button" class="lp-heart" id="lp-bar-heart" aria-label="Love this song" aria-pressed="false">♥</button><button type="button" class="lp-dislike" id="lp-bar-dis" aria-label="Dislike this song" aria-pressed="false" title="Dislike: skipped from now on, and never picked for you"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 15.5V19a2 2 0 0 0 2 2l3.4-7.6V4H8.2a2 2 0 0 0-2 1.7l-1.1 7.1A2 2 0 0 0 7.1 15.5zM15.4 4h2.8A1.8 1.8 0 0 1 20 5.8v5.8a1.8 1.8 0 0 1-1.8 1.8h-2.8"/></svg></button><span class="lp-stars" id="lp-bar-stars"></span></span><span class="lp-bar-state" id="lp-bar-state"></span></div>
     <canvas class="lp-osc" id="lp-osc" aria-label="Oscilloscope" title="Oscilloscope: the last 30 ms of what you hear, left and right channels in one. Mono is a thin line; where the sides differ (stereo, inverted bass) it opens up. Locked to C: a C stands still, other notes drift left or right."></canvas>
     <div class="lp-bar-mid">
       <div class="lp-transport">
@@ -1397,6 +1531,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   </aside>
   <div class="rc-menu hidden" id="rc-menu" role="menu"></div>
 
+  <script src="start-page.js"></script>
   <script src="lite.js"></script>
   <script src="audio-out.js"></script>
   <script src="lazy-list.js"></script>
@@ -1414,6 +1549,10 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <div id="gbar" aria-hidden="true"></div>
   <script src="addon-promo.js"></script>
   <script src="loves.js"></script>
+  <script src="blocks.js"></script>
+  <script src="ai-tags.js"></script>
+  <script src="row-edges.js"></script>
+  <script src="global-keys-ui.js"></script>
   <script src="sc-sync.js"></script>
   <script src="stream-menu.js"></script>
   <script src="song-links.js"></script>
@@ -1504,6 +1643,9 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="video-search.js"></script>
   <script src="music-tidy.js"></script>
   <script src="global-search.js"></script>
+  <script src="song-id.js"></script>
+  <script src="backup-ui.js"></script>
+  <script src="glow.js"></script>
   <script src="now-tabs.js"></script>
 </body>
 </html>

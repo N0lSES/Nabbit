@@ -54,3 +54,14 @@ test('last.fm sync: plays per song from the scrobble history', () => {
   assert.deepStrictEqual(ix.get(S.songKey('Daft Punk', 'Get Lucky')), { n: 2, last: 200000 });
   assert.strictEqual(ix.get(S.songKey('Other', 'Song')).n, 1);
 });
+
+test('topSongs: most played first, songs written loosely counted together, some left out', () => {
+  const st = { tracks: ['A\u0001One', 'B\u0001Two', 'a\u0001one (feat. X)'], albums: ['A\u0001Alb'], images: ['https://i/x.jpg'],
+    rows: [[1, 0, 0, 0, 0], [2, 0, -1, 1, -1], [3, 0, -1, 2, -1], [4, 0, -1, 1, -1], [5, 0, -1, 1, -1]] };
+  const top = S.topSongs(st, 10);
+  assert.deepEqual(top.map((x) => [x.title, x.n]), [['Two', 3], ['One', 2]]);
+  assert.equal(top[1].album, 'Alb');
+  assert.equal(top[1].image, 'https://i/x.jpg');
+  assert.deepEqual(S.topSongs(st, 10, (k) => k.startsWith('b')).map((x) => x.title), ['One']);
+  assert.equal(S.topSongs(st, 1).length, 1);
+});

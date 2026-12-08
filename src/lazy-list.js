@@ -124,6 +124,8 @@
         end.className = 'lazy-more';
         end.style.cssText = `position:absolute;left:0;width:1px;height:1px;top:${padT + count * rowH + (parseFloat(cs.paddingBottom) || 0) - 1}px`;
         box.append(end);
+        // A list that grows up to a max height (its rows are all out of the flow): its own length, capped by that.
+        if (cs.maxHeight !== 'none') { box.style.boxSizing = 'border-box'; box.style.height = `${padT + count * rowH + (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0)}px`; }
       } else {
         box.style.boxSizing = 'border-box';
         box.style.height = `${padT + count * rowH + (parseFloat(cs.paddingBottom) || 0)}px`;

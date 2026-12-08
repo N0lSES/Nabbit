@@ -105,6 +105,31 @@ test('discord: connects through the first pipe that answers, sends the newest ac
   }, 30));
 });
 
+test('discord: updates paced (Discord drops a burst), the newest sent; times a moment off are no change', () => {
+  const socks = [];
+  const fake = () => { const s = new EventEmitter(); s.out = []; s.write = (b) => s.out.push(b); s.destroy = () => s.emit('close'); socks.push(s); setImmediate(() => s.emit('connect')); return s; };
+  const gap = D.Presence.GAP;
+  D.Presence.GAP = 60;
+  const pr = new D.Presence({ connect: fake });
+  pr.setApp('123456789012345678');
+  pr.set({ type: 2, details: 'A', timestamps: { start: 1000, end: 9000 } });
+  const sent = () => { const out = []; const f = D.decoder((op, m) => { if (op === 1) out.push(m.args.activity && m.args.activity.details); }); socks[0].out.forEach(f); return out; };
+  return new Promise((done) => setTimeout(() => {
+    socks[0].emit('data', D.encode(1, { cmd: 'DISPATCH', evt: 'READY' }));
+    assert.deepStrictEqual(sent(), ['A']);
+    pr.set({ type: 2, details: 'A', timestamps: { start: 1500, end: 9500 } }); // the same song, its times a moment off
+    pr.set({ type: 2, details: 'B' });
+    pr.set({ type: 2, details: 'C' });
+    assert.deepStrictEqual(sent(), ['A']); // held: too soon
+    setTimeout(() => {
+      assert.deepStrictEqual(sent(), ['A', 'C']); // the newest, once the gap is up
+      pr.close();
+      D.Presence.GAP = gap;
+      done();
+    }, 120);
+  }, 30));
+});
+
 test('the Speed slider\'s pitch after the title, in semitones', () => {
   assert.equal(D.stLabel(1), '');
   assert.equal(D.stLabel(2), ' (+12.0 st)');

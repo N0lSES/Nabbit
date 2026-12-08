@@ -466,6 +466,7 @@ const waveIO = new IntersectionObserver((ens) => { for (const en of ens) if (en.
     $('lp-pstats').textContent = acc.name ? `Signed in as ${acc.name}` : 'Signed in';
     let tab = scRead('nabbit.scTab', 'home'), lib = scRead('nabbit.scLib', 'likes');
     let libQ = '', libSort = scRead('nabbit.scSort', 'new');
+    let libShown = 400; // (long lists are drawn 400 rows at a time, more as you scroll)
     if (!['home', 'feed', 'library'].includes(tab)) tab = 'home';
     if (!LIB.some(([k]) => k === lib)) lib = 'likes';
     const bar = h('div', { className: 'sc-bar' });
@@ -576,7 +577,7 @@ const waveIO = new IntersectionObserver((ens) => { for (const en of ens) if (en.
         const b = h('button', { type: 'button', className: `chip sc-pill${k === lib ? ' on' : ''}`, textContent: n ? `${label} ${n}` : label });
         b.setAttribute('role', 'tab');
         b.setAttribute('aria-selected', String(k === lib));
-        b.onclick = () => { lib = k; show('library'); };
+        b.onclick = () => { lib = k; libShown = 400; show('library'); };
         pills.append(b);
       }
       body.append(pills);
@@ -610,12 +611,20 @@ const waveIO = new IntersectionObserver((ens) => { for (const en of ens) if (en.
         }
         holder.textContent = '';
         if (!list.length) { holder.append(h('p', { className: 'hm-note', textContent: `Nothing matches “${libQ.trim()}”.` })); return list; }
-        const sec = section(v, { title: LIB.find(([k]) => k === lib)[1], kind, items: list });
+        const total = list.length;
+        const sec = section(v, { title: LIB.find(([k]) => k === lib)[1], kind, items: list.length > libShown ? list.slice(0, libShown) : list });
         // (Library shows the whole list, not the first few)
         for (const x of sec.querySelectorAll('.extra')) x.classList.remove('extra');
         const m = sec.querySelector('.ap-more'); if (m) m.remove();
         if (whole[lib] === 'loading') sec.querySelector('.ap-title').append(h('span', { className: 'sc-loading', textContent: 'Loading the rest…' }));
         holder.append(sec);
+        if (total > libShown) {
+          const more = h('button', { type: 'button', className: 'ghost sc-more', textContent: `Show more (${(total - libShown).toLocaleString()} left)` });
+          const grow = () => { if (!more.isConnected) return; const keep = home.scrollTop; libShown += 400; paintList(); home.scrollTop = keep; };
+          more.onclick = grow;
+          holder.append(more);
+          try { const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); grow(); } }, { root: home, rootMargin: '600px' }); io.observe(more); } catch { /* the button still works */ }
+        }
         return list;
       };
       const repaint = () => paintList();
@@ -735,7 +744,11 @@ const waveIO = new IntersectionObserver((ens) => { for (const en of ens) if (en.
   }
   const asItem = (t) => (typeof playItem === 'function' ? playItem(t) : t);
   const normT = (x) => String(x || '').toLowerCase().replace(/\s*[([].*$/, '').replace(/[^\p{L}\p{N}]+/gu, '');
+  // The AI tag (ai-tags.js) on a title: el back.
+  const aiMark = (el, t) => { if (window.AiTags) window.AiTags.mark(el, t); return el; };
   function section(v, sec) {
+    // Disliked songs and blocked artists (blocks.js) left out.
+    if (window.Blocks && Array.isArray(sec.items)) sec = { ...sec, items: sec.items.filter((t) => !window.Blocks.hides(t)) };
     const box = h('section', { className: 'ap-sec hm-sec' });
     box.append(h('h3', { className: 'ap-title' }, h('span', { textContent: sec.title }), h('span', { className: 'ap-count', textContent: String(sec.items.length).padStart(2, '0') })));
     if (sec.sub) box.append(h('p', { className: 'hm-note small', textContent: sec.sub }));
@@ -748,7 +761,7 @@ const waveIO = new IntersectionObserver((ens) => { for (const en of ens) if (en.
         const row = h('li', { className: 'ap-song' + (i >= MAX ? ' extra' : ''), tabIndex: 0, title: `Play ${t.title}` },
           typeof playButton === 'function' ? playButton(play, `Play ${t.title}`, i + 1, t.url) : h('span', { className: 'n', textContent: String(i + 1) }),
           pic(t) || h('span', { className: 'ph' }),
-          h('span', { className: 'ap-st' }, h('span', { className: 'ap-t', textContent: t.title }),
+          h('span', { className: 'ap-st' }, aiMark(h('span', { className: 'ap-t', textContent: t.title }), t),
             h('span', { className: 'ap-s', textContent: [t.artist, t.album].filter(Boolean).join(' · ') })),
           h('span', { className: 'd', textContent: clock(t.duration) }));
         row.dataset.playUrl = t.url;
@@ -766,7 +779,7 @@ const waveIO = new IntersectionObserver((ens) => { for (const en of ens) if (en.
       const sub = t.type === 'artists' ? (t.subs || 'Artist') : [t.kind, t.artist || t.note, t.tracks ? `${t.tracks} songs` : null].filter(Boolean).join(' · ');
       const tile = h('button', { type: 'button', className: 'ap-tile' + (t.type === 'artists' ? ' is-artist' : '') + (i >= MAX ? ' extra' : '') },
         h('span', { className: 'ap-art' }, t.liked ? likedArt() : pic(t)),
-        h('span', { className: 'ap-t', textContent: t.title }),
+        aiMark(h('span', { className: 'ap-t', textContent: t.title }), t),
         h('span', { className: 'ap-s', textContent: sub }));
       tile.title = t.type === 'artists' ? `Open ${t.title}'s artist page` : `Play ${t.title}`;
       tile.onclick = () => openTile(v, t);
@@ -866,6 +879,16 @@ const waveIO = new IntersectionObserver((ens) => { for (const en of ens) if (en.
     tmenu = h('div', { className: 'lp-ctx', role: 'menu' });
     const item = (label, fn) => { const b = h('button', { type: 'button', className: 'lp-ctx-i', textContent: label }); b.setAttribute('role', 'menuitem'); b.onclick = () => { tmenuClose(); fn(); }; tmenu.append(b); };
     item('Open', () => openTile(v, t));
+    // Its songs, all at once (fetched first).
+    const songs = async () => {
+      if (window.Player && window.Player.toast) window.Player.toast(`Getting the songs of “${t.title}”…`);
+      const r = await albumTracks(v, t);
+      return (r.list || []).filter((x) => x && x.url && !(window.Blocks && window.Blocks.hides({ ...x, type: 'songs' }))).map(asItem);
+    };
+    item('Play', async () => { const q = await songs(); if (q.length) window.Player.play(q[0], q, 0); });
+    item('Shuffle', async () => { const q = await songs(); for (let k = q.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [q[k], q[j]] = [q[j], q[k]]; } if (q.length) window.Player.play(q[0], q, 0); });
+    item('Play next', async () => { const q = await songs(); if (q.length) window.Player.queueItems(q, true, t.title); });
+    item('Add to queue', async () => { const q = await songs(); if (q.length) window.Player.queueItems(q, false, t.title); });
     const had = window.Player && window.Player.playlistFrom && window.Player.playlistFrom(t.url);
     if (had) item(`Open “${had.name}” in Nabbit`, () => window.Player.openPlaylist(had.id));
     else if (window.Player && window.Player.createStreamPlaylist) item('Add to Nabbit', () => addAlbumToNabbit(v, t));

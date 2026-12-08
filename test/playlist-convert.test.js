@@ -55,3 +55,11 @@ test('playlist converter: your own files', () => {
   assert.equal(P.matchLocal({ title: 'Neon Static', artist: 'Nobody' }, lib), null);
   assert.equal(P.matchLocal({ title: 'Neon Static', artist: '' }, lib).path, 'a');
 });
+
+test('nearLocal: your songs most like it, for picking by hand', () => {
+  const plc = require('../downloader/playlist-convert');
+  const lib = [{ path: 'a', title: 'Midnight City (Remix)', artist: 'M83', duration: 300 }, { path: 'b', title: 'City Lights', artist: 'X' }, { path: 'c', title: 'Nope', artist: 'M83' }, { title: 'Midnight City' }];
+  assert.deepStrictEqual(plc.nearLocal({ title: 'Midnight City', artist: 'M83', duration: 240 }, lib).map((x) => x.path), ['a', 'b']);
+  assert.deepStrictEqual(plc.nearLocal({}, lib, 8, 'm83 nope').map((x) => x.path)[0], 'c');
+  assert.deepStrictEqual(plc.nearLocal({ title: '' }, lib), []);
+});

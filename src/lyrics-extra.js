@@ -70,7 +70,7 @@
     if (mode === 'off' || !got) return;
     const ps = linesOf();
     if (ps.length !== got.translation.length) return;
-    const own = got.lang && got.lang.split('-')[0] === to;
+    const own = got.lang && got.lang.split('-')[0] === String(got.to || to).split('-')[0];
     let any = false;
     ps.forEach((p, i) => {
       const orig = textOf(p);
@@ -102,9 +102,36 @@
     if (mine !== seq) return;
     btn.classList.remove('busy');
     if (!r) { btn.title = "Couldn't reach Google Translate just now"; return; }
+    if (r.error) btn.title = `Translation: ${r.error}`;
     got = r; gotFor = sig;
     paint();
   }
   // New lyrics (a new song): theirs, once they're in.
   document.addEventListener('nabbit-lyrics', () => { got = null; gotFor = ''; apply(false); });
+
+  // ---------- Settings → Lyrics translation ----------
+  const svc = $('st-lyrtr-svc'), keyIn = $('st-lyrtr-key'), urlIn = $('st-lyrtr-url'), toSel = $('st-lyrtr-to'), note = $('st-lyrtr-note');
+  if (!svc || !window.api.lyricsTrGet) return;
+  const CODES = ['en', 'es', 'fr', 'de', 'it', 'pt', 'nl', 'pl', 'ru', 'uk', 'tr', 'ar', 'hi', 'ja', 'ko', 'zh', 'id', 'vi', 'th', 'sv', 'da', 'fi', 'no', 'cs', 'el', 'he', 'ro', 'hu'];
+  const nameOf = (c) => { try { return LANGS ? LANGS.of(c) : c; } catch { return c; } };
+  toSel.append(new Option(`Your language (${nameOf(to)})`, ''));
+  for (const c of CODES.sort((a, b) => nameOf(a).localeCompare(nameOf(b)))) toSel.append(new Option(nameOf(c), c));
+  let st = { service: 'google', hasKey: false, url: '', to: '' };
+  function paintSet() {
+    svc.value = st.service;
+    $('st-lyrtr-keyrow').classList.toggle('hidden', st.service === 'google');
+    $('st-lyrtr-urlrow').classList.toggle('hidden', st.service !== 'libre');
+    keyIn.placeholder = st.hasKey ? 'Saved (paste a new one to change it)' : st.service === 'libre' ? 'Its API key, if it needs one' : 'Paste your DeepL key';
+    if (document.activeElement !== urlIn) urlIn.value = st.url;
+    toSel.value = st.to;
+    note.textContent = st.service === 'deepl' ? (st.hasKey ? 'Translations come from DeepL. Keys ending in :fx are the free plan.' : 'Get a free key at deepl.com → Sign up → API (free plan), then paste it here.')
+      : st.service === 'libre' ? (st.url ? `Translations come from ${st.url}.` : 'Put your LibreTranslate server’s address.') : '';
+  }
+  const again = () => { got = null; gotFor = ''; if (mode !== 'off') apply(true); };
+  const save = async (o) => { try { st = await window.api.lyricsTrSet(o); } catch { /* as it was */ } paintSet(); again(); };
+  svc.addEventListener('change', () => save({ service: svc.value }));
+  toSel.addEventListener('change', () => save({ to: toSel.value }));
+  keyIn.addEventListener('change', () => { const v = keyIn.value; keyIn.value = ''; save({ key: v }); });
+  urlIn.addEventListener('change', () => save({ url: urlIn.value }));
+  window.api.lyricsTrGet().then((x) => { if (x && x.service) st = x; paintSet(); }).catch(() => paintSet());
 })();

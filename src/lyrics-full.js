@@ -125,6 +125,18 @@
   const videoNow = () => ['lp-ytv', 'lp-video', 'lp-video-b'].map($).find((v) => v && v.videoWidth && v.readyState >= 2 && !v.ended && (v.getAttribute('src') || v.srcObject) && v.currentTime > 0);
   // The right side: the cover as the player shows it (its loop when it has one), or the music video.
   let side = null, sideVid = null, sideFrom = null, sideKey = '';
+  let glowC = null, glowT = 0;
+  function glowTick() {
+    if (!box || !glowC) return;
+    const level = window.Glow ? window.Glow.level : 'soft';
+    const v = sideVid;
+    const on = level !== 'off' && !document.documentElement.classList.contains('perf-mode') && !box.classList.contains('video')
+      && box.dataset.side !== 'off' && !!v && v.readyState >= 2 && v.videoWidth > 0 && !!(v.srcObject || v.getAttribute('src'));
+    glowC.classList.toggle('on', on);
+    glowC.dataset.level = level;
+    if (!on || v.paused || (box.ownerDocument.hidden)) return;
+    try { glowC.getContext('2d').drawImage(v, 0, 0, glowC.width, glowC.height); } catch { /* not drawable */ }
+  }
   const keyOf = (v) => (v ? `${v.id}|${v.currentSrc || v.getAttribute('src') || ''}` : '');
   // A copy whose picture has stopped (its source changed under it).
   const stale = (vid) => !!(vid && vid.srcObject && vid.srcObject.getVideoTracks().some((t) => t.readyState === 'ended'));
@@ -295,7 +307,10 @@
     popB.type = 'button'; popB.title = 'In a window of its own (another screen, …); again to put it back'; popB.setAttribute('aria-label', 'Pop out the lyrics');
     popB.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8M18 14v6H4V6h6"/></svg>';
     popB.onclick = () => (popWin ? popIn() : popOut());
-    top.append(h('div', 'fsl-tt'), popB, gear, x);
+    // The lyrics' timing for this song (− / +), as in the Lyrics panel.
+    const off = window.Player && window.Player.lyricOffsetUi ? window.Player.lyricOffsetUi(box.ownerDocument || document) : null;
+    if (off) off.classList.add('fsl-off');
+    top.append(h('div', 'fsl-tt'), ...(off ? [off] : []), popB, gear, x);
     top.firstChild.append(title, artist);
     lines = h('div', 'fsl-lines');
     mirror = h('video', 'fsl-vid hidden');
@@ -307,7 +322,12 @@
     sideFrom = null;
     const mid = h('div', 'fsl-mid');
     mid.append(lines, side);
-    box.append(bg, mirror, canvas, h('div', 'fsl-dim'), top, mid);
+    // Glow (glow.js, Settings → Appearance): the canvas loop / video on the right lights the whole
+    // background with its colours as it moves (over the still, blurred cover).
+    glowC = h('canvas', 'fsl-glow');
+    glowC.width = 32; glowC.height = 18;
+    box.append(bg, glowC, mirror, canvas, h('div', 'fsl-dim'), top, mid);
+    glowT = setInterval(glowTick, 90);
     style();
     from = null; fromKey = ''; sideKey = ''; lastDraw = 0;
     follow(); watch = setInterval(follow, 500);
@@ -358,6 +378,7 @@
     W().cancelAnimationFrame(raf); raf = 0; clearInterval(watch); watch = 0; W().cancelAnimationFrame(kRaf); kRaf = 0;
     if (popWin) { popWin = null; window.NabbitPop.close('lyrics', true); }
     if (mirror) mirror.srcObject = null;
+    clearInterval(glowT); glowT = 0; glowC = null;
     if (sideVid) { sideVid.srcObject = null; sideVid.removeAttribute('src'); sideVid.load(); }
     side = sideVid = sideFrom = null; sideKey = ''; fromKey = '';
     const was = box;

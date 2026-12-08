@@ -861,11 +861,11 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     const s0 = Math.max(0, A - (absEnd - last)), end = Math.min(last, s0 + span);
     let pk = 0.02;
     for (let i = Math.floor(s0); i <= end; i++) pk = Math.max(pk, Math.abs(scL[i]), Math.abs(scR[i]));
-    const mid = h / 2, gain = (mid - 4) / Math.max(pk, 0.15); // (room for the thick trace at the peaks)
+    const mid = h / 2, gain = (mid - 5) / Math.max(pk, 0.15); // (room for the thick trace at the peaks)
     g.fillStyle = css('--text');
     const light = matchMedia('(prefers-color-scheme: light)').matches && !document.documentElement.classList.contains('dark');
     g.globalCompositeOperation = light ? 'source-over' : 'lighter';
-    const per = (end - s0) / w, TH = 2.5;
+    const per = (end - s0) / w, TH = 4.5;
     for (let x = 0; x < w; x++) {
       const j0 = s0 + x * per, j1 = j0 + Math.max(1, per);
       let top = -Infinity, bot = Infinity;
@@ -877,7 +877,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       }
       if (top === -Infinity) continue;
       const y0 = mid - top * gain, y1 = mid - bot * gain;
-      // A thick trace (2.5 px), like a scope's beam.
+      // A thick trace (4.5 px), like a scope's beam: the stereo shape as it is, the line bolder.
       g.globalAlpha = 0.95; g.fillRect(x, y0 - TH / 2, 1, Math.max(TH, y1 - y0 + TH));
     }
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';

@@ -65,11 +65,13 @@
     panel.append(h('div', { className: 'gs-h' }, h('span', { textContent: title }), note ? h('span', { className: 'gs-note', textContent: note }) : null));
   }
   const ICON = { go: '<path d="M5 12h14M13 6l6 6-6 6"/>', note: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>' };
-  function row({ pic, title, sub, right, act, item, kind, icon = 'go' }) {
+  function row({ pic, title, sub, right, act, item, kind, icon = 'go', ai = null }) {
     const el = h('button', { type: 'button', className: `gs-row${kind ? ` gs-${kind}` : ''}`, role: 'option' });
     el.append(pic === undefined ? h('span', { className: 'gs-ico', innerHTML: `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[icon]}</svg>` })
       : pic ? h('img', { className: kind === 'artist' ? 'gs-pic round' : 'gs-pic', src: pic, alt: '', loading: 'lazy' }) : h('span', { className: 'gs-pic gs-blank' }));
-    el.append(h('span', { className: 'gs-text' }, h('span', { className: 'gs-title', textContent: title }), sub ? h('span', { className: 'gs-sub', textContent: sub }) : null));
+    const tEl = h('span', { className: 'gs-title', textContent: title });
+    if (ai && window.AiTags) window.AiTags.mark(tEl, ai); // (on the AI list: ai-tags.js)
+    el.append(h('span', { className: 'gs-text' }, tEl, sub ? h('span', { className: 'gs-sub', textContent: sub }) : null));
     if (right) el.append(h('span', { className: 'gs-right', textContent: right }));
     el.addEventListener('mousedown', (e) => e.preventDefault()); // (the box keeps focus)
     el.addEventListener('mousemove', () => { const i = rows.indexOf(el); if (i !== at) mark(i); });
@@ -134,7 +136,7 @@
       if (local.length) {
         section('Your library');
         for (const t of local) {
-          const r = row({ icon: 'note', title: t.title || t.path.split(/[\\/]/).pop(), sub: [t.artist, t.album].filter(Boolean).join(' · '), right: clock(t.duration), act: () => window.Player.playTracks([t], 0) });
+          const r = row({ icon: 'note', ai: t, title: t.title || t.path.split(/[\\/]/).pop(), sub: [t.artist, t.album].filter(Boolean).join(' · '), right: clock(t.duration), act: () => window.Player.playTracks([t], 0) });
           // The song's cover, once it's read (the note stays when it has none)
           const get = window.Player.coverOf || window.Player.cover;
           if (get && t.path) Promise.resolve(get(t.path)).then((url) => {
@@ -148,7 +150,7 @@
       else {
         if (ytm.songs.length) {
           section('Songs', where);
-          for (const r of ytm.songs) { const it = playItem(r); row({ pic: r.thumbnail, title: r.title, sub: [r.artist, r.album].filter(Boolean).join(' · '), right: clock(r.duration), item: it, act: () => window.Player.play(it, ytm.songs.map(playItem)) }); }
+          for (const r of ytm.songs) { const it = playItem(r); row({ pic: r.thumbnail, title: r.title, sub: [r.artist, r.album].filter(Boolean).join(' · '), right: clock(r.duration), item: it, ai: r, act: () => window.Player.play(it, ytm.songs.map(playItem)) }); }
         }
         if (ytm.albums.length) {
           section('Albums');
@@ -156,7 +158,7 @@
         }
         if (ytm.artists.length) {
           section('Artists');
-          for (const r of ytm.artists) row({ pic: r.thumbnail, kind: 'artist', title: r.title, sub: r.subs || 'Artist', act: () => { toPlayer(); window.Sources.openArtist(r.url, { title: r.title }); } });
+          for (const r of ytm.artists) row({ pic: r.thumbnail, kind: 'artist', title: r.title, sub: r.subs || 'Artist', ai: { ...r, type: 'artists' }, act: () => { toPlayer(); window.Sources.openArtist(r.url, { title: r.title }); } });
         }
         if (!ytm.songs.length && !ytm.albums.length && !ytm.artists.length) panel.append(h('div', { className: 'gs-wait', textContent: ytm.failed ? `${where} didn't answer.` : `Nothing on ${where}.` }));
       }
@@ -168,7 +170,8 @@
       mark(rows.length ? 0 : -1);
     };
     draw(null);
-    const ask = (type, n) => api.musicSearch(q, type, sc ? 'soundcloud' : 'ytmusic').then((l) => (l || []).slice(0, n));
+    // (Disliked songs and blocked artists left out: blocks.js)
+    const ask = (type, n) => api.musicSearch(q, type, sc ? 'soundcloud' : 'ytmusic').then((l) => (l || []).filter((x) => !(window.Blocks && window.Blocks.hides({ ...x, type }))).slice(0, n));
     const got = await Promise.allSettled([ask('songs', 4), ask('albums', 3), ask('artists', 2)]);
     if (my !== seq) return;
     const val = (i) => (got[i].status === 'fulfilled' ? got[i].value : []);

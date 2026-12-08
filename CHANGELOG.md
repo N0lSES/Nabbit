@@ -2,6 +2,72 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.6.0
+
+Nabbit learns what's playing, keeps your stuff safe, and the Player gets a lot smarter about what comes next. Plus a new Settings window.
+
+### 🎧 What's this song?
+- **Song identification:** the wave button in the search bar listens to this PC (any app) or your microphone and names the song, with your own AudioTag, AudD or ACRCloud key (AudioTag has a free monthly allowance)
+- **Keep listening:** for radio and long mixes. Checks every few minutes and builds a timed tracklist you can save as a playlist or copy
+- **Add to playlist** straight from the result, and a global shortcut that works from any app
+
+### ▶️ Playing next
+- **Radio when the queue ends** (on by default), or **stop after** this song or this album
+- **Crossfade** on its own, without DJ mode (2–12 s). It can bring the next song in where it gets loud or at its first lyrics, and leaves albums gapless
+- **Multiple queues** as tabs in Up next, with "Add to queue ▸" to pick one, and drag songs to reorder
+- **Play next / Add to queue for whole albums and playlists** from their right-click menus
+- **Ctrl+Z** undoes queue changes: adding, removing, moving, even closing the player
+- **Picks up where you left off:** your last song is there the moment Nabbit opens, and Play continues it instead of starting a new queue
+- **Quick picks** on Nabbit Home, with **Down the hole** and **Go deeper**
+
+### 🚫 Less of what you don't want
+- **Dislike** a song or **block an artist** (featured artists too): skipped, and hidden from search and recommendations
+- **AI music blocker:** songs and artists on Zoundhub's list get an AI tag. Tag, skip or hide them; "Not AI" takes the tag off an artist
+
+### ⌨️ Control
+- **Your own global shortcuts** that work in games and with Nabbit in the tray
+- **Media keys** no longer double-fire; press play/pause twice to show or hide Nabbit
+- **Number keys** jump through the song. **Shift + < / >** for Stretch (faster or slower, same pitch); right-click the slider to switch between Speed and Stretch
+- **Hover the edge** of a song to remove it or play it next
+
+### 🎤 Lyrics
+- **Per-song timing** (− / +) when lyrics run early or late
+- **Translate with your own service:** DeepL or LibreTranslate, with Google still the free default
+- **Full-screen lyrics glow** with the colours of the canvas or video
+
+### ✨ Look
+- **Glow:** the cover, music video or canvas lights up the panel around it (Soft or Strong)
+- **The canvas fades** smoothly into the panel
+- **Sync tag** while a music video lines up with your song. Hover it for how it matched, or try another video
+- **A bolder oscilloscope**
+
+### ⚙️ Settings, rebuilt
+- **A window over everything**, the app blurred behind it. It no longer jumps you to the Toolbox
+- **4 categories** of short outlined lists; big sections open as their own page
+- **Search** highlights the exact setting
+- **New tags** on what's new, with "Mark all as read"
+- **Start page:** where you left off, or any Player tab or Toolbox tool
+
+### 💾 Backup & restore
+- **One file** with your settings, playlists, ratings, history, queues, themes and more. Saved passwords and keys aren't in it
+- **Automatic backups** every day, week or month; the newest 5 are kept
+- **Restore all or just some parts.** What's there now is backed up first
+
+### 📋 Library & playlists
+- **Never played** and **Not played in a year** lists in Local Files
+- **Playlist Converter:** "Check these" to fix unsure or missing matches by hand, and an unfinished conversion picks up where it stopped. The song list (which wasn't showing) shows again
+- **Loved** has all your loved songs in one place
+- The playlist dropdown works for local files too
+
+### 🔧 Fixes
+- Discord status no longer lags behind the song
+- "Starting…" no longer gets stuck on a song that's already loaded
+- The Nation visualizer's wave layers stay in time
+- The mini library docks beside lyrics and the visualizer, and scrolls
+- Double-clicking the speed slider resets the key and BPM too
+- SoundCloud's 2,000 limit raised
+- The update splash only shows after an update
+
 ## 0.5.0
 
 Nabbit gets its own Tailscale, your own account, and SoundCloud that works both ways. Plus a cleaner Player.

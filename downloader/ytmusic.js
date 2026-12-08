@@ -448,6 +448,25 @@ function nextRequest(videoId) {
   Object.assign(body, { videoId: String(videoId), isAudioOnly: true, enablePersistentPlaylistPanel: true, tunerSettingValue: 'AUTOMIX_SETTING_NORMAL' });
   return { url: 'https://music.youtube.com/youtubei/v1/next?prettyPrint=false', init: { ...req.init, body: JSON.stringify(body) } };
 }
+// ---------- Song radio ----------
+// YouTube Music's radio from a song (what it plays on after it: "RDAMVM" + its id), as the watch page's
+// up-next list.
+function radioRequest(videoId) {
+  const req = nextRequest(videoId);
+  const body = JSON.parse(req.init.body);
+  Object.assign(body, { playlistId: `RDAMVM${videoId}`, params: 'wAEB' });
+  return { url: req.url, init: { ...req.init, body: JSON.stringify(body) } };
+}
+/** The radio's answer → [{ url, title, artist, artistLinks, album, albumUrl, duration, thumbnail }] in
+ *  order, the song it was started from left out. */
+function parseRadio(json, seedId = '') {
+  const datas = [];
+  for (const panel of findAll(json, 'playlistPanelRenderer')) for (const c of panel.contents || []) datas.push({ content: c });
+  const songs = parseQueue({ queueDatas: datas });
+  const out = [];
+  for (const [id, x] of songs) if (id !== seedId) out.push({ url: `https://music.youtube.com/watch?v=${id}`, ...x });
+  return out;
+}
 function relatedBrowseId(json) {
   for (const tab of findAll(json, 'tabRenderer')) {
     const id = tab.endpoint && tab.endpoint.browseEndpoint && tab.endpoint.browseEndpoint.browseId;
@@ -481,5 +500,5 @@ function parseRelated(json) {
   return out;
 }
 
-module.exports = { queueRequest, parseQueue, searchRequest, parseSearch, bigArt, PARAMS, CLIENT, browseRequest, parseArtist, parseTile, artistId, artistUrl, nextRequest, relatedBrowseId, parseRelated,
+module.exports = { radioRequest, parseRadio, queueRequest, parseQueue, searchRequest, parseSearch, bigArt, PARAMS, CLIENT, browseRequest, parseArtist, parseTile, artistId, artistUrl, nextRequest, relatedBrowseId, parseRelated,
   parseSections, authHeaders, loggedIn, accountMenuRequest, playerRequest, parsePlayer, parseAccount, parseHome, browseIdOf, parseSetPage, setContinuation, continuationRequest, setCount };

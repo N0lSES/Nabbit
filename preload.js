@@ -1,5 +1,17 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+// A backup was just restored (main.js backup-restore): the main window's saved data put back before
+// any of its scripts run.
+try {
+  if (/\/src\/index\.html$/.test(location.pathname)) {
+    const local = ipcRenderer.sendSync('backup-pending-local');
+    if (local && typeof local === 'object') {
+      localStorage.clear();
+      for (const [k, v] of Object.entries(local)) if (typeof v === 'string') localStorage.setItem(k, v);
+    }
+  }
+} catch { /* as it was */ }
+
 contextBridge.exposeInMainWorld('api', {
   pickFile: (filters) => ipcRenderer.invoke('pick-file', filters),
   pickFiles: (filters) => ipcRenderer.invoke('pick-files', filters),
@@ -92,6 +104,24 @@ contextBridge.exposeInMainWorld('api', {
   lastfmLove: (t, on) => ipcRenderer.invoke('lastfm-love', t, on),
   lastfmLoveSync: () => ipcRenderer.invoke('lastfm-love-sync'),
   lastfmPlaysOf: (artist, title) => ipcRenderer.invoke('lastfm-plays-of', artist, title),
+  lastfmTopSongs: (limit) => ipcRenderer.invoke('lastfm-top-songs', limit),
+  globalKeysGet: () => ipcRenderer.invoke('global-keys-get'),
+  lyricsTrGet: () => ipcRenderer.invoke('lyrics-tr-get'),
+  songIdGet: () => ipcRenderer.invoke('songid-get'),
+  backupInfo: () => ipcRenderer.invoke('backup-info'),
+  backupSet: (o) => ipcRenderer.invoke('backup-set', o),
+  backupOpenDir: () => ipcRenderer.invoke('backup-open-dir'),
+  backupMake: (local) => ipcRenderer.invoke('backup-make', local),
+  backupAuto: (local) => ipcRenderer.invoke('backup-auto', local),
+  backupInspect: () => ipcRenderer.invoke('backup-inspect'),
+  backupRestore: (local, parts) => ipcRenderer.invoke('backup-restore', local, parts),
+  songIdSet: (o) => ipcRenderer.invoke('songid-set', o),
+  songIdArm: () => ipcRenderer.invoke('songid-arm'),
+  songIdIdentify: (wav) => ipcRenderer.invoke('songid-identify', wav),
+  aiList: (o) => ipcRenderer.invoke('ai-list', o),
+  onAiListChanged: (cb) => ipcRenderer.on('ai-list-changed', () => cb()),
+  lyricsTrSet: (o) => ipcRenderer.invoke('lyrics-tr-set', o),
+  globalKeysSet: (o) => ipcRenderer.invoke('global-keys-set', o),
   onLastfmStatus: (cb) => ipcRenderer.on('lastfm-status', (_e, s) => cb(s)),
   plSet: (list) => ipcRenderer.invoke('pl-set', list),
   wavePeaksStream: (key) => ipcRenderer.invoke('wave-peaks-stream', key),
@@ -130,6 +160,7 @@ contextBridge.exposeInMainWorld('api', {
   libYtLoop: (p, o) => ipcRenderer.invoke('lib-yt-loop', p, o),
   streamLoop: (meta) => ipcRenderer.invoke('stream-loop', meta),
   streamYtVideo: (meta) => ipcRenderer.invoke('stream-yt-video', meta),
+  ytVideoPick: (o, v) => ipcRenderer.invoke('yt-video-pick', o, v),
   onLibYtProgress: (cb) => ipcRenderer.on('lib-yt-progress', (_e, d) => cb(d)),
   onLibChanged: (cb) => ipcRenderer.on('lib-changed', () => cb()),
   onLibProgress: (cb) => ipcRenderer.on('lib-progress', (_e, d) => cb(d)),
@@ -229,9 +260,11 @@ contextBridge.exposeInMainWorld('api', {
   // Hopped {year}: your listening history (this PC only)
   histAdd: (entries) => ipcRenderer.invoke('hist-add', entries),
   histYears: (source) => ipcRenderer.invoke('hist-years', source),
+  histLastPlayed: () => ipcRenderer.invoke('hist-last-played'),
   histRecap: (year, source) => ipcRenderer.invoke('hist-recap', year, source),
   histCharts: (year, month, source) => ipcRenderer.invoke('hist-charts', year, month, source),
   ytmRelated: (song) => ipcRenderer.invoke('ytm-related', song),
+  ytmRadio: (song) => ipcRenderer.invoke('ytm-radio', song),
   mbSamples: (song, fresh) => ipcRenderer.invoke('mb-samples', song, fresh),
   ytComments: (arg) => ipcRenderer.invoke('yt-comments', arg),
   // Last.fm stats
@@ -264,6 +297,7 @@ contextBridge.exposeInMainWorld('api', {
   // Playlist Converter (Converter → Playlists)
   plcRead: (input) => ipcRenderer.invoke('plc-read', input),
   plcFind: (target, song) => ipcRenderer.invoke('plc-find', target, song),
+  plcLocalNear: (t, q) => ipcRenderer.invoke('plc-local-near', t, q),
   plcCreate: (target, o) => ipcRenderer.invoke('plc-create', target, o),
   plcAccounts: () => ipcRenderer.invoke('plc-accounts'),
   plSyncInfo: (id) => ipcRenderer.invoke('pl-sync-info', id),

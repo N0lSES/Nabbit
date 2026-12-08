@@ -61,11 +61,11 @@
     }
     if (s.kind === 'songs') {
       const ol = h('ol', { className: 'rl-songs' });
-      const items = s.items;
+      const items = window.Blocks ? s.items.filter((t) => !window.Blocks.hides(t)) : s.items; // (blocks.js)
       items.forEach((t, i) => {
         const pic = t.thumbnail ? h('img', { src: t.thumbnail, alt: '', loading: 'lazy' }) : h('span', { className: 'rl-ph' });
         const li = h('li', { className: `rl-song${i >= 5 ? ' rl-x hidden' : ''}`, tabIndex: 0, title: `Play ${t.title}` }, pic,
-          h('span', { className: 'rl-st' }, h('b', { textContent: t.title }), h('i', { textContent: [t.artist, t.album].filter(Boolean).join(' · ') })),
+          h('span', { className: 'rl-st' }, (() => { const b = h('b', { textContent: t.title }); if (window.AiTags) window.AiTags.mark(b, t); return b; })(), h('i', { textContent: [t.artist, t.album].filter(Boolean).join(' · ') })),
           h('span', { className: 'rl-d', textContent: clock(t.duration) }));
         const go = () => { const q = items.map(asItem); window.Player.play(q[i], q, i); };
         li.onclick = go;

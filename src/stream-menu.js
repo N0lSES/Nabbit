@@ -114,7 +114,13 @@
       window.Player.play(q[i] || one, q, i);
     });
     item('Play next', () => window.Player.queueItems([one], true));
-    item('Add to queue', () => window.Player.queueItems([one], false));
+    // Add to queue ▸ : the one playing, another of yours, or a new one.
+    if (window.Player.addItemsToQueue) {
+      more('Add to queue', (f) => {
+        window.Player.queueList.forEach((q, k) => item(q.playing ? `${q.name} (playing)` : q.name, () => window.Player.addItemsToQueue(k, [one]), { host: f, cls: q.playing ? 'sm-cur' : '' }));
+        if (window.Player.queueList.length < window.Player.queueMax) { f.append(h('div', { className: 'lp-ctx-sep' })); item('+ New queue', () => window.Player.addItemsToQueue(-1, [one]), { host: f, cls: 'sm-new' }); }
+      });
+    } else item('Add to queue', () => window.Player.queueItems([one], false));
     // Add to playlist ▸ : find one of yours, or make a new one.
     if (window.Player && window.Player.addSongsToPlaylist) {
       const song = { url: t.url, title: t.title, artist: t.artist, album: t.album, albumUrl: t.albumUrl, thumbnail: t.thumbnail, duration: t.duration, artistLinks: t.artistLinks };
@@ -143,6 +149,18 @@
       });
     }
     if (window.SongInfo) item('Song info', () => window.SongInfo.open(one));
+    // 👎 the song, or block its artist (blocks.js).
+    if (window.Blocks && window.Player && window.Player.dislikeSong) {
+      const dis = window.Blocks.disliked(t);
+      item(dis ? 'Remove dislike' : 'Dislike', () => window.Player.dislikeSong(one, !dis));
+      const ai = window.AiTags && window.AiTags.of(t);
+      if (ai) item(`Not AI (take the tag off ${ai.name})`, () => window.AiTags.notAi(ai.name, true));
+      // Block artist ▸ : each artist on it (features too).
+      const names = window.Blocks.menuNames(t);
+      if (names.length) more('Block artist', (f) => {
+        for (const who of names) { const bl = window.Blocks.artistBlocked(who); item(bl ? `Unblock ${who}` : `Block ${who}`, () => window.Player.blockArtist(who, !bl), { host: f }); }
+      });
+    }
 
     // ---------- Song ----------
     sep(); head('Song');
