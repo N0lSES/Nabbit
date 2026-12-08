@@ -1,3 +1,3 @@
-Nabbit net-helper build Mon 12/07/2026  3:13:10.10 
+Nabbit net-helper build Tue 12/08/2026  8:23:26.93 
 go version go1.27.4 windows/amd64
 OK 
