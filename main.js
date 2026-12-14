@@ -8196,10 +8196,41 @@ ipcMain.handle('ext-fetch', async (_e, id, url, o = {}) => {
   const method = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(String(o.method || 'GET').toUpperCase()) ? String(o.method || 'GET').toUpperCase() : 'GET';
   const headers = {};
   for (const [k, v] of Object.entries(o.headers || {})) if (/^[\w-]{1,60}$/.test(k) && !/^(cookie|host)$/i.test(k)) headers[k] = String(v).slice(0, 2000);
-  const res = await net.fetch(url, { method, headers, body: method === 'GET' ? undefined : (typeof o.body === 'string' ? o.body.slice(0, 1000000) : undefined), credentials: 'omit', signal: AbortSignal.timeout(20000) });
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > 5 * 1024 * 1024) throw new Error('The answer is bigger than 5 MB.');
-  return { status: res.status, ok: res.ok, contentType: res.headers.get('content-type') || '', text: buf.toString('utf8') };
+  const timeoutMs = Math.max(1000, Math.min(20000, Number(o.timeout) || 10000));
+  try {
+    const res = await globalThis.fetch(url, { method, headers, body: method === 'GET' ? undefined : (typeof o.body === 'string' ? o.body.slice(0, 1000000) : undefined), credentials: 'omit', signal: AbortSignal.timeout(timeoutMs) });
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 5 * 1024 * 1024) return { networkError: 'The answer is bigger than 5 MB.' };
+    return { status: res.status, ok: res.ok, url: res.url || url, contentType: res.headers.get('content-type') || '', retryAfter: res.headers.get('retry-after') || '', text: buf.toString('utf8') };
+  } catch (err) {
+    return { networkError: String((err && err.message) || err || 'Network request failed') };
+  }
+});
+// Opaque stream keys for plug-in video sources (plg:<24hex> → { url, name, server, headers, subtitles }).
+const pluginStreams = new Map();
+ipcMain.handle('ext-stream-register', (_e, o = {}) => {
+  const pid = String(o.pluginId || '');
+  const p = extScan('plugins').find((x) => x.id === pid && !x.error);
+  if (!p || pluginsOn()[p.id] !== true || !p.permissions.includes('sources')) throw new Error('This plug-in may not provide video streams.');
+  if (typeof o.url !== 'string' || !/^https:\/\//i.test(o.url)) throw new Error('Only https:// stream addresses.');
+  const headers = {};
+  for (const [k, v] of Object.entries(o.headers || {})) if (/^[\w-]{1,60}$/.test(k) && !/^(cookie|host)$/i.test(k)) headers[k] = String(v).slice(0, 1000);
+  const subtitles = [];
+  for (const s of (Array.isArray(o.subtitles) ? o.subtitles : []).slice(0, 20)) {
+    if (s && typeof s.url === 'string' && /^https:\/\//i.test(s.url)) {
+      subtitles.push({ url: s.url, lang: String(s.lang || '').slice(0, 20), label: String(s.label || s.lang || 'Subtitles').slice(0, 60) });
+    }
+  }
+  const key = `plg:${crypto.randomBytes(12).toString('hex')}`;
+  pluginStreams.set(key, {
+    url: o.url,
+    name: String((o.meta && o.meta.title) || o.name || p.name).slice(0, 200),
+    server: String(o.provider || p.name).slice(0, 60),
+    headers,
+    subtitles,
+  });
+  if (pluginStreams.size > 200) pluginStreams.delete(pluginStreams.keys().next().value);
+  return key;
 });
 // The theme in use ('' = Nabbit's own): its colours and CSS.
 function themeNow() {
@@ -8409,23 +8440,6 @@ ipcMain.handle('ext-theme-save', (_e, id, json, css) => {
     for (const f of themeFiles(t.dir, t.css)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.copyFileSync(path.join(t.dir, f), path.join(dir, f)); }
     copied = true;
   }
-  const m = ext.themeManifest(json, folder);
-  fs.writeFileSync(path.join(dir, 'theme.json'), JSON.stringify(json, null, 2));
-  fs.writeFileSync(path.join(dir, m.css), String(css || '').slice(0, 200000));
-  if ((readSettings().theme2 || '') === m.id && win && !win.isDestroyed()) win.webContents.send('ext-theme', themeNow());
-  xpEvent({ kind: 'theme' });
-  return copied ? m.id : true; // (a copy: the id to use from now on)
-});
-// A picture or font for a theme: copied into its folder (img/ or fonts/) → its name there.
-ipcMain.handle('ext-theme-add-file', async (_e, id, kind) => {
-  const t = themeById(id), dir = t.dir;
-  if (t.builtin) throw new Error('This theme comes with Nabbit: save once to make your own copy, then add pictures and fonts to that.');
-  const font = kind === 'font';
-  const r = await dialog.showOpenDialog(win, { title: font ? 'Add a font to the theme' : 'Add a picture to the theme', properties: ['openFile'], filters: [font ? { name: 'Fonts', extensions: ['woff2', 'woff', 'ttf', 'otf'] } : { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg'] }] });
-  if (r.canceled || !r.filePaths[0]) return null;
-  const src = r.filePaths[0];
-  if (fs.statSync(src).size > 25 * 1024 * 1024) throw new Error('That file is bigger than 25 MB.');
-  const ex = path.extname(src).toLowerCase();
   const stem = path.basename(src, path.extname(src)).replace(/[^\w .-]+/g, '-').replace(/^[^\w]+/, '').slice(0, 60) || 'file';
   const sub = font ? 'fonts' : 'img';
   fs.mkdirSync(path.join(dir, sub), { recursive: true });
@@ -13158,8 +13172,13 @@ ytHome = require('./youtube-home.js').setup({
   cookieFile: () => ytCookieFile({ always: true }),
   win: () => win,
 });
+// Movies & TV: TMDB for what films and shows are, your own files and media server for playing them.
+const moviesTv = require('./movies-tv.js').setup({ app, ipcMain, net, enc, dec, open: secretOpen });
 const { vpLib, videoMoves, ytMovingSet } = require('./video-main.js')({
   app, ipcMain, dialog, FFMPEG, FFPROBE, bgSpawn, downloadDir, isFile, uniquePath, libKnown, libLoad, libSave, win: () => win,
+  net,
+  remote: (key) => (typeof key === 'string' && key.startsWith('plg:') ? pluginStreams.get(key) || null : moviesTv.resolve(key)),
+  remotePlayed: (key) => (typeof key === 'string' && key.startsWith('plg:') ? undefined : moviesTv.played(key)),
 });
 
 // ---------- Compressor ----------

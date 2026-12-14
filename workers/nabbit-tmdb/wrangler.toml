@@ -1,0 +1,6 @@
+# Nabbit's film and TV details server (see worker.js). Deploy: see README.md in this folder.
+name = "nabbit-tmdb"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# Nabbit's TMDB key is a secret, not written here. Set it once with:  npx wrangler secret put TMDB_TOKEN

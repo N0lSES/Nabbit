@@ -26,13 +26,18 @@
 
   // ---------- Plug-ins ----------
   const BOOT = `
-const __p = new Map(); let __n = 0; const __on = {}; const __cmd = {};
+const __p = new Map(); let __n = 0; const __on = {}; const __cmd = {}; let __src = null;
 const __call = (op, args = []) => new Promise((res, rej) => { const id = ++__n; __p.set(id, { res, rej }); postMessage({ t: 'call', id, op, args }); });
 self.onmessage = (e) => {
   const m = e.data || {};
   if (m.t === 'reply') { const p = __p.get(m.id); if (p) { __p.delete(m.id); if (m.error) p.rej(new Error(m.error)); else p.res(m.value); } }
   else if (m.t === 'event') { for (const fn of __on[m.name] || []) { try { fn(m.data); } catch (err) { console.error(err); } } }
   else if (m.t === 'command') { const fn = __cmd[m.id]; if (fn) { try { fn(); } catch (err) { console.error(err); } } }
+  else if (m.t === 'sources-query') {
+    Promise.resolve().then(() => (__src ? __src(m.query) : []))
+      .then((items) => postMessage({ t: 'sources-reply', reqId: m.reqId, items: Array.isArray(items) ? items : [] }))
+      .catch((err) => postMessage({ t: 'sources-reply', reqId: m.reqId, items: [], error: String((err && err.message) || err || 'Error') }));
+  }
 };
 const nabbit = Object.freeze({
   on(name, fn) { if (typeof fn === 'function') (__on[name] = __on[name] || []).push(fn); },
@@ -41,6 +46,7 @@ const nabbit = Object.freeze({
   render(id, html) { postMessage({ t: 'render', id: String(id), html: String(html == null ? '' : html) }); },
   toast(text) { postMessage({ t: 'toast', text: String(text) }); },
   player: Object.freeze({ pause: () => __call('pause'), resume: () => __call('resume'), next: () => __call('next'), previous: () => __call('previous'), now: () => __call('now') }),
+  sources: Object.freeze({ provide(fn) { if (typeof fn === 'function') { __src = fn; postMessage({ t: 'sources-ready' }); } } }),
   fetch: (url, o) => __call('fetch', [String(url), o || {}]),
   storage: Object.freeze({ get: (k) => __call('get', [String(k)]), set: (k, v) => __call('set', [String(k), v]) }),
 });
@@ -49,7 +55,7 @@ for (const k of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'indexed
 self.importScripts = () => { throw new Error('Plug-ins load no other scripts.'); };
 `;
   const running = new Map(); // id → { worker, manifest, commands: Map, panels: Map(id → { title, html }), errors }
-  const NEED = { pause: 'player', resume: 'player', next: 'player', previous: 'player', now: 'player', fetch: 'network', toast: 'notify', panel: 'panel', render: 'panel' };
+  const NEED = { pause: 'player', resume: 'player', next: 'player', previous: 'player', now: 'player', fetch: 'network', toast: 'notify', panel: 'panel', render: 'panel', sources: 'sources' };
   const nowInfo = () => {
     const P = window.Player;
     const t = P && P.nowInfo;
@@ -64,18 +70,44 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     let worker;
     try { worker = new Worker(url, { name: `plugin:${id}` }); } catch (e) { URL.revokeObjectURL(url); return errText(e); }
     URL.revokeObjectURL(url);
-    const p = { worker, manifest: m, commands: new Map(), panels: new Map(), error: '' };
+    const p = { worker, manifest: m, commands: new Map(), panels: new Map(), sourcesReady: false, sourceReqs: new Map(), error: '' };
     running.set(id, p);
     const may = (op) => !NEED[op] || m.permissions.includes(NEED[op]);
     const reply = (msg, value, error) => worker.postMessage({ t: 'reply', id: msg.id, value, error });
     const store = () => { try { return JSON.parse(localStorage.getItem(`nabbit.plugin.${id}`) || '{}'); } catch { return {}; } };
-    worker.onerror = (e) => { p.error = e.message || 'The plug-in stopped with an error.'; e.preventDefault(); paintSettings(); };
+    worker.onerror = (e) => {
+      p.error = e.message || 'The plug-in stopped with an error.';
+      for (const req of p.sourceReqs.values()) req.resolve({ items: [], error: p.error });
+      p.sourceReqs.clear();
+      e.preventDefault();
+      paintSettings();
+    };
     worker.onmessage = async (e) => {
       const msg = e.data || {};
       if (msg.t === 'command') { p.commands.set(msg.id, String(msg.title).slice(0, 80)); paintMenu(); return; }
       if (msg.t === 'panel') { if (may('panel')) { p.panels.set(msg.id, { title: String(msg.title).slice(0, 60), html: '' }); paintMenu(); } return; }
-      if (msg.t === 'render') { const pn = p.panels.get(msg.id); if (pn && may('render')) { pn.html = String(msg.html).slice(0, 200000); if (shown && shown.id === id && shown.panel === msg.id) fillPanel(shown.box, id, msg.id); } return; }
+      if (msg.t === 'render') {
+        const pn = p.panels.get(msg.id);
+        if (pn && may('render')) {
+          pn.html = String(msg.html).slice(0, 200000);
+          if (shown && shown.id === id && shown.panel === msg.id) fillPanel(shown.box, id, msg.id);
+          for (const entry of [...mounted]) {
+            if (!entry.box.isConnected) { mounted.delete(entry); continue; }
+            if (entry.id === id && entry.panel === msg.id) {
+              entry.box.textContent = '';
+              entry.box.append(clean(pn.html, id, msg.id));
+            }
+          }
+        }
+        return;
+      }
       if (msg.t === 'toast') { if (may('toast')) toast(`${m.name}: ${String(msg.text).slice(0, 200)}`); return; }
+      if (msg.t === 'sources-ready') { if (may('sources')) p.sourcesReady = true; return; }
+      if (msg.t === 'sources-reply') {
+        const req = p.sourceReqs.get(msg.reqId);
+        if (req) { p.sourceReqs.delete(msg.reqId); req.resolve(msg); }
+        return;
+      }
       if (msg.t !== 'call') return;
       if (!may(msg.op)) { reply(msg, null, `This plug-in didn't ask for the "${NEED[msg.op]}" permission.`); return; }
       try {
@@ -86,7 +118,12 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
           case 'next': $('lp-next').click(); reply(msg, true); break;
           case 'previous': $('lp-prev').click(); reply(msg, true); break;
           case 'now': reply(msg, nowInfo()); break;
-          case 'fetch': reply(msg, await api.extFetch(id, msg.args[0], msg.args[1])); break;
+          case 'fetch': {
+            const fr = await api.extFetch(id, msg.args[0], msg.args[1]);
+            if (fr && fr.networkError) throw new Error(fr.networkError);
+            reply(msg, fr);
+            break;
+          }
           case 'get': reply(msg, store()[msg.args[0]] ?? null); break;
           case 'set': { const s = store(); s[msg.args[0]] = msg.args[1]; const text = JSON.stringify(s); if (text.length > 1e6) throw new Error('Storage is full (1 MB).'); localStorage.setItem(`nabbit.plugin.${id}`, text); reply(msg, true); break; }
           default: reply(msg, null, `Unknown request: ${msg.op}`);
@@ -98,9 +135,72 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
   function stopPlugin(id) {
     const p = running.get(id);
     if (!p) return;
+    for (const req of p.sourceReqs.values()) req.resolve({ items: [], error: 'Plug-in stopped.' });
+    p.sourceReqs.clear();
     try { p.worker.terminate(); } catch { /* gone */ }
     running.delete(id);
     paintMenu();
+  }
+  let srcReqSeq = 0;
+  function hasSources() {
+    for (const p of running.values()) if (p.sourcesReady && p.manifest.permissions.includes('sources')) return true;
+    return false;
+  }
+  function queryOnePlugin(id, p, query) {
+    return new Promise((resolve) => {
+      const reqId = `s${++srcReqSeq}`;
+      const timer = setTimeout(() => {
+        if (p.sourceReqs.delete(reqId)) resolve([]);
+      }, 35000);
+      p.sourceReqs.set(reqId, {
+        resolve: (msg) => {
+          clearTimeout(timer);
+          const raw = Array.isArray(msg && msg.items) ? msg.items : [];
+          const out = [];
+          for (const x of raw.slice(0, 30)) {
+            if (!x || typeof x !== 'object' || typeof x.url !== 'string' || !/^https:\/\//i.test(x.url)) continue;
+            const headers = {};
+            if (x.headers && typeof x.headers === 'object') {
+              for (const [k, v] of Object.entries(x.headers)) if (/^[\w-]{1,60}$/.test(k) && !/^(cookie|host)$/i.test(k)) headers[k] = String(v).slice(0, 1000);
+            }
+            const subtitles = [];
+            for (const s of (Array.isArray(x.subtitles) ? x.subtitles : []).slice(0, 20)) {
+              if (!s || typeof s !== 'object' || typeof s.url !== 'string' || !/^https:\/\//i.test(s.url)) continue;
+              subtitles.push({
+                url: s.url,
+                lang: String(s.lang || '').slice(0, 20),
+                label: String(s.label || s.lang || 'Subtitles').slice(0, 60),
+                format: String(s.format || '').slice(0, 10),
+              });
+            }
+            out.push({
+              pluginId: id,
+              pluginName: p.manifest.name,
+              provider: String(x.provider || p.manifest.name).slice(0, 60),
+              label: String(x.label || x.provider || p.manifest.name).slice(0, 80),
+              url: x.url,
+              quality: String(x.quality || '').slice(0, 30),
+              score: Number.isFinite(Number(x.score)) ? Number(x.score) : 0,
+              type: x.type === 'hls' ? 'hls' : 'mp4',
+              headers,
+              subtitles,
+              meta: x.meta && typeof x.meta === 'object' ? { title: String(x.meta.title || '').slice(0, 200) } : null,
+            });
+          }
+          resolve(out);
+        },
+      });
+      p.worker.postMessage({ t: 'sources-query', reqId, query });
+    });
+  }
+  async function querySources(query) {
+    const jobs = [];
+    for (const [id, p] of running) {
+      if (p.sourcesReady && p.manifest.permissions.includes('sources')) jobs.push(queryOnePlugin(id, p, query));
+    }
+    if (!jobs.length) return [];
+    const res = await Promise.all(jobs);
+    return res.flat().sort((a, b) => b.score - a.score);
   }
   // The player's news, to plug-ins with the 'player' permission.
   let lastSong = '', lastPlaying = null;
@@ -115,6 +215,7 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
 
   // ---------- Pages and commands (the Plug-ins button on the play bar) ----------
   let shown = null; // { id, panel, box }
+  const mounted = new Set(); // { id, panel, box }
   const ALLOWED = new Set(['P', 'B', 'I', 'EM', 'STRONG', 'H3', 'H4', 'UL', 'OL', 'LI', 'BR', 'SPAN', 'DIV', 'BUTTON', 'A', 'IMG', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH', 'CODE', 'SMALL', 'HR', 'PRE']);
   // A plug-in's page: its HTML with only plain tags kept (no scripts, styles, handlers or forms).
   function clean(html, id, panel) {
@@ -154,6 +255,23 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     const pn = p && p.panels.get(panel);
     if (!pn || !window.Sources || !window.Sources.page) return;
     window.Sources.page(pn.title, (box) => { shown = { id, panel, box }; fillPanel(box, id, panel); }, `plugin:${id}:${panel}`);
+  }
+  function mountSourcePanels(container) {
+    if (!container) return false;
+    container.textContent = '';
+    let count = 0;
+    for (const [id, p] of running) {
+      if (!p.manifest.permissions.includes('sources') || !p.panels.size) continue;
+      for (const [pid, pn] of p.panels) {
+        const wrap = h('div', { className: 'mt-plug-panel' });
+        const box = h('div', { className: 'pg-page' }, clean(pn.html, id, pid));
+        wrap.append(box);
+        container.append(wrap);
+        mounted.add({ id, panel: pid, box });
+        count++;
+      }
+    }
+    return count > 0;
   }
   const btn = $('lp-plug');
   function paintMenu() {
@@ -284,5 +402,5 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     for (const p of l.plugins) if (p.enabled) { const err = await startPlugin(p.id); if (err) console.warn(`Plug-in ${p.id}:`, err); }
   }
   if (api.extList) setTimeout(startAll, 1500);
-  window.NabbitPlugins = { running, start: startPlugin, stop: stopPlugin, applyTheme, paintSettings, list: () => list };
+  window.NabbitPlugins = { running, start: startPlugin, stop: stopPlugin, applyTheme, paintSettings, hasSources, querySources, mountSourcePanels, list: () => list };
 })();

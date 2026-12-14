@@ -905,7 +905,7 @@
     k.classList.remove('hidden');
   }
   // ---------- Home: arrow keys (and a game controller) move between the cards ----------
-  const NAV = '.vh-card:not(.vh-dl), .vh-ep, .vh-hero .primary, .vh-now .primary, .vh-more, .vh-fold-h, .vh-tabs button, .vh-back, .vh-show-top .primary, .vh-ch-btns button';
+  const NAV = '.vh-modes button, .mt-card, .mt-person, .mt-ep-pic, .mt-stab, .mt-hero .primary, .mt-top .mt-acts button, .vh-card:not(.vh-dl), .vh-ep, .vh-hero .primary, .vh-now .primary, .vh-more, .vh-fold-h, .vh-tabs button, .vh-back, .vh-show-top .primary, .vh-ch-btns button';
   const navTargets = () => [...homeEl.querySelectorAll(NAV)].filter((x) => x.offsetParent !== null && !x.disabled);
   function homeMove(dir) {
     const all = navTargets();
@@ -935,6 +935,7 @@
     if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .vp-menu, .set-modal')) return false;
     const dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key];
     if (dir) { e.preventDefault(); homeMove(dir); return true; }
+    if (homeTab === 'mtv' && window.MoviesTv) { if (window.MoviesTv.key(e)) { e.preventDefault(); return true; } return false; }
     if (e.key === 'Backspace' && homeBack()) { e.preventDefault(); return true; }
     if (e.key === '/') { e.preventDefault(); qIn.focus(); return true; }
     return false;
@@ -1140,7 +1141,22 @@
   };
   const dlBox = h('section', 'vh-sec vh-dls hidden');
   const homeBody = h('div', 'vh-body');
-  homeEl.append(toolbar, followBox, homeBody);
+  // Two pages: your videos, and Movies & TV (src/movies-tv.js: films and shows, played from your files
+  // or your own media server)
+  let homeTab = localStorage.getItem('vp.homeTab') === 'mtv' && window.MoviesTv ? 'mtv' : 'mine';
+  const modes = h('div', 'vh-modes');
+  modes.setAttribute('role', 'tablist');
+  const mtvEl = h('div', 'vh-mtv hidden');
+  for (const [k, label] of [['mine', 'Your videos'], ['mtv', 'Movies & TV']]) {
+    if (k === 'mtv' && !window.MoviesTv) continue;
+    const b = h('button', null, label);
+    b.type = 'button';
+    b.dataset.tab = k;
+    b.setAttribute('role', 'tab');
+    b.onclick = () => { if (homeTab === k) return; homeTab = k; localStorage.setItem('vp.homeTab', k); homeEl.scrollTop = 0; homeSig = ''; paintHome(); };
+    modes.append(b);
+  }
+  homeEl.append(modes, toolbar, followBox, homeBody, mtvEl);
   // Words in the search box: on YouTube (the Video Downloader's search: its results there)
   function goYouTube(q) {
     if (!q) return;
@@ -1398,6 +1414,13 @@
 
   function paintHome() {
     if (!homeOn) return;
+    // (Movies & TV: its own page, kept as it was)
+    for (const b of modes.children) b.setAttribute('aria-selected', String(b.dataset.tab === homeTab));
+    const mtv = homeTab === 'mtv' && !homeShow && !homeChannel;
+    modes.classList.toggle('hidden', !!(homeShow || homeChannel));
+    mtvEl.classList.toggle('hidden', !mtv);
+    homeBody.classList.toggle('hidden', mtv);
+    if (mtv) { toolbar.classList.add('hidden'); followBox.classList.add('hidden'); if (homeSig !== 'mtv') { homeSig = 'mtv'; window.MoviesTv.show(mtvEl, homeEl); } return; }
     const sig = JSON.stringify([homeShow, homeSeason, homeChannel, homeQ, homePref, homeAll, [...folded], cur && cur.file, list && list.going.map((f) => [f.file, Math.round(f.t / 30)]),
       shows && shows.shows.map((x) => [x.key, x.watched, x.upNext]), shows && shows.rest.map((f) => [f.file, f.seen && f.seen.done]), shows && shows.folders,
       yt && [yt.follows.map((s) => [s.id, s.name, s.keep, s.days, s.quality, s.shorts, s.error, s.last]), Object.keys(yt.meta).length, yt.prefs],

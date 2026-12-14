@@ -14,6 +14,7 @@ const PERMISSIONS = {
   network: 'Fetch things from the internet (https only)',
   notify: 'Show messages in Nabbit',
   panel: 'Add a page of its own to Player mode',
+  sources: 'Provide video streams for Movies & TV',
 };
 const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const str = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
