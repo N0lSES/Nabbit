@@ -8440,6 +8440,23 @@ ipcMain.handle('ext-theme-save', (_e, id, json, css) => {
     for (const f of themeFiles(t.dir, t.css)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.copyFileSync(path.join(t.dir, f), path.join(dir, f)); }
     copied = true;
   }
+  const m = ext.themeManifest(json, folder);
+  fs.writeFileSync(path.join(dir, 'theme.json'), JSON.stringify(json, null, 2));
+  fs.writeFileSync(path.join(dir, m.css), String(css || '').slice(0, 200000));
+  if ((readSettings().theme2 || '') === m.id && win && !win.isDestroyed()) win.webContents.send('ext-theme', themeNow());
+  xpEvent({ kind: 'theme' });
+  return copied ? m.id : true; // (a copy: the id to use from now on)
+});
+// A picture or font for a theme: copied into its folder (img/ or fonts/) → its name there.
+ipcMain.handle('ext-theme-add-file', async (_e, id, kind) => {
+  const t = themeById(id), dir = t.dir;
+  if (t.builtin) throw new Error('This theme comes with Nabbit: save once to make your own copy, then add pictures and fonts to that.');
+  const font = kind === 'font';
+  const r = await dialog.showOpenDialog(win, { title: font ? 'Add a font to the theme' : 'Add a picture to the theme', properties: ['openFile'], filters: [font ? { name: 'Fonts', extensions: ['woff2', 'woff', 'ttf', 'otf'] } : { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const src = r.filePaths[0];
+  if (fs.statSync(src).size > 25 * 1024 * 1024) throw new Error('That file is bigger than 25 MB.');
+  const ex = path.extname(src).toLowerCase();
   const stem = path.basename(src, path.extname(src)).replace(/[^\w .-]+/g, '-').replace(/^[^\w]+/, '').slice(0, 60) || 'file';
   const sub = font ? 'fonts' : 'img';
   fs.mkdirSync(path.join(dir, sub), { recursive: true });
