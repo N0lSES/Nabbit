@@ -55,7 +55,7 @@
     paint(r.view);
     if (!r.item) { note('Nothing left to unlock right now. Your crates keep until new things arrive.'); return; }
     dispatchEvent(new CustomEvent('nabbit-unlocked', { detail: r.item }));
-    const what = r.item.kind === 'pet' ? 'a pet' : 'a cosmetic';
+    const what = r.item.kind === 'pet' ? 'a pet' : r.item.kind === 'furniture' ? 'furniture for his room' : 'a cosmetic';
     note(`Unlocked ${what}: ${r.item.name}${r.item.rarity !== 'common' ? ` (${r.item.rarity})` : ''}${r.item.kind === 'pet' ? ' · its art is an AI-generated placeholder for now' : ''}`, true);
   });
 

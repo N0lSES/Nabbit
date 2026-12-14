@@ -171,3 +171,12 @@ test('response "hits only": a jump above the recent average, nothing for a stead
   [out, avg] = VC.rangeHit(1, avg, 1 / 60);
   assert.ok(out > 0.9, 'a kick: a hit');
 });
+
+test('readout parameters: shown, never kept', () => {
+  const [p] = VC.normParams([{ key: 'seen', label: 'Detected', type: 'readout', group: 'Person' }]);
+  assert.strictEqual(p.type, 'readout');
+  assert.strictEqual(p.transient, true);
+  assert.strictEqual(VC.value(p, '82% sure'), '82% sure');
+  assert.strictEqual(VC.value(p, 5), '');
+  assert.deepStrictEqual(VC.values([p], { seen: 'old' }), { seen: '' });
+});

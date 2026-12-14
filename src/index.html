@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; connect-src 'self' blob:; media-src 'self' file: http://127.0.0.1:*; img-src 'self' https: data: nbcover: nbtheme:; font-src 'self' data: nbtheme:" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; connect-src 'self' blob: http://127.0.0.1:*; media-src 'self' file: blob: http://127.0.0.1:*; img-src 'self' https: data: nbcover: nbtheme: http://127.0.0.1:*; font-src 'self' data: nbtheme:" />
   <title>Nabbit</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -21,13 +21,26 @@
     <div class="brand"><img class="logo pulse" src="assets/icon.png" alt="" />
       <div class="brand-text"><span class="brand-name">Nabbit</span><span class="brand-sub">Media toolbox</span></div>
     </div>
-    <!-- Toolbox / Player: the tools, or a music player for your own files -->
+    <!-- Toolbox / Player / Video: the tools, a music player for your own files, a video player -->
     <div class="mode-switch" id="mode-switch" role="radiogroup" aria-label="Mode">
       <button type="button" data-mode-sw="toolbox" role="radio" aria-checked="true" class="on">Toolbox</button>
       <button type="button" data-mode-sw="player" role="radio" aria-checked="false">Player<span class="mode-eq" id="mode-eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
+      <button type="button" data-mode-sw="video" role="radio" aria-checked="false">Video</button>
     </div>
     <div class="bars run brand-bars" aria-hidden="true"></div>
     <!-- Player mode's sidebar: the library -->
+    <!-- Video mode's sidebar (video-player.js): open a file, what you were watching, your downloads -->
+    <div class="vp-side" id="vp-side">
+      <button type="button" class="primary vp-open-btn" id="vp-pick">Open a video…</button>
+      <input type="text" id="vp-q" class="lib-q" placeholder="Filter videos…" aria-label="Filter videos" spellcheck="false" />
+      <!-- Your shows (show → season → episode) and other videos, from your video folders (video-main.js) -->
+      <div class="lib-label" id="vp-shows-label"><span>Shows</span><button type="button" class="lib-fold-x" id="vp-refresh" title="Look through your video folders again" aria-label="Look through your video folders again">↻</button></div>
+      <div class="vp-list" id="vp-shows"></div>
+      <div class="vp-show hidden" id="vp-show"></div>
+      <div class="lib-label" id="vp-files-label"><span>Videos</span></div>
+      <div class="vp-list vp-files" id="vp-files"></div>
+      <div class="vp-folders" id="vp-folders"></div>
+    </div>
     <div class="lib-side" id="lib-side">
       <input type="text" id="lib-q" class="lib-q" placeholder="Filter library…" aria-label="Filter the library" spellcheck="false" />
       <!-- Each section folds away (its heading is a toggle; remembered: player-mode.js) -->
@@ -1107,6 +1120,33 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <p class="hint small">Embed not showing in Discord? <button type="button" class="linkish" id="sh-log">See what was asked for</button> (the request log).</p>
       </div>
 
+      <div class="set-group" id="st-dbot">
+        <h2>Discord bot</h2>
+        <p class="hint small">Your own Nabbit bot, in the Nabbit server with everyone else's: it shows what you're playing, and you use its slash commands anywhere in Discord. It runs on this PC while Nabbit is open, with no server needed. Making the bot is a minute in Discord's developer portal; Nabbit does the rest.</p>
+        <div class="db-steps" id="st-dbot-steps"></div>
+        <div class="row lf-acts" id="st-dbot-acts"></div>
+        <label class="check"><input id="st-dbot-on" type="checkbox" /> Keep my bot online while Nabbit runs</label>
+        <label class="check"><input id="st-dbot-share" type="checkbox" /> Show what I'm listening to (the same switch as your Discord status: Settings → Discord)</label>
+        <label class="check"><input id="st-dbot-sotd" type="checkbox" /> Song of the day on my card (yesterday's most played)</label>
+        <label class="check"><input id="st-dbot-recap" type="checkbox" /> Post my week in music in #now-playing every week</label>
+        <label>Friends' Nabbits listening along (/join) <select id="st-dbot-join"><option value="ask">Ask me first</option><option value="anyone">Let anyone in</option><option value="off">Off</option></select></label>
+        <fieldset class="st-fs" id="st-dbot-friends">
+          <legend>Friends can see and do (the Friends button by the logo)</legend>
+          <label class="check"><input type="checkbox" data-fs="playing" /> What I'm playing (also needs Show what I'm listening to)</label>
+          <label class="check"><input type="checkbox" data-fs="stats" /> My stats (albums, songs, library size, time listened)</label>
+          <label class="check"><input type="checkbox" data-fs="top" /> My top artists this week</label>
+          <label class="check"><input type="checkbox" data-fs="playlists" /> My playlists (untick any to keep it to yourself):</label>
+          <div class="st-fs-pls" id="st-dbot-fpls"></div>
+          <label class="check"><input type="checkbox" data-fs="room" /> My Nabbit's room (they can visit it)</label>
+          <label class="check"><input type="checkbox" data-fs="join" /> Join (listen along)</label>
+          <label class="check"><input type="checkbox" data-fs="request" /> Request songs</label>
+        </fieldset>
+        <div class="st-row" id="st-dbot-blocked-row" hidden><span id="st-dbot-blocked"></span> <button type="button" class="ghost small" id="st-dbot-unblock">Unblock all</button></div>
+        <label>Song requests (the 🙋 button on your card) <select id="st-dbot-req"><option value="ask">Ask me first</option><option value="auto">Add them to the queue</option><option value="off">Off</option></select></label>
+        <label>Or paste the token <input id="st-dbot-token" type="password" autocomplete="off" spellcheck="false" placeholder="Bot → Reset Token → Copy, then paste here" /></label>
+        <p class="hint small" id="st-dbot-note"></p>
+      </div>
+
       <div class="set-group" id="dc-group">
         <h2>Discord</h2>
         <p class="hint small">Shows what you play in Player mode on your Discord profile ("Listening to Nabbit"), with the song's cover and your Nabbit. Your own songs' covers come from your Share address when Share links are on, else from YouTube Music when the album matches. Through the Discord app on this PC: no sign-in.</p>
@@ -1172,6 +1212,11 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <h2>Video Downloader</h2>
         <label class="check"><input id="vds-prefer" type="checkbox" /> A link to a video in a playlist gets the video, not the whole playlist</label>
         <label class="check"><input id="vds-chap" type="checkbox" /> Put the video's chapters in the file</label>
+        <label class="check"><input id="vds-subs" type="checkbox" /> Put the video's subtitles in the file</label>
+        <div id="vds-subs-more" class="vds-sub">
+          <label>Languages <input id="vds-subs-langs" type="text" spellcheck="false" placeholder="en, es" maxlength="60" /></label>
+          <label class="check"><input id="vds-subs-auto" type="checkbox" /> YouTube's automatic captions when it has none in those</label>
+        </div>
         <label>Links you copy
           <select id="vds-clip">
             <option value="off">Leave them</option>
@@ -1404,7 +1449,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
               <video id="lp-video" class="lp-video lp-media" playsinline></video>
               <video id="lp-video-b" class="lp-video lp-media" playsinline></video>
               <video id="lp-ytv" class="lp-video lp-ytv" playsinline muted></video>
-              <div class="lp-ytinfo hidden" id="lp-ytinfo"><span id="lp-yt-t"></span><span class="lp-yt-aud" role="radiogroup" aria-label="Audio"><button type="button" data-ytaud="local" role="radio" title="Your file plays; the video follows it, muted">Local</button><button type="button" data-ytaud="youtube" role="radio" title="The video plays with its own sound">YouTube</button></span><button type="button" id="lp-yt-next" title="Wrong video: try the next YouTube result">Not this one</button><button type="button" id="lp-yt-pick" title="Pick the video yourself from a YouTube search">Pick…</button></div>
+              <div class="lp-ytinfo hidden" id="lp-ytinfo"><span id="lp-yt-t"></span><span class="lp-yt-aud" role="radiogroup" aria-label="Audio"><button type="button" data-ytaud="local" role="radio" title="Your file plays; the video follows it, muted">Local</button><button type="button" data-ytaud="youtube" role="radio" title="The video plays with its own sound">YouTube</button></span><button type="button" id="lp-yt-next" title="Wrong video: try the next YouTube result">Not this one</button><button type="button" id="lp-yt-pick" title="Pick the video yourself from a YouTube search">Pick…</button><button type="button" id="lp-yt-watch" title="Watch it in the Video section (your file keeps playing, the video follows it). Or double-click the video">⛶ Watch in player</button></div>
               <div class="lp-swapinfo hidden" id="lp-swapinfo"><span id="lp-swap-t"></span><button type="button" id="lp-swap-not" title="Choose another copy of this song">Not this?</button></div>
               <div class="lp-swaplist hidden" id="lp-swaplist" role="dialog" aria-label="Choose the right song"></div>
               <button type="button" class="lp-vtoggle hidden" id="lp-vtoggle" aria-pressed="false" title="Show the music video instead of the cover">Switch to video</button>
@@ -1468,12 +1513,54 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           <span class="opt-size" id="mu-asize" title="Estimated size"></span>
         </div>
         <div class="folder-pick" title="Save to">
-          <input id="dl-out" type="text" readonly />
+          <input id="dl-out" type="text" readonly aria-label="Save to folder" />
           <button type="button" class="ghost" data-folder="dl-out">Browse</button>
         </div>
         <button type="button" class="ghost pl-start hidden" id="dl-play" title="Play without downloading (cached as it plays)">▶ Play</button>
         <button class="primary" id="dl-go">Download</button>
       </div>
+    </div>
+    <!-- Video mode (video-player.js): the player -->
+    <div class="vp home" id="vp" aria-label="Video player">
+      <!-- Home: what you're watching, your shows and videos, with pictures; a show's own page (src/video-player.js) -->
+      <div class="vp-home" id="vp-home"></div>
+      <canvas class="vp-glow" id="vp-glow" width="64" height="36" aria-hidden="true"></canvas>
+      <div class="vp-stage" id="vp-stage" tabindex="0" aria-label="Video. Space: play or pause, arrows: seek and volume, ? for all keys">
+        <video id="vp-video" preload="auto" playsinline></video>
+        <canvas class="vp-fx" id="vp-fx" aria-hidden="true"></canvas>
+        <div class="vp-subs" id="vp-subs" aria-live="off"></div>
+        <div class="vp-osd" id="vp-osd" role="status" aria-live="polite"></div>
+        <div class="vp-busy hidden" id="vp-busy"><span class="vp-spin" aria-hidden="true"></span><span id="vp-busy-text"></span></div>
+        <div class="vp-empty" id="vp-empty">
+          <b>Drop a video here</b>
+          <p>or pick one from your shows and videos on the left, or open one from anywhere on your computer. MP4, MKV, WebM, AVI, MOV and more: what the player can't play as it is, Nabbit converts as it plays.</p>
+          <button type="button" class="ghost" id="vp-pick2">Open a video…</button>
+        </div>
+        <div class="vp-keys hidden" id="vp-keys" role="dialog" aria-label="Keyboard shortcuts"></div>
+        <button type="button" class="vp-skip hidden" id="vp-skip">Skip intro ⏭</button>
+        <div class="vp-upnext hidden" id="vp-upnext" role="status" aria-live="polite"></div>
+        <div class="vp-ctrl" id="vp-ctrl">
+          <div class="vp-seek" id="vp-seek" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0">
+            <div class="vp-rail"><i class="vp-buf" id="vp-buf"></i><i class="vp-ab hidden" id="vp-ab"></i><i class="vp-fill" id="vp-fill"></i><span class="vp-marks" id="vp-marks"></span></div>
+            <i class="vp-knob" id="vp-knob"></i>
+            <div class="vp-tip hidden" id="vp-tip"><img id="vp-tip-img" alt="" /><span id="vp-tip-t"></span></div>
+          </div>
+          <div class="vp-row">
+            <button type="button" class="vp-b hidden" id="vp-prev" aria-label="Previous video" title="Previous (P)">⏮</button>
+            <button type="button" class="vp-b" id="vp-play" aria-label="Play">▶</button>
+            <button type="button" class="vp-b hidden" id="vp-next" aria-label="Next video" title="Next (N)">⏭</button>
+            <span class="vp-vol"><button type="button" class="vp-b" id="vp-mute" aria-label="Mute">🔉</button><input type="range" id="vp-volume" min="0" max="1" step="0.01" value="1" aria-label="Volume" /></span>
+            <span class="vp-time" id="vp-time">0:00 / 0:00</span>
+            <span class="vp-gap"></span>
+            <button type="button" class="vp-b vp-gear" id="vp-gear" title="Settings" aria-label="Settings" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M12.78 6.52 L14.70 6.85 L14.70 9.15 L12.78 9.48 L12.42 10.33 L13.55 11.93 L11.93 13.55 L10.33 12.42 L9.48 12.78 L9.15 14.70 L6.85 14.70 L6.52 12.78 L5.67 12.42 L4.07 13.55 L2.45 11.93 L3.58 10.33 L3.22 9.48 L1.30 9.15 L1.30 6.85 L3.22 6.52 L3.58 5.67 L2.45 4.07 L4.07 2.45 L5.67 3.58 L6.52 3.22 L6.85 1.30 L9.15 1.30 L9.48 3.22 L10.33 3.58 L11.93 2.45 L13.55 4.07 L12.42 5.67 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+            <button type="button" class="vp-b" id="vp-pip" title="Mini player (I)" aria-label="Mini player">⧉</button>
+            <button type="button" class="vp-b" id="vp-full" title="Full screen (F)" aria-label="Full screen">⛶</button>
+          </div>
+        </div>
+      </div>
+      <div class="vp-under"><button type="button" class="vp-homebtn" id="vp-home-btn" title="Home: your shows and videos (the video waits, paused)">⌂ Home</button><div class="vp-meta" id="vp-meta"></div></div>
+      <!-- Continue watching: what you're in the middle of, under the player (src/video-player.js) -->
+      <div class="vp-going-row hidden" id="vp-going-row"><span class="vp-going-h">Continue watching</span><div class="vp-going" id="vp-going"></div></div>
     </div>
   </main>
 
@@ -1610,9 +1697,20 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="nabbit-pet.js"></script>
   <script src="pets-data.js"></script>
   <script src="nabbit-buddy.js"></script>
+  <script src="bot-look.js"></script>
+  <script src="bot-actions.js"></script>
+  <script src="bot-crew.js"></script>
   <script src="badge-dance.js"></script>
   <script src="nabbit-badge.js"></script>
   <script src="xp-ui.js"></script>
+  <script src="nabbit-menu.js"></script>
+  <script src="friends.js"></script>
+  <script src="video-fx.js"></script>
+  <script src="reshade-fx-core.js"></script>
+  <script src="reshade-fx.js"></script>
+  <script src="video-player.js"></script>
+  <script src="room-data.js"></script>
+  <script src="nabbit-room.js"></script>
   <script src="limiter-dsp.js"></script>
   <script src="player-fx.js"></script>
   <script src="visualizer-core.js"></script>
@@ -1645,6 +1743,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="global-search.js"></script>
   <script src="song-id.js"></script>
   <script src="backup-ui.js"></script>
+  <script src="discord-bot-ui.js"></script>
   <script src="glow.js"></script>
   <script src="now-tabs.js"></script>
 </body>

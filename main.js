@@ -13,14 +13,47 @@ const bgSpawn = (...a) => bgPrio(spawn(...a));
 const bgExecFile = (...a) => bgPrio(execFile(...a));
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
+// ---------- What went wrong, kept: userData/app-errors.txt (the newest 256 KB, the one before as .old) ----------
+// Every failed request from the window (an IPC handler that threw: most of these used to vanish, the
+// window just showing nothing), errors in the window's console, its crashes, and the main process's own.
+// The same failure again within 10 minutes is counted, not written again.
+const errSeen = new Map();
+function errLog(msg) {
+  try {
+    const line = String(msg).slice(0, 2000), now = Date.now(), seen = errSeen.get(line);
+    if (seen && now - seen.at < 600e3) { seen.n++; return; }
+    errSeen.set(line, { at: now, n: 0 });
+    if (errSeen.size > 500) errSeen.delete(errSeen.keys().next().value);
+    const f = path.join(app.getPath('userData'), 'app-errors.txt');
+    try { if (fs.statSync(f).size > 256e3) fs.renameSync(f, `${f}.old`); } catch { /* new */ }
+    const again = seen && seen.n ? ` (and ${seen.n} more time${seen.n > 1 ? 's' : ''} before this)` : '';
+    fs.appendFileSync(f, `[${new Date().toISOString()}] ${line}${again}\n`);
+  } catch { /* not kept */ }
+}
+process.on('unhandledRejection', (e) => errLog(`Main: ${(e && e.stack) || e}`));
+process.on('uncaughtExceptionMonitor', (e) => errLog(`Main crashed: ${(e && e.stack) || e}`));
+{
+  // (every handler wrapped: its error still goes back to the window as before, and is written down)
+  const handle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, fn) => handle(channel, async (...args) => {
+    try { return await fn(...args); } catch (e) {
+      const m = String((e && e.message) || e).replace(/^Dagnabbit! /, '');
+      if (/\s/.test(m.trim())) errLog(`${channel}: ${m}${e && e.tail ? ` · ${String(e.tail).split('\n').slice(-2).join(' ')}` : ''}`);
+      throw e;
+    }
+  });
+}
 // Renames a file, waiting out Windows' brief locks on a file just written (antivirus, search indexing,
 // thumbnailing: "EBUSY: resource busy or locked") — tried again for up to ~2.5 s, then copied across
-// and the old one removed. Used wherever a download or conversion moves its finished file into place.
+// and the old one removed; to another drive, copied straight away. Used wherever a file is moved into
+// place. (There were two of these: the later one, without the waiting, was the one every caller got.)
 const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* no wait */ } };
 function moveFile(from, to) {
   const waits = [50, 100, 200, 400, 700, 1000];
   for (let i = 0; ; i++) {
     try { fs.renameSync(from, to); return; } catch (e) {
+      // (to another drive: a rename can't, so copied across straight away)
+      if (e.code === 'EXDEV') { fs.copyFileSync(from, to); try { fs.rmSync(from, { force: true }); } catch { /* the copy is in place */ } return; }
       if (!['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw e;
       if (i < waits.length) { sleepSync(waits[i]); continue; }
       try { fs.copyFileSync(from, to); } catch { throw e; }
@@ -266,6 +299,7 @@ const FFMPEG = unpacked(require('ffmpeg-static'));
 // The FFmpeg yt-dlp merges and cuts with (your own, if you set one).
 const dlFfmpeg = () => customTool('ffmpegCustom') || FFMPEG;
 const videoOpts = require('./video-opts');
+let ytHome = null; // youtube-home.js (set up with the Video section, further down)
 const FFPROBE = unpacked(require('ffprobe-static').path);
 const isWin = process.platform === 'win32';
 
@@ -367,6 +401,14 @@ function createWindow() {
       sandbox: true,
     },
   });
+  // Errors from the window (and the cover loop's lookups) kept in userData/app-errors.txt, for finding
+  // out what went wrong after the fact (the newest 256 KB).
+  win.webContents.on('console-message', (e, level, message, line, src) => {
+    const lv = e && e.level !== undefined ? e.level : level;
+    if (!(lv === 'error' || lv === 3)) return;
+    errLog(`${(e && e.message) || message} (${String((e && e.sourceId) || src || '').split('/').pop()}:${(e && e.lineNumber) || line || ''})`);
+  });
+  win.webContents.on('render-process-gone', (_e, d) => errLog(`Window crashed: ${d && d.reason}`));
   win.setMenuBarVisibility(false);
   // Hidden to the tray and back: Windows forgets the taskbar thumbnail's buttons.
   win.on('show', () => setTimeout(applyThumbar, 100));
@@ -830,7 +872,7 @@ ipcMain.handle('settings-set', async (_e, patch = {}) => {
   }
   if ('closeToTray' in p) writeSettings({ closeToTray: !!p.closeToTray });
   if ('saveLayout' in p && folders.LAYOUTS.includes(p.saveLayout)) { writeSettings({ saveLayout: p.saveLayout }); libAddMusicFolder(); libSyncNabbitFolder(); }
-  if ('discordMode' in p && ['off', 'songs', 'tools'].includes(p.discordMode)) writeSettings({ discordMode: p.discordMode });
+  if ('discordMode' in p && ['off', 'songs', 'tools'].includes(p.discordMode)) { writeSettings({ discordMode: p.discordMode }); if (dbot) { dbotPresence(); dbotCards(500); dbotBioSync(); } }
   if ('discordPicture' in p && ['mine', 'preset'].includes(p.discordPicture)) writeSettings({ discordPicture: p.discordPicture });
   if ('discordAppId' in p && (p.discordAppId === '' || /^\d{15,25}$/.test(String(p.discordAppId)))) writeSettings({ discordAppId: String(p.discordAppId) });
   if ('discordLookServer' in p && (p.discordLookServer === '' || /^https:\/\/[\w.-]+(:\d+)?\/?$/.test(String(p.discordLookServer)))) { writeSettings({ discordLookServer: String(p.discordLookServer).replace(/\/+$/, '') }); setImmediate(dcUpdate); }
@@ -979,8 +1021,8 @@ function startBridge() {
     extLatest: () => extLatestNow(),
     // Your SoundCloud likes, reposts and comments, done in your browser (src/sc-sync.js).
     scJobs,
-    download: ({ url, mode, options, title }) => startJob('quick', { url, mode, options },
-      `${mode === 'music' ? 'Music' : 'Video'} · ${title || url}`, { fromBrowser: true }),
+    download: ({ url, mode, options, title }) => (mode === 'later' && ytHome ? ytHome.later(url, title, true) : startJob('quick', { url, mode, options },
+      `${mode === 'music' ? 'Music' : 'Video'} · ${title || url}`, { fromBrowser: true })),
     open: ({ url, mode }) => {
       showWindow();
       if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => send('ext-open', { url, mode }));
@@ -1818,6 +1860,10 @@ const tools = {
     else args.push('-f', 'bv*+ba/b'); // site offered no format list: best available
     // Video downloads: Settings → Video Downloader (SponsorBlock, chapters, pauses between downloads).
     if (!o.music) args.push(...videoOpts.args(readSettings().videoDl, { batch: o.batch === true }));
+    // A YouTube video: its details (channel, date, description) written into the file and noted for the
+    // Video section (youtube-home.js: channels, the player's details and SponsorBlock).
+    const ytMeta = !o.music && ytHome && ytHome.isYt(o.url) ? path.join(os.tmpdir(), `nabbit-ytmeta-${job.id}-${Date.now()}.jsonl`) : null;
+    if (ytMeta) args.push('--embed-metadata', '--print-to-file', ytHome.META_PRINT, ytMeta);
     // Report each finished file (for the remux / convert / music steps).
     args.push('--print-to-file', o.music ? music.PRINT_TEMPLATE : 'after_move:filepath', fileList, '--no-simulate');
     args.push('--', o.url); // '--' stops a URL from being parsed as an option
@@ -1848,6 +1894,7 @@ const tools = {
       lines = fs.existsSync(fileList) ? fs.readFileSync(fileList, 'utf8').split(/\r?\n/).filter(Boolean) : [];
     } catch (err) {
       if (extras) extras.cleanup();
+      if (ytMeta) fs.rmSync(ytMeta, { force: true });
       throw err;
     } finally {
       fs.rmSync(fileList, { force: true });
@@ -1895,6 +1942,7 @@ const tools = {
           } catch (e) { job.log(`Album details not written: ${e.message}`); }
         }
       }
+      if (ytMeta) { try { ytHome.record(ytMeta, outputs, o.ytExtra && typeof o.ytExtra === 'object' ? o.ytExtra : {}); } catch (e) { job.log(`Its YouTube details weren't kept: ${e.message}`); } }
       job.progress(100);
       return outputs;
     } finally {
@@ -2395,12 +2443,15 @@ function dlWaitingPaint() {
 }
 // Starts a job. fromBrowser: started from the browser extension's menu, so the main window is told
 // about it (it didn't start it) and the jobs popup opens.
-function startJob(type, opts, title, { fromBrowser = false } = {}) {
+// onDone(ok, outputs): when it's over (YouTube follows: tried again if it failed).
+function startJob(type, opts, title, { fromBrowser = false, onDone = null } = {}) {
   const tool = tools[type];
   if (!tool) throw new Error(`Unknown tool: ${type}`);
   const job = new Job(nextId++);
   jobs.set(job.id, job);
-  jobInfo.set(job.id, { id: job.id, type, title: String(title || 'Job').slice(0, 200), status: 'Starting', percent: 0, done: false });
+  // (a video download: shown on the Video section's home page while it runs)
+  const video = (type === 'download' && opts && !opts.music) || (type === 'quick' && opts && opts.mode !== 'music');
+  jobInfo.set(job.id, { id: job.id, type, title: String(title || 'Job').slice(0, 200), status: 'Starting', percent: 0, done: false, video });
   if (jobInfo.size > 200) { const old = [...jobInfo.values()].find((j) => j.done); jobInfo.delete(old ? old.id : jobInfo.keys().next().value); }
   updateTray();
   // Conversions: in the conversion window (File Converter's), from the Converter and from File Explorer.
@@ -2443,8 +2494,12 @@ function startJob(type, opts, title, { fromBrowser = false } = {}) {
       try { if (lib && (outputs || []).some((f) => typeof f === 'string' && libCovers(lib.folders, f))) libWatchSoon(); } catch { /* later */ }
       send('job-done', { id: job.id, ok: true, output: outputs[0], outputs });
       xpEvent({ kind: 'tool', type, files: (outputs || []).length });
+      if (onDone) { try { onDone(true, outputs); } catch { /* theirs */ } }
     })
-    .catch((err) => send('job-done', { id: job.id, ok: false, error: err.message === 'Cancelled' ? err.message : dagnabbit(err.message) }))
+    .catch((err) => {
+      send('job-done', { id: job.id, ok: false, error: err.message === 'Cancelled' ? err.message : dagnabbit(err.message) });
+      if (onDone) { try { onDone(false, []); } catch { /* theirs */ } }
+    })
     .finally(() => { jobs.delete(job.id); if (!jobs.size) pathsTaken.clear(); updateTray(); dcUpdate(); });
   dcUpdate();
   return job.id;
@@ -2497,10 +2552,19 @@ function libLoad() {
   return lib;
 }
 let libSaveTimer = null;
+let libWriting = Promise.resolve();
 function libSave() {
   clearTimeout(libSaveTimer);
   // (Written off the main thread's way: a big library took a moment to write, and the app paused with it.)
-  libSaveTimer = setTimeout(() => { let j; try { j = JSON.stringify(lib); } catch { return; } fs.promises.writeFile(libFile(), j).catch(() => { /* read-only profile */ }); }, 500);
+  // (Written beside it, then moved over it: a crash or power cut mid-write left a half-written file
+  // before, and with it an empty library: your ratings, loved songs and folders gone.)
+  libSaveTimer = setTimeout(() => {
+    let j;
+    try { j = JSON.stringify(lib); } catch { return; }
+    const tmp = `${libFile()}.tmp`;
+    // (one write at a time: a slow disk could still be writing the last one)
+    libWriting = libWriting.then(() => fs.promises.writeFile(tmp, j)).then(() => moveFile(tmp, libFile())).catch(() => { /* read-only profile */ });
+  }, 500);
 }
 // Folders you switched off (Local Files → Folders): their songs stay scanned but aren't shown in the
 // library (or used for Discovery). A song belongs to the innermost library folder it's in, so a folder
@@ -2978,7 +3042,9 @@ async function libYtVideo(p, { next = false } = {}) {
 async function libYtVideoOnce(p, { next = false } = {}) {
   if (!libKnown(p)) throw new Error('Not in the library.');
   const u = await findYtFor(p, next);
-  return { ...u.yt, file: await ytVideoFile(u.yt.id, p) };
+  const id = u.yt.id, file = await ytVideoFile(id, p);
+  videoMoves(file).then((m) => ytMovingSet(p, id, m)).catch(() => {});
+  return { ...u.yt, file };
 }
 // A YouTube video (id) downloaded to the temp folder (720p at most, mp4), progress sent as
 // lib-yt-progress { path: progKey }. Only the newest one is kept. → its file.
@@ -3050,8 +3116,11 @@ function loopCut(input, ss, out) {
     moveFile(tmp, out);
   });
 }
+const YT_HELD = 'YouTube is checking this connection isn’t a bot: loops wait a few minutes.';
 function ytSection(id, from, to, dir) {
   return new Promise((resolve, reject) => {
+    // YouTube's bot check: nothing fetched for a while (asking again only makes it last longer).
+    if (ytBotHeld()) { reject(new Error(YT_HELD)); return; }
     // (480p at most: the loop is 480 × 640; held to the background speed limit)
     const lim = bgRate();
     const child = bgSpawn(ytDlpPath(), ['--no-playlist', '--no-part', '--ffmpeg-location', dlFfmpeg(), ...(lim ? ['--limit-rate', String(lim)] : []),
@@ -3064,7 +3133,9 @@ function ytSection(id, from, to, dir) {
     child.on('close', (code) => {
       clearTimeout(timer);
       const f = (() => { try { return fs.readdirSync(dir).find((n) => n.startsWith('clip.')); } catch { return null; } })();
-      if (code === 0 && f) resolve(path.join(dir, f)); else reject(new Error(err || "Couldn't fetch the video."));
+      if (code === 0 && f) { resolve(path.join(dir, f)); return; }
+      if (YT_BOT_RE.test(err)) { if (!ytBotHeld()) errLog(`YouTube's bot check: cover loops and music videos wait 15 minutes (${id}).`); ytBotUntil = Date.now() + 15 * 60e3; }
+      reject(new Error(err || "Couldn't fetch the video."));
     });
   });
 }
@@ -3092,6 +3163,8 @@ function ytLoopJob(yt) {
 const NO_VIDEO = /^No (other )?music video found/;
 ipcMain.handle('lib-yt-loop', async (_e, p, o = {}) => {
   try { return await libYtLoop(p, o || {}); } catch (e) {
+    // YouTube's bot check: just no loop for now (the cover), tried again once it's over.
+    if (e && (e.message === YT_HELD || YT_BOT_RE.test(e.message))) return { file: null, held: true };
     if (NO_VIDEO.test(String(e && e.message))) return (o && o.find) ? { found: false } : { file: null, none: true };
     throw e;
   }
@@ -3109,8 +3182,14 @@ async function libYtLoop(p, { local = null, find = false } = {}) {
     return await loopResult(await loopMade(key, make));
   }
   for (let tries = 0; ; tries++) {
-    ({ key, make } = ytLoopJob((await findYtFor(p, tries > 0)).yt));
-    try { return await loopResult(await loopMade(key, make)); } catch (e) { if (!YT_GONE.test(e.message) || tries >= 3) throw e; }
+    const yt = (await findYtFor(p, tries > 0)).yt;
+    ({ key, make } = ytLoopJob(yt));
+    try {
+      const r = await loopResult(await loopMade(key, make));
+      // The canvas moves or not: the music video's MV badge from it (until the whole video is checked).
+      if (!(L.user[p] && L.user[p].yt && typeof L.user[p].yt.moving === 'boolean')) ytMovingSet(p, yt.id, !r.still);
+      return r;
+    } catch (e) { if (!YT_GONE.test(e.message) || tries >= 3) throw e; }
   }
 }
 // A song played from the Music Downloader: its music video is looked up by artist and title (the
@@ -3134,6 +3213,7 @@ app.on('will-quit', () => { if (loopFoundTimer && loopFound) { clearTimeout(loop
 const loopSearching = new Map();
 ipcMain.handle('stream-loop', async (_e, meta) => {
   try { return await streamLoop(meta || {}); } catch (e) {
+    if (e && (e.message === YT_HELD || YT_BOT_RE.test(e.message))) return { file: null, held: true };
     if (/^No (title|(other )?music video)/.test(String(e && e.message))) return (meta && meta.find) ? { found: false } : { file: null, none: true };
     throw e;
   }
@@ -3465,13 +3545,6 @@ function musicTagsOf(file) {
     resolve({ tags, duration });
   }));
 }
-function moveFile(a, b) {
-  try { fs.renameSync(a, b); } catch (e) {
-    if (e.code !== 'EXDEV') throw e;
-    fs.copyFileSync(a, b);
-    fs.rmSync(a, { force: true });
-  }
-}
 // A song into a folder (its lyrics file beside it goes too). → its new path.
 function moveSongInto(file, dir) {
   if (path.dirname(file).toLowerCase() === dir.toLowerCase()) return file;
@@ -3565,7 +3638,8 @@ function repointPaths(moved) {
   try {
     const pls = playerCore.normalizePlaylists(JSON.parse(fs.readFileSync(plFile(), 'utf8')));
     const next = pls.map((pl) => (pl && Array.isArray(pl.items) && pl.items.some((x) => moved.has(x)) ? { ...pl, items: pl.items.map((x) => moved.get(x) || x) } : pl));
-    fs.writeFileSync(plFile(), JSON.stringify(next));
+    fs.writeFileSync(`${plFile()}.tmp`, JSON.stringify(next));
+    moveFile(`${plFile()}.tmp`, plFile());
   } catch { /* no playlists yet */ }
   const list = recentLoad();
   let changed = false;
@@ -3577,20 +3651,22 @@ function repointPaths(moved) {
 // Settings → Downloads → Tidy up: what's in the music folder and where each song would go (read first,
 // shown, then moved when you say so).
 let tidyPlan = null;
-function walkAudio(dir, out, depth = 0) {
+// (Its own name: it was walkAudio too, and being declared later it replaced the library's everywhere,
+// so the library scan ran this one: music videos and folders deeper than 8 left out, the app held up.)
+function walkTidyAudio(dir, out, depth = 0) {
   if (depth > 8 || out.length >= 30000) return;
   let ents = [];
   try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
   for (const e of ents) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) { if (!(depth === 0 && /^playlists$/i.test(e.name)) && !e.name.startsWith('.')) walkAudio(p, out, depth + 1); }
+    if (e.isDirectory()) { if (!(depth === 0 && /^playlists$/i.test(e.name)) && !e.name.startsWith('.')) walkTidyAudio(p, out, depth + 1); }
     else if (e.isFile() && musicLayout.isAudio(e.name)) out.push(p);
   }
 }
 ipcMain.handle('music-tidy-plan', async () => {
   const root = musicDownloadDir();
   const files = [];
-  walkAudio(root, files);
+  walkTidyAudio(root, files);
   const moves = [], left = [], read = [];
   let i = 0, inPlace = 0;
   const next = async () => {
@@ -3670,7 +3746,12 @@ ipcMain.handle('recent-trash', async (_e, p) => {
   recentCache = recentLoad().filter((r) => r.path !== p); recentSave();
   return true;
 });
-ipcMain.handle('recent-open', (_e, p) => (recentKnown(p) && isFile(p) ? shell.openPath(p) : 'File not found.'));
+// (a video: into Nabbit's own Video section; anything else: its usual app)
+ipcMain.handle('recent-open', (_e, p) => {
+  if (!recentKnown(p) || !isFile(p)) return 'File not found.';
+  if (vpLib.VIDEO_EXT.includes(path.extname(p).slice(1).toLowerCase()) && win && !win.isDestroyed()) { showWindow(); win.webContents.send('video-open', p); return ''; }
+  return shell.openPath(p);
+});
 ipcMain.handle('recent-folder', () => shell.openPath(downloadDir()));
 // A small JPEG of a frame (video) or the cover (audio), cached; null when there's no picture.
 const thumbJobs = new Map();
@@ -4255,7 +4336,7 @@ ipcMain.on('discord-look', (_e, look = {}) => {
   if (m && m[1].length < 2e6) {
     const buf = Buffer.from(m[1], 'base64');
     const hash = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12);
-    if (hash !== dcLook.hash) { try { fs.writeFileSync(dcAvatarFile(), buf); dcLook.hash = hash; } catch { /* the ready-made one */ } }
+    if (hash !== dcLook.hash) { try { fs.writeFileSync(dcAvatarFile(), buf); dcLook.hash = hash; } catch { /* the ready-made one */ } if (typeof dbotAvatarSync === 'function') setTimeout(dbotAvatarSync, 5000); }
   }
   dcUpdate();
 });
@@ -4783,7 +4864,7 @@ function secretsWarm() {
 }
 function secretsWarm1() {
   const s = readSettings(), a = accountsRead();
-  const saved = [s.lastfmSecret, s.lastfmSk, s.slskPass, s.lyrTrKey, s.sidKey_audd, s.sidKey_acr, s.sidKey_audiotag, s.sidSecret, (a.soundcloud || {}).token, (a.server || {}).pass, (a.server || {}).key, (a.spotify || {}).refresh].filter(Boolean);
+  const saved = [s.lastfmSecret, s.lastfmSk, s.slskPass, s.lyrTrKey, s.dbotToken, s.sidKey_audd, s.sidKey_acr, s.sidKey_audiotag, s.sidSecret, (a.soundcloud || {}).token, (a.server || {}).pass, (a.server || {}).key, (a.spotify || {}).refresh].filter(Boolean);
   return Promise.race([Promise.all(saved.map(secretOpen)), new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
 }
 let lastfm = null;
@@ -5453,7 +5534,7 @@ ipcMain.handle('lib-recycle-copies', async (_e, groups) => {
     pls = cleanup.repointPlaylists(pls, gone, g.keep);
   }
   libSave();
-  try { fs.writeFileSync(plFile(), JSON.stringify(pls)); } catch { /* not kept */ }
+  try { fs.writeFileSync(`${plFile()}.tmp`, JSON.stringify(pls)); moveFile(`${plFile()}.tmp`, plFile()); } catch { /* not kept */ }
   send('lib-changed');
   return { done, failed };
 });
@@ -6749,8 +6830,10 @@ function showPopup(st) {
   clearTimeout(popHideTimer);
   popTimer = setTimeout(() => { if (popWin && !popWin.isDestroyed()) { popWin.webContents.send('popup-hide'); popHideTimer = setTimeout(() => { if (popWin && !popWin.isDestroyed()) popWin.hide(); }, 420); } }, 3600);
 }
+let nowStateAt = 0;
 ipcMain.handle('now-state', (_e, st = {}) => {
-  const prev = nowState;
+  const prev = nowState, prevAt = nowStateAt;
+  nowStateAt = Date.now();
   nowState = {
     has: !!st.has, playing: !!st.playing, id: String(st.id || ''), title: String(st.title || '').slice(0, 300), artist: String(st.artist || '').slice(0, 300),
     album: String(st.album || '').slice(0, 300), position: Number(st.position) || 0, duration: Number(st.duration) || 0,
@@ -6761,6 +6844,14 @@ ipcMain.handle('now-state', (_e, st = {}) => {
     vol: Number.isFinite(Number(st.vol)) && st.vol != null ? Math.max(0, Math.min(100, Number(st.vol))) : (prev ? prev.vol : null), muted: !!st.muted,
   };
   if (miniWin && !miniWin.isDestroyed()) miniWin.webContents.send('mini-state', nowState);
+  if (dbot && (!prev || prev.id !== nowState.id || prev.playing !== nowState.playing || prev.has !== nowState.has)) { dbotPresence(); dbotCards(); }
+  // Listening together (as the host): the song, play / pause, or a jump, to the listeners.
+  if (dbotTog && dbotTog.role === 'host') {
+    const jumped = prev && prev.id === nowState.id && Math.abs(nowState.position - (prev.position + (prev.playing ? (nowStateAt - prevAt) / 1000 : 0))) > 3;
+    if (prev && prev.id !== nowState.id && nowState.has) dbotHoldStart(); // (a new song: wait for everyone)
+    if (!prev || prev.id !== nowState.id || prev.playing !== nowState.playing || prev.has !== nowState.has || jumped) dbotTogSync();
+  }
+  else if (dbot && prev && prev.cover !== nowState.cover) dbotCards();
   if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) overlayWin.webContents.send('mini-state', nowState);
   // A new song from a media key (within 4 s), Nabbit not in front, the mini player not showing.
   const newSong = nowState.has && nowState.id && (!prev || prev.id !== nowState.id);
@@ -8213,6 +8304,7 @@ ipcMain.handle('cosmetics-list', async () => {
 // it has earned. A crate unlocks one thing from the approved catalog you don't have yet.
 const xpLib = require('./xp');
 const PETS = require('./src/pets-data.js').map(({ id, name, rarity }) => ({ id, name, rarity })); // Nabbit's pets (nabbit-buddy.js)
+const ROOM_ITEMS = require('./src/room-data.js'); // his room's furniture (nabbit-room.js): the ones not given at the start come from crates
 const xpFile = () => path.join(app.getPath('userData'), 'xp.json');
 let xpState = null, xpSaveT = null;
 const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -8221,7 +8313,8 @@ function xpSave() { clearTimeout(xpSaveT); xpSaveT = setTimeout(() => { try { fs
 // Everything a crate can give: catalog cosmetics and pets (nabbit-pets in the window's catalog) you don't have.
 function xpPool() {
   const have = new Set(Array.isArray(readSettings().cosmeticsUnlocked) ? readSettings().cosmeticsUnlocked : []);
-  const all = [...(cosmeticsCache || []).map((c) => ({ id: c.id, rarity: c.rarity, kind: 'cosmetic', name: c.name })), ...PETS.map((p) => ({ id: `pet:${p.id}`, rarity: p.rarity, kind: 'pet', name: p.name }))];
+  const all = [...(cosmeticsCache || []).map((c) => ({ id: c.id, rarity: c.rarity, kind: 'cosmetic', name: c.name })), ...PETS.map((p) => ({ id: `pet:${p.id}`, rarity: p.rarity, kind: 'pet', name: p.name })),
+    ...Object.entries(ROOM_ITEMS).filter(([, f]) => !f.starter).map(([k, f]) => ({ id: `furn:${k}`, rarity: f.rarity || 'common', kind: 'furniture', name: f.name }))];
   return all.filter((x) => !have.has(x.id));
 }
 function xpEvent(ev) {
@@ -8237,7 +8330,7 @@ function xpEvent(ev) {
 ipcMain.handle('xp-get', async () => {
   await cosmeticsLoad();
   const have = Array.isArray(readSettings().cosmeticsUnlocked) ? readSettings().cosmeticsUnlocked : [];
-  return { ...xpLib.view(xpLoad()), left: xpPool().length, pets: have.filter((id) => typeof id === 'string' && id.startsWith('pet:')).map((id) => id.slice(4)) };
+  return { ...xpLib.view(xpLoad()), left: xpPool().length, pets: have.filter((id) => typeof id === 'string' && id.startsWith('pet:')).map((id) => id.slice(4)), furniture: have.filter((id) => typeof id === 'string' && id.startsWith('furn:')).map((id) => id.slice(5)) };
 });
 ipcMain.handle('xp-open-crate', async () => {
   await cosmeticsLoad();
@@ -8249,6 +8342,20 @@ ipcMain.handle('xp-open-crate', async () => {
   writeSettings({ cosmeticsUnlocked: [...new Set([...have, r.item.id])] });
   return { item: r.item, view: { ...xpLib.view(xpState), left: xpPool().length } };
 });
+// ---------- Nabbit's room (nabbit-room.js) ----------
+// Kept here (settings room) so friends can visit it (the profile carries it). Checked: known pieces only,
+// on the 8 × 8 grid, 120 at most.
+function roomClean(r) {
+  if (!r || typeof r !== 'object') return null;
+  const str = (v, k) => (typeof v === 'string' ? v.slice(0, k) : '');
+  const int = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
+  const items = (Array.isArray(r.items) ? r.items : []).filter((it) => it && ROOM_ITEMS[it.k]).slice(0, 120).map((it) => (ROOM_ITEMS[it.k].wall
+    ? { k: it.k, wall: ['n', 'e', 's', 'w'].includes(it.wall) ? it.wall : 'n', p: int(it.p, 0, 7) }
+    : { k: it.k, x: int(it.x, 0, 7), y: int(it.y, 0, 7), r: int(it.r, 0, 3) }));
+  return { wall: str(r.wall, 20), pattern: str(r.pattern, 20), floor: str(r.floor, 30), items };
+}
+ipcMain.handle('room-get', () => readSettings().room || null);
+ipcMain.handle('room-set', (_e, r) => { const c = roomClean(r); if (c) writeSettings({ room: c }); return !!c; });
 // From the window: only these (they're things only it sees happen).
 ipcMain.handle('xp-note', (_e, kind) => { if (kind === 'playlist') xpEvent({ kind: 'playlist' }); });
 app.whenReady().then(() => setTimeout(() => xpEvent({ kind: 'open' }), 8000));
@@ -8845,8 +8952,10 @@ const ytBotHeld = () => Date.now() < ytBotUntil;
 // YouTube Music (in Nabbit, or from your browser through the extension: Sign in → in your browser):
 // a lookup YouTube stops with its bot check is tried once more as you, its cookies handed to yt-dlp in
 // a file of their own (only youtube.com's and google.com's, readable by you only) deleted straight after.
-async function ytCookieFile() {
-  if (readSettings().ytBotCookies !== true || !ytmAccountInfo().signedIn) return null;
+// always: for something you asked for as you (the Video section's recommendations, your subscriptions
+// and Watch Later), whether or not the bot-check setting is on.
+async function ytCookieFile({ always = false } = {}) {
+  if ((!always && readSettings().ytBotCookies !== true) || !ytmAccountInfo().signedIn) return null;
   const all = [...await ytSes().cookies.get({ domain: 'youtube.com' }), ...await ytSes().cookies.get({ domain: 'google.com' })];
   if (!all.some((c) => c.name === 'SAPISID' || c.name === '__Secure-3PAPISID')) return null;
   const now = Math.floor(Date.now() / 1000);
@@ -9469,6 +9578,1376 @@ ipcMain.handle('lyrics-translate', async (_e, lines, to) => {
   lyrXCache.set(key, out);
   return out;
 });
+// ---------- Discord bot (discord-bot.js; Settings → Music → Sharing → Discord bot) ----------
+// Your own bot, run here while Nabbit is open. The token is kept encrypted like your other keys; the
+// setup wizard picks it up from the clipboard when you copy it in the developer portal.
+const dbotLib = require('./discord-bot');
+let dbot = null, dbotStatus = { state: 'off', error: null, checks: {} }, dbotWatch = 0, dbotWatchUntil = 0;
+// (also kept in userData\discord-bot-log.txt, the last 200 lines: what Discord said when something didn't work)
+const dbotLog = (m) => {
+  console.warn('Discord bot:', m);
+  try {
+    const f = path.join(app.getPath('userData'), 'discord-bot-log.txt');
+    let old = '';
+    try { old = fs.readFileSync(f, 'utf8'); } catch { /* new */ }
+    fs.writeFileSync(f, `${old.split('\n').slice(-200).join('\n')}${new Date().toISOString()} ${String(m).replace(/[A-Za-z0-9_-]{23,30}\.[A-Za-z0-9_-]{5,8}\.[A-Za-z0-9_-]{27,45}/g, '[token]')}\n`);
+  } catch { /* not kept */ }
+};
+function dbotTell() { if (win && !win.isDestroyed()) win.webContents.send('dbot-status', dbotPublic()); }
+function dbotPublic() { const s = readSettings(); return { blocked: (s.dbotBlocked || []).length, join: s.dbotJoin || 'ask', requests: s.dbotRequests || 'ask', recap: s.dbotRecap !== false, sotd: s.dbotSotd !== false, on: !!s.dbotOn, hasToken: !!s.dbotToken, watching: !!dbotWatch, portal: dbotLib.PORTAL, ...dbotStatus }; }
+// Its avatar: your Nabbit as he looks (his outfit and colours: the 512 px picture made for Discord, by
+// nabbit-pet.js), else the Nabbit icon. That's what it starts with and the app's icon (a PNG); once
+// bot-look.js has sent his pixel pictures, the bot's avatar is his head blinking and its banner him and
+// his pet standing about (GIFs, made here).
+function dbotAvatarFile() { try { if (fs.statSync(dcAvatarFile()).size > 100) return dcAvatarFile(); } catch { /* not made yet */ } return path.join(__dirname, 'src', 'assets', 'icon.png'); }
+function dbotAvatar() { try { return `data:image/png;base64,${fs.readFileSync(dbotAvatarFile()).toString('base64')}`; } catch { return null; } }
+const dbotSheetFile = () => path.join(app.getPath('userData'), 'discord-bot-sheet.png');
+const dbotGifFile = (k) => path.join(app.getPath('userData'), `discord-bot-${k}.gif`);
+const dbotGif = (k) => { try { return fs.readFileSync(dbotGifFile(k)); } catch { return null; } };
+const sha12 = (...bufs) => { const h = crypto.createHash('sha1'); for (const b of bufs) if (b) h.update(b); return h.digest('hex').slice(0, 12); };
+// What it should look like now: { avatar (data URI), banner (data URI or null), icon (PNG data URI), hash }.
+function dbotLookNow() {
+  let png = null;
+  try { png = fs.readFileSync(dbotAvatarFile()); } catch { /* none */ }
+  const av = dbotGif('avatar'), bn = dbotGif('banner');
+  if (!png && !av) return null;
+  return {
+    avatar: av ? `data:image/gif;base64,${av.toString('base64')}` : `data:image/png;base64,${png.toString('base64')}`,
+    banner: bn ? `data:image/gif;base64,${bn.toString('base64')}` : null,
+    icon: png ? `data:image/png;base64,${png.toString('base64')}` : null,
+    hash: sha12(av || png, bn), iconHash: png ? sha12(png) : '',
+  };
+}
+ipcMain.on('dbot-look', (_e, o = {}) => {
+  try {
+    const out = {};
+    for (const [k, max, scale] of [['avatar', { w: 64, h: 64, frames: 12 }, 0], ['banner', { w: 160, h: 64, frames: 16 }, 8]]) {
+      const sp = dbotLib.lookCheck(o[k], max);
+      if (!sp) { dbotLog(`look: the ${k} didn't come through`); return; }
+      // The avatar about 512 px across, the banner 960 × 384: each of his pixels a crisp square.
+      out[k] = badgeGif.encode({ ...sp, scale: scale || Math.max(1, Math.floor(512 / sp.w)) });
+    }
+    let changed = false;
+    for (const k of ['avatar', 'banner']) {
+      const old = dbotGif(k);
+      if (old && old.equals(out[k])) continue;
+      fs.writeFileSync(dbotGifFile(k), out[k]);
+      changed = true;
+    }
+    // Him and his pet on a clear background, for friends' apps when listening together.
+    if (typeof o.sheet === 'string' && o.sheet.startsWith('data:image/png;base64,') && o.sheet.length < 200000) fs.writeFileSync(dbotSheetFile(), Buffer.from(o.sheet.slice(22), 'base64'));
+    if (changed) setTimeout(dbotAvatarSync, 5000);
+  } catch (e) { dbotLog(`look: ${e.message}`); }
+});
+// His look changed (or the bot still has an older one): the bot's avatar and banner and the app's icon
+// follow, at most every 10 minutes (Discord limits how often a profile can change).
+let dbotAvTimer = 0, dbotAvAt = 0;
+function dbotAvatarSync() {
+  clearTimeout(dbotAvTimer);
+  if (!dbot || dbotStatus.state !== 'online') return;
+  const L = dbotLookNow();
+  if (!L) return;
+  const s = readSettings();
+  if (s.dbotAvatarHash === L.hash && (!L.iconHash || s.dbotIconHash === L.iconHash)) return;
+  const wait = dbotAvAt + 10 * 60000 - Date.now();
+  if (wait > 0) { dbotAvTimer = setTimeout(dbotAvatarSync, wait + 1000); return; }
+  dbotAvAt = Date.now();
+  const b = dbot;
+  (async () => {
+    if (s.dbotAvatarHash !== L.hash) {
+      try {
+        await b.rest.req('PATCH', '/users/@me', { avatar: L.avatar, ...(L.banner ? { banner: L.banner } : {}) });
+        writeSettings({ dbotAvatarHash: L.hash });
+        dbotLog(`profile: your Nabbit as he looks now${L.banner ? ' (avatar and banner)' : ''}`);
+      } catch (e) {
+        dbotLog(`profile: ${e.status || ''} ${e.message}`);
+        // A banner turned down (too big, or not allowed): the avatar on its own.
+        if (L.banner && e.status === 400) {
+          try { await b.rest.req('PATCH', '/users/@me', { avatar: L.avatar }); writeSettings({ dbotAvatarHash: L.hash }); dbotLog('profile: avatar only'); } catch (e2) { dbotLog(`avatar: ${e2.status || ''} ${e2.message}`); }
+        }
+        if (e.status === 429 || e.status === 400) dbotAvTimer = setTimeout(dbotAvatarSync, 10 * 60000);
+      }
+    }
+    // The app's icon (a still picture: Discord takes no GIF there).
+    if (L.icon && readSettings().dbotIconHash !== L.iconHash) {
+      try { await b.rest.req('PATCH', '/applications/@me', { icon: L.icon }); writeSettings({ dbotIconHash: L.iconHash }); } catch (e) { dbotLog(`app icon: ${e.message}`); }
+    }
+    if (dbot === b && b.refresh) b.refresh();
+  })();
+}
+// Its bio (the app's description): your level, top artist this week, since when, and your files.
+// Made on start and every 30 minutes; sent only when it changed.
+function dbotBioNow() {
+  const a = acctRead();
+  let level = 0;
+  try { level = xpLib.levelOf(xpLoad().xp).level; } catch { /* no XP yet */ }
+  // This week: the last 7 days of history, by time listened.
+  const weekAgo = Date.now() - 7 * 86400000, by = new Map();
+  let since = 0;
+  const years = histYears();
+  for (const y of years.slice(0, 2)) for (const e of histRead(y)) {
+    if (e.t >= weekAgo && e.artist) { const k = String(e.artist).split(/\s*(?:,|;|&| feat\.? | ft\.? | x )\s*/i)[0].trim(); if (k) by.set(k, (by.get(k) || 0) + (e.s || 0)); }
+  }
+  if (years.length) { const first = histRead(years[years.length - 1]); for (const e of first) if (e.t && (!since || e.t < since)) since = e.t; }
+  if (a && a.created && (!since || a.created < since)) since = a.created;
+  const top = [...by.entries()].sort((x, y) => y[1] - x[1])[0];
+  // Your files: as Local Files counts them.
+  let files = null;
+  try {
+    const tr = Object.values(libLoad().tracks || {});
+    if (tr.length) files = { albums: new Set(tr.map((t) => `${t.album || ''}|${t.albumArtist || t.artist || ''}`)).size, songs: tr.length, bytes: tr.reduce((n, t) => n + (t.size || 0), 0), secs: tr.reduce((n, t) => n + (t.duration || 0), 0) };
+  } catch { /* no library */ }
+  return dbotLib.bioText({ owner: a && a.user, level, topArtist: top && top[0], since, files, fmtLong: playerCore.fmtLong, hidden: dbotHidden() });
+}
+let dbotBioTimer = 0;
+function dbotBioSync() {
+  clearTimeout(dbotBioTimer);
+  if (!dbot || dbotStatus.state !== 'online') return;
+  dbotBioTimer = setTimeout(dbotBioSync, 30 * 60000);
+  const b = dbot, now = b.app && b.app.description;
+  if (!dbotLib.ourBio(now)) return; // one you wrote yourself stays
+  let text;
+  try { text = dbotBioNow(); } catch (e) { dbotLog(`bio: ${e.message}`); return; }
+  if (text === now) return;
+  b.rest.req('PATCH', '/applications/@me', { description: text })
+    .then(() => { if (b.app) b.app.description = text; dbotLog('bio: updated'); })
+    .catch((e) => dbotLog(`bio: ${e.status || ''} ${e.message}`));
+}
+// Sharing what you play: the same switch as your Discord status (Settings → Discord: Off hides it here too).
+const dbotHidden = () => readSettings().discordMode === 'off';
+// The dot and what's under its name: Listening to <artist>, with the song and album under it. (No custom
+// status: Discord shows that as a bubble over the banner, on his pet; and a bot gets only one of them.)
+// Online while you play; idle (the moon) when paused; nothing when nothing's on.
+function dbotPresence() {
+  if (!dbot) return;
+  const n = nowState;
+  if (n && n.has && n.title && !dbotHidden()) {
+    const cut = (x, k = 128) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, k);
+    // The artist as its name (what the member list shows under the bot's name); the song and album
+    // under it on the profile's Listening to card.
+    const who = cut(n.artist) || cut(n.title);
+    dbot.presence({ name: who, type: 2, state: cut(n.artist ? [n.title, n.album].filter(Boolean).join(' — ') : n.album) || undefined }, n.playing ? 'online' : 'idle');
+  } else dbot.presence(null, n && n.has && n.playing ? 'online' : 'idle');
+}
+// The listening history between two times (ms), from the year files they fall in.
+function dbotHist(from, to) {
+  const out = [];
+  for (let y = new Date(from).getFullYear(); y <= new Date(to).getFullYear(); y++) for (const e of histRead(y)) if (e.t >= from && e.t < to) out.push(e);
+  return out;
+}
+const dayStart = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+// Song of the day: yesterday's most played (worked out once a day). Settings: dbotSotd (on unless off).
+const dbotSotdCache = { day: 0, v: null };
+function dbotSotd() {
+  if (readSettings().dbotSotd === false) return null;
+  const today = dayStart(), y0 = dayStart(today - 12 * 3600000);
+  if (dbotSotdCache.day !== today) { dbotSotdCache.day = today; try { dbotSotdCache.v = dbotLib.songOfDay(dbotHist(y0, today), y0); } catch { dbotSotdCache.v = null; } }
+  return dbotSotdCache.v;
+}
+// ---------- The now-playing card (#now-playing in every server it's in that has one) ----------
+// One message per server, edited as you play (a board of everyone's Nabbits, not a stream of posts):
+// the song, its cover, playing / paused, and Offline when Nabbit closes. Kept in settings dbotCards
+// { guildId: { ch, msg, cover } }; a card someone deleted is posted again.
+let dbotCardTimer = 0, dbotCardBusy = null, dbotCardAgain = false, dbotSongAt = 0, dbotSongId = '', dbotOfflineAt = 0;
+const dbotCardNo = new Map(); // server → when it was told it may not post there (tried again after 10 minutes: the Nabbits role may come)
+// The song's cover as a small JPEG: { hash, data } or { url } (one already online), or null.
+const dbotCoverCache = { key: '', v: null };
+async function dbotCover(n) {
+  const c = n && n.cover;
+  if (!c) return null;
+  if (dbotCoverCache.key === c) return dbotCoverCache.v;
+  let v = null;
+  try {
+    let buf = null;
+    if (c.startsWith('data:image/')) buf = Buffer.from(c.slice(c.indexOf(',') + 1), 'base64');
+    else if (c.startsWith('nbcover://')) { const r = await net.fetch(c); if (r.ok) buf = Buffer.from(await r.arrayBuffer()); }
+    else if (/^https:\/\//.test(c)) v = { url: c };
+    if (buf) {
+      let img = nativeImage.createFromBuffer(buf);
+      if (!img.isEmpty()) {
+        const sz = img.getSize();
+        if (sz.width > 320) img = img.resize({ width: 320, quality: 'best' });
+        const data = img.toJPEG(88);
+        v = { data, hash: sha12(data) };
+      }
+    }
+  } catch (e) { dbotLog(`cover: ${e.message}`); }
+  dbotCoverCache.key = c; dbotCoverCache.v = v;
+  return v;
+}
+function dbotCardState() {
+  const n = nowState;
+  if (!dbot || !n || !n.has || !n.title) return { state: 'idle', now: null };
+  if (n.id !== dbotSongId) { dbotSongId = n.id; dbotSongAt = Date.now() - Math.max(0, (n.position || 0) * 1000); }
+  return { state: n.playing ? 'playing' : 'paused', now: { title: n.title, artist: n.artist, album: n.album } };
+}
+// The card's buttons: ⏯ ⏭ ❤ and Request a song, then listen to it yourself.
+function dbotCardRows(listen, state, offline) {
+  const ctl = offline ? null : dbotLib.controlRow(state, { requests: readSettings().dbotRequests !== 'off' });
+  return [ctl, listen].filter(Boolean);
+}
+// Brings every card up to date (a moment after a change, so skipping through songs is one edit).
+function dbotCards(soon = 2500) {
+  clearTimeout(dbotCardTimer);
+  dbotCardTimer = setTimeout(() => { dbotCardsNow().catch((e) => dbotLog(`card: ${e.message}`)); }, soon);
+}
+async function dbotCardsNow(offline = false) {
+  if (dbotCardBusy) { dbotCardAgain = true; return dbotCardBusy; }
+  const b = dbot;
+  if (!b || dbotStatus.state !== 'online') return null;
+  dbotCardBusy = (async () => {
+    const hidden = dbotHidden();
+    const { state, now } = offline ? { state: 'offline', now: hidden ? null : dbotCardState().now } : dbotCardState();
+    const cover = state === 'offline' || !now || hidden ? null : await dbotCover(nowState);
+    const a = acctRead();
+    const cards = { ...(readSettings().dbotCards || {}) };
+    for (const { guildId, channelId } of b.channelsNamed('now-playing')) {
+      if (Date.now() - (dbotCardNo.get(guildId) || 0) < 10 * 60000) continue;
+      const have = cards[guildId] && cards[guildId].ch === channelId ? cards[guildId] : null;
+      if (!have && (!now || offline || hidden)) continue; // (nothing to show yet: posted once something plays)
+      const thumb = cover ? (cover.url || 'attachment://cover.jpg') : null;
+      const embed = dbotLib.cardEmbed({ owner: a && a.user, avatarUrl: b.avatarUrl, now, state, since: offline ? Date.now() : state === 'playing' ? dbotSongAt : 0, thumb, sotd: hidden ? null : dbotSotd(), along: dbotTogLine(), hidden });
+      const row = offline || hidden ? null : dbotLib.listenRow(now);
+      // A new cover goes up as the card's attachment (replacing the last); the same one stays.
+      const newFile = cover && cover.data && (!have || have.cover !== cover.hash);
+      const body = { embeds: [embed], components: dbotCardRows(row, state, offline), allowed_mentions: { parse: [] }, ...(newFile ? { attachments: [{ id: 0, filename: 'cover.jpg' }] } : !cover || cover.url ? { attachments: [] } : {}) };
+      const files = newFile ? [{ name: 'cover.jpg', data: cover.data, type: 'image/jpeg' }] : null;
+      try {
+        let m;
+        if (have) {
+          try { m = await b.rest.req('PATCH', `/channels/${channelId}/messages/${have.msg}`, body, { files }); } catch (e) {
+            if (e.status !== 404) throw e;
+            m = null; // deleted: a new one
+          }
+        }
+        if (!m) {
+          if (!now || offline) { delete cards[guildId]; continue; }
+          // (a brand-new card needs its cover sent again)
+          const nb = cover && cover.data ? { ...body, attachments: [{ id: 0, filename: 'cover.jpg' }] } : body;
+          m = await b.rest.req('POST', `/channels/${channelId}/messages`, nb, { files: cover && cover.data ? [{ name: 'cover.jpg', data: cover.data, type: 'image/jpeg' }] : null });
+        }
+        const thumbUrl = m && m.embeds && m.embeds[0] && m.embeds[0].thumbnail ? m.embeds[0].thumbnail.url : null;
+        cards[guildId] = { ch: channelId, msg: m.id, cover: cover ? cover.hash || cover.url : (have && have.cover) || '', thumb: thumbUrl };
+      } catch (e) {
+        dbotLog(`card in ${guildId}: ${e.status || ''} ${e.message}`);
+        if (e.status === 403) dbotCardNo.set(guildId, Date.now()); // not allowed to post there (no Nabbits role yet?)
+      }
+    }
+    writeSettings({ dbotCards: cards });
+  })().finally(() => { dbotCardBusy = null; if (dbotCardAgain && !offline) { dbotCardAgain = false; dbotCards(500); } });
+  return dbotCardBusy;
+}
+// The week in music: posted in #now-playing once a week (settings dbotRecap: on unless off; the first a
+// week after the bot starts), and /recap any time.
+function dbotRecapNow(from, to) {
+  const a = acctRead();
+  return dbotLib.recapEmbed(dbotLib.listenStats(dbotHist(from, to), from, to), { owner: a && a.user, avatarUrl: dbot && dbot.avatarUrl, from, to });
+}
+let dbotRecapTimer = 0;
+async function dbotRecapCheck() {
+  clearTimeout(dbotRecapTimer);
+  dbotRecapTimer = setTimeout(dbotRecapCheck, 3600000);
+  const b = dbot, s = readSettings();
+  if (!b || dbotStatus.state !== 'online' || s.dbotRecap === false) return;
+  const to = dayStart();
+  if (!s.dbotRecapAt) { writeSettings({ dbotRecapAt: to }); return; }
+  if (to - s.dbotRecapAt < 7 * 86400000) return;
+  const from = to - 7 * 86400000, embed = dbotRecapNow(from, to);
+  writeSettings({ dbotRecapAt: to });
+  if (!/listened/.test(embed.description) || dbotHidden()) return; // (nothing played, or not sharing: no post)
+  for (const { guildId, channelId } of b.channelsNamed('now-playing')) {
+    if (Date.now() - (dbotCardNo.get(guildId) || 0) < 10 * 60000) continue;
+    try { await b.rest.req('POST', `/channels/${channelId}/messages`, { embeds: [embed], allowed_mentions: { parse: [] } }); dbotLog('recap: posted'); } catch (e) { dbotLog(`recap in ${guildId}: ${e.status || ''} ${e.message}`); }
+  }
+}
+// Nabbit closing (or the bot turned off): the cards say Offline. Quitting waits for that (3 s at most).
+let dbotQuitDone = false;
+app.on('before-quit', (e) => {
+  if (dbotQuitDone || !dbot || dbotStatus.state !== 'online' || (!Object.keys(readSettings().dbotCards || {}).length && !dbotTog)) return;
+  e.preventDefault();
+  dbotQuitDone = true;
+  clearTimeout(dbotCardTimer);
+  Promise.race([Promise.all([dbotTogEnd('closed'), Promise.resolve(dbotCardBusy).then(() => dbotCardsNow(true))]), new Promise((r) => setTimeout(r, 3000))]).catch(() => {}).finally(() => app.quit());
+});
+// Asking the player something (bot-actions.js): → its answer, or null after 10 s.
+const dbotAsks = new Map();
+let dbotAskN = 0;
+function dbotAsk(what, arg, wait = 10000) {
+  if (!win || win.isDestroyed()) return Promise.resolve(null);
+  const id = ++dbotAskN;
+  return new Promise((res) => {
+    const t = setTimeout(() => { dbotAsks.delete(id); res(null); }, wait);
+    dbotAsks.set(id, (v) => { clearTimeout(t); dbotAsks.delete(id); res(v); });
+    win.webContents.send('dbot-ask', { id, what, arg });
+  });
+}
+ipcMain.on('dbot-answer', (_e, id, out) => { const f = dbotAsks.get(id); if (f) f(out && typeof out === 'object' ? out : null); });
+const dbotRemote = (cmd) => { if (win && !win.isDestroyed()) win.webContents.send('remote-cmd', { cmd, arg: 0 }); };
+const songLine = (x) => (x ? `**${String(x.title).slice(0, 120)}**${x.artist ? ` — ${String(x.artist).slice(0, 80)}` : ''}` : '');
+// Song requests (the 🙋 button on a card): a form, then a card in Nabbit (Settings → Discord bot: ask me,
+// straight into the queue, or off). Whoever asked hears back (their answer, edited: 15 minutes at most).
+const dbotReqs = new Map(); // rid → { user, q, hook, at }
+const dbotReqLast = new Map(); // user id → when they last asked
+let dbotReqN = 0;
+async function dbotReqTell(r, text) { if (r.tell) { r.tell(text); return; } try { await dbot.rest.req('PATCH', `/webhooks/${r.hook.appId}/${r.hook.token}/messages/@original`, { content: text }); } catch { /* too late */ } }
+async function dbotReqDo(r, how) {
+  const got = await dbotAsk('find-play', { q: r.q, how });
+  if (got) dbotReqTell(r, `✅ ${how === 'next' ? 'Playing next' : 'Added to the queue'}: ${songLine(got)}`);
+  else dbotReqTell(r, `🤷 Couldn't find “${r.q.slice(0, 100)}”.`);
+}
+ipcMain.on('dbot-request-answer', (_e, rid, how) => {
+  if (typeof rid === 'string' && rid.startsWith('f:')) { // (a friend request: Accept / No)
+    const id = rid.slice(2);
+    const x = (readSettings().dbotFriendIn || {})[id];
+    if (!x) return;
+    if (how === 'yes') { dbotFriendAdd(id, x.name, x.sheet); dbotFSend('friendok', {}, [id], dbotSheet()); dbotTogToast(`🤝 You and ${x.name} are friends`); setTimeout(dbotFriendsPoll, 2000); } else { fPatch('dbotFriendIn', (o) => { delete o[id]; }); dbotFSend('friendno', {}, [id]); }
+    dbotFTell();
+    return;
+  }
+  const j = dbotJoinReqs.get(rid);
+  if (j) {
+    dbotJoinReqs.delete(rid);
+    if (!dbot) return;
+    if (how === 'yes' || how === 'always') {
+      if (how === 'always') writeSettings({ dbotTrusted: [...new Set([...(readSettings().dbotTrusted || []), j.id])].slice(-100) });
+      dbotTogAccept(j);
+    } else dbotTogSend('no', {}, [j.id], j.channel);
+    return;
+  }
+  const r = dbotReqs.get(rid);
+  if (!r || !dbot) return;
+  dbotReqs.delete(rid);
+  if (how === 'next' || how === 'end') dbotReqDo(r, how);
+  else dbotReqTell(r, '🙅 Not this time.');
+});
+setInterval(() => { for (const [rid, r] of dbotReqs) if (Date.now() - r.at > 14 * 60000) { dbotReqs.delete(rid); if (win && !win.isDestroyed()) win.webContents.send('dbot-request', { rid, gone: true }); } }, 60000).unref();
+async function dbotPlPlay(ctx, shuffle) {
+  if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+  const r = await dbotAsk('pl-play', { id: String(ctx.customId).split(':')[1], shuffle });
+  await ctx.reply(r && r.ok ? (shuffle ? '🔀 Shuffling it.' : '▶️ Playing it.') : 'That playlist is empty or gone.', { ephemeral: true });
+}
+const dbotOwnerName = () => { const a = acctRead(); return (a && a.user) || 'its owner'; };
+// Listening along: your player is the host's till you leave.
+async function dbotAlongHeld(ctx) { if (dbotTog && dbotTog.role === 'guest' && !dbotTog.pending) { await ctx.reply(`🔒 You're listening along with ${dbotTog.hostName}: \`/leave\` first.`, { ephemeral: true }); return true; } return false; }
+const dbotOnlyOwner = (ctx) => ctx.reply(`Only ${dbotOwnerName()} can control this Nabbit.${readSettings().dbotRequests !== 'off' ? ' Use 🙋 **Request a song** on its card.' : ''}`, { ephemeral: true });
+// ---------- Friends (the Friends button by the logo: friends.js) ----------
+// Each friend is their Nabbit (its bot's id): asked with + Add a friend, they say yes or no. Friends
+// ask each other's Nabbits, in #nabbit-sync (the Nabbit server's, else any shared), for:
+//   a quick status (every 75 s, one message to all: what's on, level, listening along), the full
+//   profile when you open one (profile.json + their picture), a playlist's songs, a song request, a
+//   song for a shared playlist. Each message is deleted a little after it's read.
+// What yours shows is up to Settings → Discord bot → Friends can see (dbotFriendShow), and Show what
+// I'm listening to (dbotHidden). Settings: dbotFriends { id: { name, since, sheet } }, dbotFriendIn
+// (asking you) / dbotFriendOut (you asked) { id: { name, at } }.
+const dbotFStatus = new Map(); // id → { online, seen, lite, full, fullAt }
+let dbotFPoll = 0;
+const fShow = () => ({ playing: true, stats: true, top: true, playlists: true, room: true, hidden: [], join: true, request: true, ...(readSettings().dbotFriendShow || {}) });
+const fList = () => readSettings().dbotFriends || {};
+function dbotFriendCh() {
+  if (!dbot) return null;
+  const ng = readSettings().dbotNabbitGuild, all = dbot.channelsNamed('nabbit-sync');
+  return all.find((c) => c.guildId === ng) || all[0] || null;
+}
+// A message to friends' Nabbits, deleted after ttl ms (they've read it by then).
+async function dbotFSend(verb, data, to, files = null, ttl = 30000) {
+  const ch = dbotFriendCh();
+  if (!ch) return null;
+  const m = await dbotTogSend(verb, data, to, ch.channelId, files);
+  if (m && ttl) setTimeout(() => { if (dbot) dbot.rest.req('DELETE', `/channels/${ch.channelId}/messages/${m.id}`).catch(() => {}); }, ttl).unref();
+  return m;
+}
+function dbotFTell() {
+  if (!win || win.isDestroyed()) return;
+  win.webContents.send('friends', dbotFriendsView());
+}
+function dbotFriendsView() {
+  const s = readSettings(), fr = fList();
+  const friends = Object.entries(fr).map(([id, f]) => {
+    const st = dbotFStatus.get(id) || {};
+    return { id, name: f.name, sheet: (st.full && st.full.sheet) || f.sheet || '', since: f.since, unread: ((chatStore()[id] || {}).unread) || 0, online: !!st.online, seen: st.seen || 0, lite: st.lite || null, full: st.full || null };
+  }).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+  return {
+    on: !!dbot && dbotStatus.state === 'online', me: dbot ? { code: dbot.id, name: dbotMyName() } : null, hasChannel: !!dbotFriendCh(),
+    friends, incoming: Object.entries(s.dbotFriendIn || {}).map(([id, x]) => ({ id, ...x })), outgoing: Object.entries(s.dbotFriendOut || {}).map(([id, x]) => ({ id, ...x })),
+    show: fShow(), along: dbotTog ? { role: dbotTog.role, host: dbotTog.host || '', guests: dbotTog.role === 'host' ? [...dbotTog.guests.keys()] : [] } : null,
+  };
+}
+const fPatch = (k, fn) => { const o = { ...(readSettings()[k] || {}) }; fn(o); writeSettings({ [k]: o }); };
+function dbotFriendAdd(id, name, sheet) {
+  fPatch('dbotFriends', (o) => { o[id] = { name: String(name || 'A Nabbit').slice(0, 80), since: (o[id] && o[id].since) || Date.now(), sheet: sheet || (o[id] && o[id].sheet) || '' }; });
+  fPatch('dbotFriendIn', (o) => { delete o[id]; });
+  fPatch('dbotFriendOut', (o) => { delete o[id]; });
+}
+// What your Nabbit shows a friend. lite: a status (fits in a message); else the whole profile.
+function dbotMyProfile(lite) {
+  const sh = fShow(), n = nowState, hidden = dbotHidden() || !sh.playing;
+  const p = { lv: 0, s: n && n.has ? (n.playing ? 'playing' : 'paused') : 'idle' };
+  try { p.lv = xpLib.levelOf(xpLoad().xp).level; } catch { /* none */ }
+  if (n && n.has && n.title && !hidden) {
+    const pos = dbotNowPos();
+    Object.assign(p, { t: String(n.title).slice(0, 150), a: String(n.artist || '').slice(0, 120), al: String(n.album || '').slice(0, 120), pos: Math.round((pos && pos.position) || 0), len: Math.round(n.duration || 0) });
+  }
+  if (dbotTog) p.along = dbotTog.role === 'guest' ? `with ${dbotTog.hostName}` : dbotTog.guests.size ? `${dbotTog.guests.size} along` : '';
+  p.join = !!sh.join && readSettings().dbotJoin !== 'off';
+  p.req = !!sh.request && readSettings().dbotRequests !== 'off';
+  if (lite) return p;
+  const a = acctRead();
+  let since = 0;
+  try { const ys = histYears(); if (ys.length) for (const e of histRead(ys[ys.length - 1])) if (e.t && (!since || e.t < since)) since = e.t; } catch { /* none */ }
+  if (a && a.created && (!since || a.created < since)) since = a.created;
+  const full = { ...p, name: dbotMyName(), since };
+  if (sh.stats) {
+    try {
+      const tr = Object.values(libLoad().tracks || {});
+      full.stats = { albums: new Set(tr.map((t) => `${t.album || ''}|${t.albumArtist || t.artist || ''}`)).size, songs: tr.length, bytes: tr.reduce((x, t) => x + (t.size || 0), 0), secs: tr.reduce((x, t) => x + (t.duration || 0), 0) };
+    } catch { /* none */ }
+  }
+  if (sh.room !== false && readSettings().room) full.room = readSettings().room;
+  if (sh.top && !dbotHidden()) {
+    try { const to = Date.now(); full.top = dbotLib.listenStats(dbotHist(to - 7 * 86400000, to), 0, Infinity).topArtists.map((x) => ({ n: x.name, plays: x.plays })); } catch { /* none */ }
+  }
+  return full;
+}
+async function dbotMyPlaylists() {
+  const sh = fShow();
+  if (!sh.playlists) return [];
+  const r = await dbotAsk('pl-names', { q: '' }, 3000);
+  const collab = readSettings().dbotCollab || [];
+  return ((r && r.list) || []).filter((x) => !sh.hidden.includes(x.id)).slice(0, 25).map((x) => ({ id: x.id, name: x.name, count: x.count, collab: collab.includes(x.id) }));
+}
+// Every friend's status: one ask to them all; whoever doesn't answer in 12 s is offline.
+async function dbotFriendsPoll() {
+  clearTimeout(dbotFPoll);
+  dbotFPoll = setTimeout(dbotFriendsPoll, 75000);
+  const ids = Object.keys(fList());
+  if (!dbot || dbotStatus.state !== 'online' || !ids.length) return;
+  const at = Date.now();
+  for (let k = 0; k < ids.length; k += 20) await dbotFSend('ask', { lite: true }, ids.slice(k, k + 20));
+  setTimeout(() => {
+    let changed = false;
+    for (const id of ids) { const st = dbotFStatus.get(id); if (st && st.online && (st.seen || 0) < at) { st.online = false; changed = true; } if (!st) { dbotFStatus.set(id, { online: false, seen: 0 }); changed = true; } }
+    if (changed) dbotFTell();
+  }, 12000).unref();
+}
+const fUrl = (x) => (/^https:\/\/(cdn|media)\.discordapp\.(com|net)\//.test(x || '') ? x : '');
+const fJson = async (d, name) => { const u = attUrl(d, name); if (!u) return null; try { const r = await net.fetch(u); return r.ok ? await r.json() : null; } catch { return null; } };
+const fWaits = new Map(); // `${id}:${verb}` → resolve (an answer we're waiting for)
+const fWait = (id, verb, ms = 12000) => new Promise((res) => { const k = `${id}:${verb}`; const t = setTimeout(() => { fWaits.delete(k); res(null); }, ms); fWaits.set(k, (v) => { clearTimeout(t); fWaits.delete(k); res(v); }); });
+const fDone = (id, verb, v) => { const f = fWaits.get(`${id}:${verb}`); if (f) f(v); };
+// A friends message (true: it was one, handled).
+function dbotFriendMsg(m, d, from, name) {
+  const v = m.verb;
+  if (!['friend', 'friendok', 'friendno', 'unfriend', 'ask', 'profile', 'plask', 'pl', 'pladd', 'req', 'reqd', 'msg', 'msgok', 'msgre'].includes(v)) return false;
+  const s = readSettings(), fr = fList(), isFriend = !!fr[from], blocked = (s.dbotBlocked || []).includes(from);
+  if (blocked) return true;
+  if (v === 'friend') {
+    if (isFriend) { dbotFSend('friendok', {}, [from], dbotSheet()); return true; }
+    if ((s.dbotFriendOut || {})[from]) { dbotFriendAdd(from, name, attUrl(d, 'sheet.png')); dbotFSend('friendok', {}, [from], dbotSheet()); dbotTogToast(`🤝 You and ${name} are friends`); dbotFTell(); return true; }
+    if (Object.keys(s.dbotFriendIn || {}).length >= 20) return true;
+    fPatch('dbotFriendIn', (o) => { o[from] = { name, at: Date.now(), sheet: attUrl(d, 'sheet.png'), owner: String(m.data.owner || '').slice(0, 60) }; });
+    if (win && !win.isDestroyed()) { win.webContents.send('dbot-request', { rid: `f:${from}`, kind: 'friend', user: name }); if (!win.isFocused()) win.flashFrame(true); }
+    dbotFTell();
+    return true;
+  }
+  if (v === 'friendok') { if ((s.dbotFriendOut || {})[from] || isFriend) { dbotFriendAdd(from, name, attUrl(d, 'sheet.png')); dbotTogToast(`🤝 ${name} said yes: you're friends`); dbotFTell(); dbotFriendsPoll(); } return true; }
+  if (v === 'friendno') { fPatch('dbotFriendOut', (o) => { delete o[from]; }); dbotFTell(); return true; }
+  if (v === 'unfriend') { fPatch('dbotFriends', (o) => { delete o[from]; }); dbotFStatus.delete(from); dbotFTell(); return true; }
+  if (!isFriend) return true; // (the rest: friends only)
+  if (v === 'ask') {
+    if (m.data.lite) dbotFSend('profile', { lite: dbotMyProfile(true) }, [from]);
+    else (async () => {
+      const doc = { ...dbotMyProfile(false), playlists: await dbotMyPlaylists() };
+      dbotFSend('profile', { full: true }, [from], [{ name: 'profile.json', data: Buffer.from(JSON.stringify(doc)), type: 'application/json' }, ...(dbotSheet() || [])]);
+    })();
+    return true;
+  }
+  if (v === 'profile') {
+    const st = dbotFStatus.get(from) || {};
+    st.online = true; st.seen = Date.now();
+    if (m.data.lite && typeof m.data.lite === 'object') st.lite = m.data.lite;
+    dbotFStatus.set(from, st);
+    chatFlush(from); // (they're on: anything of yours still waiting goes)
+    if (m.data.full) fJson(d, 'profile.json').then((doc) => {
+      if (doc && typeof doc === 'object') { st.full = { ...doc, sheet: fUrl(attUrl(d, 'sheet.png')) }; st.lite = doc; st.fullAt = Date.now(); if (st.full.sheet) fPatch('dbotFriends', (o) => { if (o[from]) o[from].sheet = st.full.sheet; }); }
+      dbotFTell(); fDone(from, 'profile', st.full);
+    });
+    else dbotFTell();
+    return true;
+  }
+  if (v === 'plask') {
+    const id = String(m.data.id || '');
+    (async () => {
+      const shared = (await dbotMyPlaylists()).some((x) => x.id === id);
+      const r = shared ? await dbotAsk('pl-tracks', { id }, 5000) : null;
+      dbotFSend('pl', { id, ok: !!r }, [from], r ? [{ name: 'pl.json', data: Buffer.from(JSON.stringify(r)), type: 'application/json' }] : null);
+    })();
+    return true;
+  }
+  if (v === 'pl') { (m.data.ok ? fJson(d, 'pl.json') : Promise.resolve(null)).then((doc) => fDone(from, 'pl', doc)); return true; }
+  if (v === 'pladd') {
+    const id = String(m.data.id || ''), q = String(m.data.q || '').slice(0, 150);
+    if (!(s.dbotCollab || []).includes(id) || !q) { dbotFSend('reqd', { text: 'That playlist isn\'t open for adding.' }, [from]); return true; }
+    dbotAsk('pl-add', { id, q, who: name }).then((got) => dbotFSend('reqd', { text: got ? `➕ Added ${got.title} to the playlist` : `🤷 Couldn't find “${q}”` }, [from]));
+    return true;
+  }
+  if (v === 'req') {
+    const q = String(m.data.q || '').replace(/\s+/g, ' ').trim().slice(0, 150), mode = s.dbotRequests || 'ask';
+    if (!q) return true;
+    if (!fShow().request || mode === 'off') { dbotFSend('reqd', { text: `${dbotMyName()} isn't taking requests right now.` }, [from]); return true; }
+    const r = { user: name, q, at: Date.now(), tell: (text) => dbotFSend('reqd', { text }, [from]) };
+    if (mode === 'auto') { dbotReqDo(r, 'end'); return true; }
+    if (dbotReqs.size >= 5) { r.tell('They have a few requests waiting already: try again in a bit.'); return true; }
+    const rid = ++dbotReqN;
+    dbotReqs.set(rid, r);
+    r.tell(`🙋 Asked ${dbotMyName()}. You'll hear back here.`);
+    dbotAsk('find', { q }).then((found) => { if (win && !win.isDestroyed()) { win.webContents.send('dbot-request', { rid, user: name, q, found }); if (!win.isFocused()) win.flashFrame(true); } });
+    return true;
+  }
+  if (v === 'reqd') { const tx = String(m.data.text || '').slice(0, 200); if (tx) dbotTogToast(`${name}: ${tx}`); fDone(from, 'reqd', tx); return true; }
+  // Chat: a message (always answered, so they stop resending it; shown once), their got-it, a reaction.
+  if (v === 'msg') {
+    dbotFSend('msgok', { mid: String(m.data.mid || '').slice(0, 40) }, [from], null, 15000);
+    const st = chatStore(), got = chatLib.addTheirs(st, from, m.data);
+    if (got) {
+      chatSave();
+      if (win && !win.isDestroyed()) { win.webContents.send('friends-chat', { id: from, name, msg: got }); if (!win.isFocused()) win.flashFrame(true); }
+      dbotFTell();
+    }
+    return true;
+  }
+  if (v === 'msgok') { if (chatLib.delivered(chatStore(), from, String(m.data.mid || ''))) { chatSave(); chatTell(from); } return true; }
+  if (v === 'msgre') { if (chatLib.react(chatStore(), from, String(m.data.mid || ''), 'them', String(m.data.e || ''))) { chatSave(); chatTell(from); } return true; }
+  return true;
+}
+// ---------- Chat (friends.js's Chat tab; src/friend-chat.js keeps the rules) ----------
+const chatLib = require('./src/friend-chat.js');
+const chatFile = () => path.join(app.getPath('userData'), 'friend-chat.json');
+let chatData = null, chatSaveT = 0;
+const chatSentAt = new Map(); // message id → when it last went (so a resend waits a bit)
+function chatStore() {
+  if (!chatData) { try { chatData = JSON.parse(fs.readFileSync(chatFile(), 'utf8')) || {}; } catch { chatData = {}; } if (typeof chatData !== 'object' || Array.isArray(chatData)) chatData = {}; }
+  return chatData;
+}
+function chatSave() {
+  clearTimeout(chatSaveT);
+  chatSaveT = setTimeout(() => { try { const f = chatFile(); fs.writeFileSync(`${f}.tmp`, JSON.stringify(chatData || {})); fs.renameSync(`${f}.tmp`, f); } catch (e) { console.warn('Chat save:', e.message); } }, 400);
+}
+const chatTell = (id) => { if (win && !win.isDestroyed()) win.webContents.send('friends-chat', { id, update: true }); };
+// Yours that haven't reached them yet: sent (again) now, if the bot's on.
+function chatFlush(id) {
+  if (!fOk() || !fList()[id]) return;
+  const now = Date.now();
+  for (const m of chatLib.due(chatStore(), id, now, chatSentAt)) { chatSentAt.set(m.id, now); dbotFSend('msg', chatLib.wire(m), [id], null, 60000); }
+  chatSave();
+}
+setInterval(() => { for (const id of Object.keys(chatStore())) if ((dbotFStatus.get(id) || {}).online) chatFlush(id); }, 30000).unref();
+// The app's side (friends.js).
+const fOk = () => !!dbot && dbotStatus.state === 'online';
+ipcMain.handle('friends-get', () => dbotFriendsView());
+// Your own profile, as friends see it (what Friends can see allows), with your picture.
+ipcMain.handle('friends-me', async () => {
+  const doc = { ...dbotMyProfile(false), playlists: fShow().playlists ? await dbotMyPlaylists() : undefined };
+  let sheet = '';
+  try { sheet = `data:image/png;base64,${fs.readFileSync(dbotSheetFile()).toString('base64')}`; } catch { /* not made yet */ }
+  return { ...doc, name: dbotMyName(), sheet, code: dbot ? dbot.id : '', online: fOk() };
+});
+ipcMain.handle('friends-candidates', async () => {
+  // The Nabbits in the Nabbit server (its members that are bots), not you and not friends already.
+  if (!fOk()) return { list: [], why: 'Your Nabbit isn\'t online.' };
+  const ng = readSettings().dbotNabbitGuild, fr = fList();
+  if (!ng) return { list: [], why: 'Your Nabbit isn\'t in the Nabbit server yet.' };
+  try {
+    const ms = await dbot.rest.req('GET', `/guilds/${ng}/members?limit=1000`);
+    return { list: (ms || []).filter((x) => x.user && x.user.bot && x.user.id !== dbot.id && !fr[x.user.id]).map((x) => ({ id: x.user.id, name: x.nick || x.user.global_name || x.user.username })).slice(0, 200) };
+  } catch (e) { return { list: [], why: e.status === 403 ? 'Discord won\'t list the server\'s members for your Nabbit: add them with their friend code.' : e.message }; }
+});
+ipcMain.handle('friends-add', async (_e, code) => {
+  if (!fOk()) return { error: 'Your Nabbit isn\'t online (Settings → Discord bot).' };
+  const id = String(code || '').trim().replace(/[<@!>]/g, '');
+  if (!/^\d{15,25}$/.test(id)) return { error: 'A friend code is the long number under their Friends panel.' };
+  if (id === dbot.id) return { error: 'That\'s your own code.' };
+  if ((readSettings().dbotBlocked || []).includes(id)) return { error: 'You blocked that Nabbit.' };
+  let u = null;
+  try { u = await dbot.rest.req('GET', `/users/${id}`); } catch { /* no such */ }
+  if (!u || !u.bot) return { error: 'No Nabbit has that code.' };
+  if (!dbotFriendCh()) return { error: 'Your Nabbit has no #nabbit-sync to talk in (join the Nabbit server).' };
+  const name = String(u.global_name || u.username || 'A Nabbit').slice(0, 80);
+  if ((readSettings().dbotFriendIn || {})[id]) { dbotFriendAdd(id, name); dbotFSend('friendok', {}, [id], dbotSheet()); dbotFTell(); return { ok: true, name, friends: true }; }
+  fPatch('dbotFriendOut', (o) => { o[id] = { name, at: Date.now() }; });
+  const m = await dbotFSend('friend', { owner: (acctRead() && acctRead().user) || '' }, [id], dbotSheet(), 120000);
+  dbotFTell();
+  return m ? { ok: true, name } : { error: 'Couldn\'t post in #nabbit-sync: does your Nabbit have the Nabbits role?' };
+});
+ipcMain.handle('friends-answer', (_e, id, yes) => {
+  const x = (readSettings().dbotFriendIn || {})[id];
+  if (!x) return dbotFriendsView();
+  if (yes) { dbotFriendAdd(id, x.name, x.sheet); dbotFSend('friendok', {}, [id], dbotSheet()); dbotTogToast(`🤝 You and ${x.name} are friends`); setTimeout(dbotFriendsPoll, 2000); } else { fPatch('dbotFriendIn', (o) => { delete o[id]; }); dbotFSend('friendno', {}, [id]); }
+  dbotFTell();
+  return dbotFriendsView();
+});
+ipcMain.handle('friends-remove', (_e, id, block) => {
+  fPatch('dbotFriends', (o) => { delete o[id]; });
+  fPatch('dbotFriendOut', (o) => { delete o[id]; });
+  fPatch('dbotFriendIn', (o) => { delete o[id]; });
+  dbotFStatus.delete(id);
+  if (fOk()) dbotFSend('unfriend', {}, [id]);
+  if (block) { writeSettings({ dbotBlocked: [...new Set([...(readSettings().dbotBlocked || []), id])].slice(-200) }); dbotTogKick(id, true); }
+  dbotFTell();
+  return dbotFriendsView();
+});
+ipcMain.handle('friends-profile', async (_e, id) => {
+  if (!fOk() || !fList()[id]) return null;
+  const st = dbotFStatus.get(id);
+  if (st && st.full && Date.now() - (st.fullAt || 0) < 20000) return st.full;
+  const wait = fWait(id, 'profile');
+  await dbotFSend('ask', { lite: false }, [id]);
+  return wait;
+});
+ipcMain.handle('friends-playlist', async (_e, id, plId) => {
+  if (!fOk() || !fList()[id]) return null;
+  const wait = fWait(id, 'pl');
+  await dbotFSend('plask', { id: String(plId) }, [id]);
+  return wait;
+});
+ipcMain.handle('friends-pl-play', async (_e, id, plId, shuffle) => {
+  if (!fOk() || !fList()[id]) return { error: 'Not a friend' };
+  if (dbotTog && dbotTog.role === 'guest' && !dbotTog.pending) return { error: `You're listening along with ${dbotTog.hostName}: leave first.` };
+  const wait = fWait(id, 'pl');
+  await dbotFSend('plask', { id: String(plId) }, [id]);
+  const doc = await wait;
+  if (!doc || !Array.isArray(doc.tracks)) return { error: 'They didn\'t answer (offline, or it isn\'t shared any more).' };
+  dbotAsk('play-found', { list: doc.tracks.slice(0, 200), shuffle: !!shuffle, name: doc.name }, 2000);
+  return { ok: true, count: doc.tracks.length };
+});
+ipcMain.handle('friends-pl-add', async (_e, id, plId, q) => {
+  if (!fOk() || !fList()[id]) return { error: 'Not a friend' };
+  const wait = fWait(id, 'reqd', 20000);
+  await dbotFSend('pladd', { id: String(plId), q: String(q || '').slice(0, 150) }, [id]);
+  return { text: (await wait) || 'No answer (they may be offline).' };
+});
+ipcMain.handle('friends-request', async (_e, id, q) => {
+  if (!fOk() || !fList()[id]) return { error: 'Not a friend' };
+  const wait = fWait(id, 'reqd', 15000);
+  await dbotFSend('req', { q: String(q || '').slice(0, 150) }, [id]);
+  return { text: (await wait) || 'No answer (they may be offline).' };
+});
+ipcMain.handle('friends-join', async (_e, id) => {
+  if (!fOk() || !fList()[id]) return { error: 'Not a friend' };
+  const ch = dbotFriendCh();
+  if (!ch) return { error: 'No #nabbit-sync to talk in.' };
+  const err = await dbotTogJoin(id, fList()[id].name, ch);
+  return err ? { error: err } : { ok: true };
+});
+// Chat: a friend's messages (opening it reads them), sending, reacting, clearing.
+ipcMain.handle('friends-chat-get', (_e, id, read) => {
+  const t = chatStore()[String(id)] || { m: [], unread: 0 };
+  if (read && t.unread) { t.unread = 0; chatSave(); dbotFTell(); }
+  return { msgs: t.m, emotes: chatLib.EMOTES, max: chatLib.TEXT_MAX };
+});
+ipcMain.handle('friends-chat-send', (_e, id, d) => {
+  id = String(id);
+  if (!fList()[id]) return { error: 'Only friends can chat' };
+  const b = chatLib.body(d);
+  if (!b) return { error: 'Nothing to send' };
+  const m = chatLib.addMine(chatStore(), id, b);
+  chatSave();
+  if (fOk()) { chatSentAt.set(m.id, Date.now()); dbotFSend('msg', chatLib.wire(m), [id], null, 60000); }
+  return { msg: m, queued: !fOk() || !(dbotFStatus.get(id) || {}).online };
+});
+ipcMain.handle('friends-chat-react', (_e, id, mid, e) => {
+  id = String(id);
+  if (!chatLib.react(chatStore(), id, String(mid), 'me', String(e || ''))) return { error: 'Can\'t react to that' };
+  chatSave();
+  if (fOk() && fList()[id]) dbotFSend('msgre', { mid: String(mid), e: String(e || '') }, [id], null, 30000);
+  return { ok: true };
+});
+ipcMain.handle('friends-chat-clear', (_e, id) => { delete chatStore()[String(id)]; chatSave(); dbotFTell(); return { ok: true }; });
+ipcMain.handle('friends-show', (_e, o = {}) => {
+  const cur = fShow(), next = { ...cur };
+  for (const k of ['playing', 'stats', 'top', 'playlists', 'room', 'join', 'request']) if (typeof o[k] === 'boolean') next[k] = o[k];
+  if (typeof o.plHide === 'string') next.hidden = [...new Set([...cur.hidden, o.plHide])].slice(-200);
+  if (typeof o.plShow === 'string') next.hidden = cur.hidden.filter((x) => x !== o.plShow);
+  writeSettings({ dbotFriendShow: next });
+  return dbotFriendsView();
+});
+// ---------- Together (the Nabbits in #nabbit-sync: discord-bot.js syncMsg / parseSync) ----------
+// As the host: { role: 'host', guild, channel, guests: Map(bot id → name), votes: Set, voteFor }.
+// As a listener: { role: 'guest', guild, channel, host (bot id), hostName, pending, last (ms) }.
+// Nothing is streamed: each Nabbit plays its own copy (bot-actions.js sync-to).
+let dbotTog = null, dbotTogLast = '', dbotTogBeat = 0, dbotTogBusy = false, dbotTogNext = null;
+const dbotJoinReqs = new Map(); // rid → { id, name, guild, channel }
+function dbotTogLine() {
+  const t = dbotTog;
+  if (!t) return '';
+  if (t.role === 'host') return t.guests.size ? `👥 ${t.guests.size} listening along` : '';
+  return t.pending ? '' : `🎧 Listening along with ${t.hostName}`;
+}
+const dbotMyName = () => dbotLib.botName(acctRead() && acctRead().user);
+// files: [{ name, data, type }] sent with it (your Nabbit's picture, the crew list).
+async function dbotTogSend(verb, data, to, channel = dbotTog && dbotTog.channel, files = null) {
+  if (!dbot || !channel) return null;
+  const body = dbotLib.syncMsg(verb, data, to);
+  if (files && files.length) body.attachments = files.map((f, i) => ({ id: i, filename: f.name }));
+  try { return await dbot.rest.req('POST', `/channels/${channel}/messages`, body, { files }); } catch (e) { dbotLog(`together ${verb}: ${e.status || ''} ${e.message}`); return null; }
+}
+// Your Nabbit's picture (bot-look.js sheet), to send with join / welcome.
+const dbotSheet = () => { try { return [{ name: 'sheet.png', data: fs.readFileSync(dbotSheetFile()), type: 'image/png' }]; } catch { return null; } };
+const attUrl = (d, name) => { const a = ((d && d.attachments) || []).find((x) => x && x.filename === name); return a && /^https:\/\/(cdn|media)\.discordapp\.(com|net)\//.test(a.url) ? a.url : ''; };
+// Who's listening together, to this app (bot-crew.js: their Nabbits on the play bar) and, as the host,
+// to everyone (crew.json: { host: { id, name, sheet }, guests: [...] }).
+function dbotCrewTell(list) {
+  const t = dbotTog;
+  if (!win || win.isDestroyed()) return;
+  if (!t) { win.webContents.send('dbot-crew', { role: '', crew: [] }); dbotAsk('sync-stop', null, 1000); return; }
+  if (t.role === 'host') win.webContents.send('dbot-crew', { role: 'host', crew: [...t.guests].map(([id, name]) => ({ id, name, sheet: t.sheets.get(id) || '', role: 'guest' })) });
+  else win.webContents.send('dbot-crew', { role: 'guest', host: t.pending ? '' : t.hostName, crew: list || t.crew || [] });
+}
+function dbotCrewSend() {
+  const t = dbotTog;
+  dbotCrewTell();
+  if (!t || t.role !== 'host' || !t.guests.size) return;
+  const doc = { host: { id: dbot.id, name: dbotMyName(), sheet: t.mySheet || '' }, guests: [...t.guests].map(([id, name]) => ({ id, name, sheet: t.sheets.get(id) || '' })) };
+  dbotTogSend('crew', {}, [...t.guests.keys()], t.channel, [{ name: 'crew.json', data: Buffer.from(JSON.stringify(doc)), type: 'application/json' }]).then((m) => {
+    if (!m) return;
+    const old = t.crewMsg;
+    t.crewMsg = m.id;
+    if (old) dbot.rest.req('DELETE', `/channels/${t.channel}/messages/${old}`).catch(() => {});
+  });
+}
+const dbotNowPos = () => (nowState ? { ...nowState, position: (nowState.position || 0) + (nowState.playing ? (Date.now() - nowStateAt) / 1000 : 0) } : null);
+// The host's song to every listener (the last one deleted, so the channel stays empty).
+// A new song, with listeners: the host pauses at its start till each listener has it loaded (they say
+// 'ready'), 10 s at most, then everyone starts together.
+let dbotHold = null; // { title, need: Set(guest ids), paused, timer }
+function dbotHoldStart() {
+  const t = dbotTog;
+  dbotHoldEnd(false);
+  if (!t || t.role !== 'host' || !t.guests.size || !nowState || !nowState.title) return;
+  dbotHold = { title: nowState.title, need: new Set(t.guests.keys()), paused: true, timer: setTimeout(() => dbotHoldEnd(true, 'waited 10 s'), 10000) };
+  dbotAsk('hold', { on: true, n: t.guests.size }, 2000); // (held even while it's still loading)
+  dbotLog(`hold: ${nowState.title} · waiting for ${t.guests.size}`);
+}
+function dbotHoldEnd(resume = true, why = '') {
+  const h = dbotHold;
+  if (!h) return;
+  dbotLog(`hold: over (${why || (resume ? 'everyone ready' : 'replaced')}, ${h.need.size} not ready)`);
+  dbotHold = null;
+  clearTimeout(h.timer);
+  if (resume && h.paused) dbotAsk('hold', { on: false }, 2000);
+}
+// Where it is exactly: asked of the player right before sending (its last report can be seconds old),
+// with how long a post takes to reach Discord (half the last one's round trip) so listeners can add it.
+let dbotTogUp = 150;
+async function dbotTogSync() {
+  clearTimeout(dbotTogBeat);
+  const t = dbotTog;
+  if (!t || t.role !== 'host' || !t.guests.size) return;
+  dbotTogBeat = setTimeout(dbotTogSync, 15000); // (and every 15 s: they keep in step and know you're there)
+  if (t.voteFor !== (nowState && nowState.id)) { t.votes = new Set(); t.voteFor = nowState && nowState.id; }
+  const p = await dbotAsk('pos', null, 1500);
+  const st = dbotLib.syncState(p ? { ...nowState, position: p.t, playing: p.playing } : dbotNowPos());
+  if (p) { st.rate = Math.round((p.rate || 1) * 1000) / 1000; if (p.slider) st.slider = p.slider; }
+  if (dbotHold) st.playing = false; // (waiting for the listeners: they load it paused too)
+  st.up = Math.round(dbotTogUp);
+  const t0 = Date.now();
+  dbotTogSend('sync', st, [...t.guests.keys()]).then((m) => {
+    if (!m) return;
+    dbotTogUp = Math.max(30, Math.min(1500, (Date.now() - t0) / 2));
+    const old = dbotTogLast;
+    dbotTogLast = m.id;
+    if (old) dbot.rest.req('DELETE', `/channels/${t.channel}/messages/${old}`).catch(() => {});
+  });
+}
+function dbotTogEnd(why = '') {
+  const t = dbotTog;
+  if (!t) return Promise.resolve();
+  dbotTog = null;
+  clearTimeout(dbotTogBeat);
+  dbotTogLast = '';
+  dbotTogSkew = Infinity;
+  dbotHoldEnd(true);
+  dbotAsk('sync-stop', null, 1000);
+  dbotCards(500);
+  setImmediate(() => dbotCrewTell());
+  if (t.role === 'host') return t.guests.size ? dbotTogSend('bye', { why }, [...t.guests.keys()], t.channel) : Promise.resolve();
+  return dbotTogSend('leave', {}, [t.host], t.channel);
+}
+function dbotTogToast(text) { if (win && !win.isDestroyed()) win.webContents.executeJavaScript(`window.Player && window.Player.toast(${JSON.stringify(text)})`).catch(() => {}); }
+function dbotTogAccept(r) {
+  if (!dbotTog) dbotTog = { role: 'host', guild: r.guild, channel: r.channel, guests: new Map(), sheets: new Map(), votes: new Set(), voteFor: '', mySheet: '', crewMsg: '' };
+  const t = dbotTog;
+  t.guests.set(r.id, r.name);
+  if (r.sheet) t.sheets.set(r.id, r.sheet);
+  dbotTogSend('welcome', { host: dbotMyName(), state: dbotLib.syncState(dbotNowPos()) }, [r.id], t.channel, dbotSheet()).then((m) => { const u = attUrl(m, 'sheet.png'); if (u) t.mySheet = u; dbotCrewSend(); });
+  dbotTogToast(`🎧 ${r.name} is listening along`);
+  dbotCards(500);
+  dbotTogSync();
+  setTimeout(() => dbotTogQueue(true), 1500);
+}
+// The host's queue to its listeners (queue.json: the next 50), whenever it changes (looked at every 4 s).
+let dbotTogQKey = '', dbotTogQTimer = 0;
+async function dbotTogQueue(force = false) {
+  clearTimeout(dbotTogQTimer);
+  const t = dbotTog;
+  if (!t || t.role !== 'host' || !t.guests.size) { dbotTogQKey = ''; return; }
+  dbotTogQTimer = setTimeout(dbotTogQueue, 4000);
+  const up = await dbotAsk('upnext', { n: 50 }, 2000);
+  if (!up) return;
+  const list = up.list.slice(0, 50);
+  const key = JSON.stringify(list);
+  if (key === dbotTogQKey && !force) return;
+  dbotTogQKey = key;
+  const m = await dbotTogSend('queue', { n: up.more }, [...t.guests.keys()], t.channel, [{ name: 'queue.json', data: Buffer.from(key), type: 'application/json' }]);
+  if (m) { const old = t.queueMsg; t.queueMsg = m.id; if (old) dbot.rest.req('DELETE', `/channels/${t.channel}/messages/${old}`).catch(() => {}); }
+}
+ipcMain.on('dbot-seeked', () => { if (dbotTog && dbotTog.role === 'host') dbotTogSync(); });
+// Asking to listen along (/join, or Join on a friend's profile): '' when asked, else why not.
+async function dbotTogJoin(id, name, ch) {
+  if (!dbot) return 'Your Nabbit isn\'t online.';
+  if (id === dbot.id) return 'That\'s your own Nabbit.';
+  if (dbotTog && dbotTog.role === 'host' && dbotTog.guests.size) return 'Others are listening along with you: leave first to end that.';
+  if ((readSettings().dbotBlocked || []).includes(id)) return 'You blocked that Nabbit (Settings → Discord bot to unblock).';
+  if (dbotTog) await dbotTogEnd();
+  dbotTog = { role: 'guest', guild: ch.guildId, channel: ch.channelId, host: id, hostName: name, pending: true, last: Date.now() };
+  const m = await dbotTogSend('join', { owner: (acctRead() && acctRead().user) || '' }, [id], ch.channelId, dbotSheet());
+  if (!m) { dbotTog = null; return 'Couldn\'t post in #nabbit-sync: does your Nabbit have the Nabbits role?'; }
+  return '';
+}
+// Off they go (kicked, or blocked too: then they can't ask again).
+function dbotTogKick(id, block) {
+  const t = dbotTog;
+  if (block) writeSettings({ dbotBlocked: [...new Set([...(readSettings().dbotBlocked || []), id])].slice(-200), dbotTrusted: (readSettings().dbotTrusted || []).filter((x) => x !== id) });
+  if (!t || t.role !== 'host' || !t.guests.has(id)) return;
+  const name = t.guests.get(id);
+  t.guests.delete(id); t.sheets.delete(id);
+  dbotTogSend('bye', { why: block ? 'blocked' : 'kicked' }, [id], t.channel);
+  dbotTogToast(`${name} ${block ? 'is blocked' : 'was kicked'}`);
+  if (!t.guests.size) { dbotTog = null; clearTimeout(dbotTogBeat); dbotTogLast = ''; }
+  dbotCards(500);
+  dbotCrewSend();
+}
+ipcMain.on('dbot-crew-act', (_e, id, act) => {
+  const t = dbotTog;
+  if (!t || typeof id !== 'string') return;
+  if (t.role === 'host' && (act === 'kick' || act === 'block')) { dbotTogKick(id, act === 'block'); return; }
+  if (t.role === 'guest' && (act === 'leave' || act === 'block')) {
+    if (act === 'block' && id === t.host) writeSettings({ dbotBlocked: [...new Set([...(readSettings().dbotBlocked || []), id])].slice(-200) });
+    dbotTogEnd('left').then(() => dbotCrewTell());
+    dbotTogToast(act === 'block' ? `Left and blocked ${t.hostName}` : `Stopped listening along with ${t.hostName}`);
+  }
+});
+// As a listener: follow the host's song (one at a time; the newest wins).
+// How long ago (s) a host's message was sent, by Discord's own clock (its id carries when Discord made it):
+// how much later it came than the quickest one so far (this PC's clock against Discord's, plus the
+// least delay), plus the host's upload time. Neither PC's clock needs to be right.
+let dbotTogSkew = Infinity;
+function dbotTogAge(d, data) {
+  const now = Date.now();
+  let made = 0;
+  try { made = Number((BigInt(d.id) >> 22n) + 1420070400000n); } catch { /* no id */ }
+  let late = 0.05;
+  if (made) { const off = now - made; if (off < dbotTogSkew) dbotTogSkew = off; late = Math.max(0, off - dbotTogSkew) / 1000 + 0.04; }
+  return { age: late + Math.max(0, Math.min(1.5, (Number(data.up) || 150) / 1000)), recvAt: now };
+}
+async function dbotTogFollow(state) {
+  if (dbotTogBusy) { dbotTogNext = state; return; }
+  dbotTogBusy = true;
+  try {
+    if (state && state.title) {
+      const r = await dbotAsk('sync-to', state, 20000);
+      // A new song loaded (or not found): the host, waiting for its listeners, hears so.
+      const t = dbotTog;
+      if (r && r.changed && t && t.role === 'guest') dbotTogSend('ready', { t: String(state.title).slice(0, 200) }, [t.host]);
+    }
+    else if (nowState && nowState.playing) dbotRemote('playpause'); // (the host stopped)
+  } finally {
+    dbotTogBusy = false;
+    if (dbotTogNext) { const n = dbotTogNext; dbotTogNext = null; dbotTogFollow(n); }
+  }
+}
+// A message in #nabbit-sync (from another Nabbit, mentioning this one).
+function dbotTogMessage(d) {
+  const b = dbot;
+  if (!b || !d || !d.author || !d.author.bot || d.author.id === b.id) return;
+  if (!(d.mentions || []).some((u) => u.id === b.id)) return;
+  if (!b.channelsNamed('nabbit-sync').some((c) => c.channelId === d.channel_id)) return;
+  const m = dbotLib.parseSync(d.content);
+  if (!m) return;
+  const from = d.author.id, name = String(d.author.global_name || d.author.username || 'A Nabbit').slice(0, 80), t = dbotTog;
+  if (dbotFriendMsg(m, d, from, name)) return; // (friends: requests, profiles, their playlists)
+  // As the host (or not in one yet).
+  if (m.verb === 'join') {
+    if (t && t.role === 'guest') { dbotTogSend('no', { why: 'busy' }, [from], d.channel_id); return; }
+    if (t && t.guests.has(from)) { dbotTogAccept({ id: from, name, guild: d.guild_id, channel: d.channel_id, sheet: attUrl(d, 'sheet.png') }); return; }
+    if (t && t.guests.size >= 10) { dbotTogSend('no', { why: 'full' }, [from], d.channel_id); return; }
+    const s = readSettings(), mode = s.dbotJoin || 'ask';
+    if (mode === 'off') { dbotTogSend('no', { why: 'off' }, [from], d.channel_id); return; }
+    if ((s.dbotBlocked || []).includes(from)) { dbotTogSend('no', { why: 'off' }, [from], d.channel_id); return; }
+    const r = { id: from, name, guild: d.guild_id, channel: d.channel_id, sheet: attUrl(d, 'sheet.png') };
+    if (mode === 'anyone' || (s.dbotTrusted || []).includes(from)) { dbotTogAccept(r); return; }
+    const rid = `j${++dbotReqN}`;
+    dbotJoinReqs.set(rid, { ...r, at: Date.now() });
+    if (win && !win.isDestroyed()) { win.webContents.send('dbot-request', { rid, kind: 'join', user: name }); if (!win.isFocused()) win.flashFrame(true); }
+    return;
+  }
+  if (t && t.role === 'host' && t.guests.has(from)) {
+    if (m.verb === 'leave') { t.guests.delete(from); t.sheets.delete(from); dbotTogToast(`${name} stopped listening along`); if (!t.guests.size) { dbotTog = null; clearTimeout(dbotTogBeat); dbotTogLast = ''; } dbotCards(500); dbotCrewSend(); }
+    else if (m.verb === 'add' && readSettings().dbotRequests !== 'off') {
+      const q = String(m.data.q || '').slice(0, 150);
+      if (q) dbotAsk('find-play', { q, how: 'end' }).then((got) => { if (got) dbotTogToast(`${String(m.data.who || name).slice(0, 60)} added ${got.title} to the queue`); });
+    } else if (m.verb === 'ready') {
+      const hd = dbotHold;
+      dbotLog(`hold: ready from ${name} (${String(m.data.t || '').slice(0, 60)})${hd ? '' : ' (not waiting)'}`);
+      if (hd && String(m.data.t || '') === String(hd.title).slice(0, 200)) { hd.need.delete(from); if (!hd.need.size) dbotHoldEnd(true); }
+    } else if (m.verb === 'vote') {
+      if (t.voteFor !== (nowState && nowState.id)) { t.votes = new Set(); t.voteFor = nowState && nowState.id; }
+      t.votes.add(from);
+      if (t.votes.size >= Math.ceil(t.guests.size / 2)) { t.votes = new Set(); dbotRemote('next'); dbotTogToast('⏭️ Skipped by vote'); }
+    }
+    return;
+  }
+  // As a listener: only from the host.
+  if (t && t.role === 'guest' && from === t.host) {
+    t.last = Date.now();
+    if (m.verb === 'welcome') {
+      if (m.data.state) Object.assign(m.data.state, dbotTogAge(d, m.data.state));
+      t.pending = false; t.hostName = String(m.data.host || t.hostName).slice(0, 80);
+      t.crew = [{ id: from, name: t.hostName, sheet: attUrl(d, 'sheet.png'), role: 'host' }];
+      dbotTogToast(`🎧 Listening along with ${t.hostName}`); dbotCards(500); dbotCrewTell(); dbotTogFollow(m.data.state);
+    } else if (m.verb === 'sync' && !t.pending) { dbotTogFollow({ ...m.data, ...dbotTogAge(d, m.data) });
+    } else if (m.verb === 'queue' && !t.pending) {
+      // The host's queue, to show here (and the next songs found ahead).
+      const u = attUrl(d, 'queue.json');
+      if (u) net.fetch(u).then((r) => (r.ok ? r.json() : null)).then((list) => {
+        if (!Array.isArray(list) || dbotTog !== t) return;
+        const clean = list.slice(0, 50).filter((x) => x && typeof x.title === 'string').map((x) => ({ title: String(x.title).slice(0, 200), artist: String(x.artist || '').slice(0, 150), album: String(x.album || '').slice(0, 150), duration: Math.max(0, Number(x.duration) || 0) }));
+        dbotAsk('host-queue', { list: clean }, 1000);
+      }).catch(() => {});
+    } else if (m.verb === 'crew' && !t.pending) {
+      // Who's there (the host and the others, not you), with their pictures.
+      const u = attUrl(d, 'crew.json');
+      if (u) net.fetch(u).then((r) => (r.ok ? r.json() : null)).then((doc) => {
+        if (!doc || dbotTog !== t) return;
+        const one = (x, role) => (x && typeof x.id === 'string' ? { id: x.id, name: String(x.name || 'A Nabbit').slice(0, 80), sheet: /^https:\/\/(cdn|media)\.discordapp\.(com|net)\//.test(x.sheet || '') ? x.sheet : '', role } : null);
+        t.crew = [one(doc.host, 'host'), ...(Array.isArray(doc.guests) ? doc.guests.slice(0, 10).map((x) => one(x, 'guest')) : [])].filter((x) => x && x.id !== dbot.id);
+        dbotCrewTell();
+      }).catch(() => {});
+    }
+    else if (m.verb === 'no') { dbotTog = null; dbotCrewTell(); dbotTogToast(`${t.hostName} ${{ busy: 'is listening along with someone else', full: 'is full', off: 'isn\'t taking listeners' }[m.data.why] || 'said no'}`); }
+    else if (m.verb === 'bye') { dbotTog = null; dbotCrewTell(); dbotTogToast(m.data.why === 'kicked' || m.data.why === 'blocked' ? `${t.hostName} took you off listening along` : `${t.hostName} ended listening together`); dbotCards(500); }
+  }
+}
+// A listener whose host has gone quiet (4 minutes): on its own again.
+setInterval(() => { const t = dbotTog; if (t && t.role === 'guest' && Date.now() - t.last > (t.pending ? 3 : 4) * 60000) { dbotTog = null; dbotCrewTell(); dbotTogToast(t.pending ? `${t.hostName} didn't answer` : `${t.hostName} went quiet: listening together ended`); dbotCards(500); } }, 30000).unref();
+const dbotHandlers = {
+  // /add-my-nabbit (in #add-my-nabbit): a request card for the mods, with a Let it in button that opens
+  // Discord's Authorize page for this server, already picked, with no server-wide permissions.
+  async 'add-my-nabbit'(ctx) {
+    if (!ctx.isOwner) { await ctx.reply('Only this Nabbit\'s owner can ask for it to be let in.', { ephemeral: true }); return; }
+    if (!ctx.guildId) { await ctx.reply('Use it in the server you want your Nabbit in (in #add-my-nabbit).', { ephemeral: true }); return; }
+    if (dbot && dbot.inGuild(ctx.guildId)) { await ctx.reply('Your Nabbit is in this server already.', { ephemeral: true }); return; }
+    const me = dbotStatus.bot || {};
+    await ctx.reply({
+      embeds: [{
+        title: `${me.name || 'A Nabbit'} wants in`, color: 0xd93636,
+        description: `<@${ctx.user.id}>'s Nabbit would like to join.\n\n**Mods:** click **Let it in** and then Authorize. It gets no server-wide permissions: what it can do comes from the Nabbits role (\`/setup\`).`,
+        thumbnail: me.avatar ? { url: me.avatar } : undefined,
+        footer: { text: `Bot id ${dbot ? dbot.id : '?'}` },
+      }],
+      components: [{ type: 1, components: [{ type: 2, style: 5, label: 'Let it in', url: dbotLib.inviteUrl(dbot.appId, { guildId: ctx.guildId }) }] }],
+      allowed_mentions: { parse: [] },
+    });
+  },
+  // /setup (admins, the server's own Nabbit): the channels and the Nabbits role.
+  async setup(ctx) {
+    if (!ctx.guildId) { await ctx.reply('Run it in the server to set up.', { ephemeral: true }); return; }
+    if (!dbot || !dbot.inGuild(ctx.guildId)) { await ctx.reply('Add your own Nabbit to this server first (Settings → Discord bot → Add to server), then run /setup again.', { ephemeral: true }); return; }
+    await ctx.defer({ ephemeral: true });
+    try {
+      const cfg = await dbotLib.setupServer(dbot.rest, ctx.guildId, dbot.id);
+      writeSettings({ dbotServers: { ...(readSettings().dbotServers || {}), [ctx.guildId]: cfg } });
+      await ctx.edit(`Set up: <#${cfg.channels['add-my-nabbit']}> for join requests, <#${cfg.channels['now-playing']}> for everyone's cards, and a hidden #nabbit-sync. Each Nabbit you let in gets the **Nabbits** role (from your Nabbit, while it's online).\n\nTip: the role can only post in those channels; check that @everyone can't post elsewhere if you'd rather Nabbits stay there.`);
+    } catch (e) {
+      await ctx.edit(e.status === 403 ? 'Discord said no: give your Nabbit the **Manage Channels** and **Manage Roles** permissions (and put its role above the Nabbits role), then run /setup again.' : `Couldn't set up: ${e.message}`);
+    }
+  },
+  // /np: the now-playing card, wherever you are (its cover as on your cards).
+  async np(ctx) {
+    if (!ctx.isOwner) { await ctx.reply('That\'s for this Nabbit\'s owner. (Its card is in #now-playing.)', { ephemeral: true }); return; }
+    if (dbotHidden()) { await ctx.reply('🔒 You\'re not sharing what you play (Settings → Discord: Off).', { ephemeral: true }); return; }
+    const { state, now } = dbotCardState(), a = acctRead();
+    let thumb = null;
+    if (now) {
+      const c = await dbotCover(nowState).catch(() => null);
+      if (c && c.url) thumb = c.url;
+      else if (c && c.hash) { const k = Object.values(readSettings().dbotCards || {}).find((x) => x.cover === c.hash && x.thumb); if (k) thumb = k.thumb; }
+    }
+    await ctx.reply({ embeds: [dbotLib.cardEmbed({ owner: a && a.user, avatarUrl: dbot && dbot.avatarUrl, now, state, since: state === 'playing' ? dbotSongAt : 0, thumb })], allowed_mentions: { parse: [] } });
+  },
+  // /play [song]: that song now (your files first, then YouTube Music), or carry on.
+  async play(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    if (await dbotAlongHeld(ctx)) return;
+    const q = String(ctx.options.song || '').trim();
+    if (!q) {
+      if (nowState && nowState.has && !nowState.playing) dbotRemote('playpause');
+      await ctx.reply(nowState && nowState.has ? `▶️ ${songLine(nowState)}` : 'Nothing to carry on with: try `/play` with a song.', { ephemeral: !ctx.guildId });
+      return;
+    }
+    await ctx.defer();
+    const got = await dbotAsk('find-play', { q, how: 'play' });
+    await ctx.edit(got ? `▶️ Playing ${songLine(got)}${got.local ? '' : ' *(YouTube Music)*'}` : `🤷 Couldn't find “${q.slice(0, 100)}”.`);
+  },
+  async pause(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    if (await dbotAlongHeld(ctx)) return;
+    if (nowState && nowState.playing) dbotRemote('playpause');
+    await ctx.reply(nowState && nowState.has ? '⏸️ Paused.' : 'Nothing\'s playing.', { ephemeral: true });
+  },
+  async skip(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    if (await dbotAlongHeld(ctx)) return;
+    if (!nowState || !nowState.has) { await ctx.reply('Nothing\'s playing.', { ephemeral: true }); return; }
+    const was = nowState.id;
+    dbotRemote('next');
+    // (a moment for the next song to start, to say what it is)
+    for (let k = 0; k < 20 && nowState && nowState.id === was; k++) await new Promise((r) => setTimeout(r, 150));
+    await ctx.reply(nowState && nowState.id !== was ? `⏭️ Now: ${songLine(nowState)}` : '⏭️ Skipped.', { ephemeral: true });
+  },
+  // /queue [add]: what's up next, or a song added to the end.
+  async queue(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    const add = String(ctx.options.add || '').trim();
+    if (add) {
+      if (await dbotAlongHeld(ctx)) return;
+      await ctx.defer();
+      const got = await dbotAsk('find-play', { q: add, how: 'end' });
+      await ctx.edit(got ? `➕ Added to the queue: ${songLine(got)}` : `🤷 Couldn't find “${add.slice(0, 100)}”.`);
+      return;
+    }
+    const up = (await dbotAsk('upnext', { n: 10 })) || { list: [], more: 0 };
+    const lines = up.list.map((x, i) => `${i + 1}. ${songLine(x)}`);
+    if (up.more > up.list.length) lines.push(`*…and ${(up.more - up.list.length).toLocaleString('en-US')} more*`);
+    await ctx.reply({ embeds: [{ author: { name: dbotLib.botName(acctRead() && acctRead().user), ...(dbot.avatarUrl ? { icon_url: dbot.avatarUrl } : {}) },
+      description: `${nowState && nowState.has ? `${nowState.playing ? '▶️' : '⏸️'} ${songLine(nowState)}\n\n` : ''}**Up next**\n${lines.join('\n') || '*Nothing queued.*'}`.slice(0, 4000), color: 0xd93636 }], allowed_mentions: { parse: [] } });
+  },
+  // The card's ⏯ ⏭ ❤ (its owner only).
+  async ctl(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    if (await dbotAlongHeld(ctx)) return;
+    const k = String(ctx.customId).split(':')[1];
+    if (k === 'pp') dbotRemote('playpause');
+    else if (k === 'next') dbotRemote('next');
+    else if (k === 'like') { const was = nowState && nowState.liked; dbotRemote('like'); await ctx.reply(was ? `💔 Unloved ${songLine(nowState)}` : `❤️ Loved ${songLine(nowState)}`, { ephemeral: true }); return; }
+    await ctx.ack();
+  },
+  // 🙋 Request a song: the form (anyone; one request a minute each, five waiting at most).
+  async req(ctx) {
+    const mode = readSettings().dbotRequests || 'ask';
+    if (mode === 'off') { await ctx.reply('Requests are off for this Nabbit.', { ephemeral: true }); return; }
+    if (dbotReqs.size >= 5) { await ctx.reply(`${dbotOwnerName()} has a few requests waiting already: try again in a bit.`, { ephemeral: true }); return; }
+    const last = dbotReqLast.get(ctx.user.id) || 0;
+    if (Date.now() - last < 60000) { await ctx.reply('One request a minute, please.', { ephemeral: true }); return; }
+    await ctx.modal(dbotLib.requestForm());
+  },
+  async reqform(ctx) {
+    const q = String(ctx.fields.q || '').replace(/\s+/g, ' ').trim().slice(0, 150);
+    if (!q) { await ctx.reply('Type a song to ask for.', { ephemeral: true }); return; }
+    const mode = readSettings().dbotRequests || 'ask';
+    if (mode === 'off') { await ctx.reply('Requests are off for this Nabbit.', { ephemeral: true }); return; }
+    dbotReqLast.set(ctx.user.id, Date.now());
+    const who = (ctx.it.member && ctx.it.member.nick) || ctx.user.global_name || ctx.user.username || 'Someone';
+    const r = { user: who, q, hook: ctx.hook, at: Date.now() };
+    if (mode === 'auto' || ctx.isOwner) { await ctx.reply('🔎 Looking for it…', { ephemeral: true }); await dbotReqDo(r, 'end'); return; }
+    await ctx.reply(`🙋 Asked ${dbotOwnerName()} for “${q}”. You'll see here if it's played.`, { ephemeral: true });
+    const rid = ++dbotReqN;
+    dbotReqs.set(rid, r);
+    const found = await dbotAsk('find', { q });
+    if (win && !win.isDestroyed()) { win.webContents.send('dbot-request', { rid, user: who, q, found }); if (!win.isFocused()) win.flashFrame(true); }
+  },
+  // /song: the song playing in detail, and your history with it.
+  async song(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    const t = await dbotAsk('song');
+    if (!t) { await ctx.reply('Nothing\'s playing.', { ephemeral: true }); return; }
+    // Plays, time and first play, from the history (all years).
+    const k = (x) => `${String(x.title || '').toLowerCase()}|${dbotLib.firstArtist(x.artist).toLowerCase()}`, me = k(t);
+    let plays = 0, secs = 0, first = 0;
+    for (const y of histYears()) for (const e of histRead(y)) if (k(e) === me) { plays++; secs += e.s || 0; if (!first || e.t < first) first = e.t; }
+    const f = [];
+    const mmss = (x) => `${Math.floor(x / 60)}:${String(Math.round(x % 60)).padStart(2, '0')}`;
+    if (t.album) f.push({ name: 'Album', value: `${t.album.slice(0, 200)}${t.year ? ` (${t.year})` : ''}`, inline: true });
+    if (t.genre) f.push({ name: 'Genre', value: t.genre.slice(0, 100), inline: true });
+    if (t.duration) f.push({ name: 'Length', value: mmss(t.duration), inline: true });
+    if (t.local) f.push({ name: 'File', value: [t.codec, t.bits ? `${t.bits}-bit` : '', t.rate ? `${(t.rate / 1000).toFixed(1).replace(/\.0$/, '')} kHz` : '', t.kbps ? `${t.kbps} kbps` : '', t.channels === 1 ? 'mono' : '', t.size ? `${(t.size / 1e6).toFixed(1)} MB` : ''].filter(Boolean).join(' · ') || 'Your file', inline: false });
+    else f.push({ name: 'Source', value: 'Streaming', inline: true });
+    f.push({ name: 'You', value: plays ? `${plays.toLocaleString('en-US')} play${plays === 1 ? '' : 's'} · ${Math.round(secs / 60).toLocaleString('en-US')} min · first <t:${Math.floor(first / 1000)}:D>${t.loved ? ' · ❤️' : ''}` : `First time${t.loved ? ' · ❤️' : ''}`, inline: false });
+    await ctx.reply({ embeds: [{ title: t.title.slice(0, 250), description: t.artist ? `by **${t.artist.slice(0, 200)}**` : undefined, fields: f, color: 0xd93636,
+      ...(nowState && /^https:/.test(nowState.cover || '') ? { thumbnail: { url: nowState.cover } } : {}) }], allowed_mentions: { parse: [] } });
+  },
+  // /lyrics: the song's lyrics (only to you), the line it's on in bold.
+  async lyrics(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    await ctx.defer({ ephemeral: true });
+    const [t, l] = [await dbotAsk('song'), await dbotAsk('lyrics')];
+    if (!t) { await ctx.edit('Nothing\'s playing.'); return; }
+    if (!l || (!l.instrumental && !l.lines.some((x) => x.trim()))) { await ctx.edit(`No lyrics found for ${songLine(t)}.`); return; }
+    if (l.instrumental) { await ctx.edit(`${songLine(t)} is instrumental.`); return; }
+    // Around the line it's on when the whole thing is too long (Discord: 4,000 characters).
+    const md = (x) => x.replace(/([\\*_`~|])/g, '\\$1');
+    const lines = l.lines.map((x, i) => (i === l.at && x.trim() ? `**▸ ${md(x)}**` : md(x)));
+    let text = lines.join('\n');
+    if (text.length > 3900) {
+      const from = Math.max(0, l.at - 8), out = [];
+      let n = from ? 2 : 0;
+      for (const x of lines.slice(from)) { if (n + x.length + 1 > 3880) break; out.push(x); n += x.length + 1; }
+      text = `${from ? '…\n' : ''}${out.join('\n')}${from + out.length < lines.length ? '\n…' : ''}`;
+    }
+    await ctx.edit({ embeds: [{ title: t.title.slice(0, 250), description: text, color: 0xd93636, footer: { text: [t.artist, { tags: 'From the file\'s tags', lrc: 'From a .lrc file', lrclib: 'From LRCLIB' }[l.source]].filter(Boolean).join(' · ').slice(0, 200) } }] });
+  },
+  // /whatsthis: Song ID listens to what's playing on this PC (a video, a radio stream, a mix).
+  async whatsthis(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    await ctx.defer();
+    const r = await dbotAsk('songid', null, 45000);
+    if (!r) { await ctx.edit('🤷 Song ID didn\'t answer.'); return; }
+    if (r.error) { await ctx.edit(`🤷 ${r.error}`); return; }
+    const x = r.song;
+    await ctx.edit(`🔍 That's ${songLine(x)}${x.album ? ` · *${x.album.slice(0, 100)}*` : ''}${x.year ? ` (${x.year})` : ''}`);
+  },
+  // /similar: songs like this one (YouTube Music's "You might also like"), the ones you have marked,
+  // and a menu to queue one.
+  async similar(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    const t = await dbotAsk('song');
+    if (!t) { await ctx.reply('Nothing\'s playing.', { ephemeral: true }); return; }
+    await ctx.defer();
+    let rel = null;
+    try { rel = await ytmRelated({ title: t.title, artist: t.artist, url: t.url, duration: t.duration }); } catch (e) { await ctx.edit(`🤷 YouTube Music didn't answer (${e.message}).`); return; }
+    const sec = ((rel && rel.sections) || []).find((x) => x.kind === 'songs');
+    const items = sec ? sec.items.filter((x) => x && x.title).slice(0, 10) : [];
+    if (!items.length) { await ctx.edit(`🤷 Nothing similar found for ${songLine(t)}.`); return; }
+    const have = ((await dbotAsk('have', { list: items })) || {}).have || [];
+    const lines = items.map((x, i) => `${i + 1}. ${songLine(x)}${have[i] ? ' 📁' : ''}`);
+    await ctx.edit({
+      embeds: [{ title: `Like ${t.title.slice(0, 200)}`, description: `${lines.join('\n')}${have.some(Boolean) ? '\n\n📁 in your files' : ''}`.slice(0, 4000), color: 0xd93636 }],
+      components: [{ type: 1, components: [{ type: 3, custom_id: 'simq', placeholder: 'Add one to the queue…', options: items.map((x, i) => ({ label: String(x.title).slice(0, 100), description: String(x.artist || '').slice(0, 100) || undefined, value: `${i}|${[x.artist, x.title].filter(Boolean).join(' ')}`.slice(0, 100) })) }] }],
+      allowed_mentions: { parse: [] },
+    });
+  },
+  async simq(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    const v = String(((ctx.it.data && ctx.it.data.values) || [])[0] || '').replace(/^\d+\|/, '');
+    if (!v) { await ctx.ack(); return; }
+    await ctx.reply('🔎 Looking for it…', { ephemeral: true });
+    const got = await dbotAsk('find-play', { q: v, how: 'end' });
+    await ctx.edit(got ? `➕ Added to the queue: ${songLine(got)}` : `🤷 Couldn't find it.`);
+  },
+  // /album: the album playing (your files), its tracklist, the song on now marked.
+  async album(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    const al = await dbotAsk('album');
+    if (!al) { await ctx.reply('Nothing with an album is playing.', { ephemeral: true }); return; }
+    const mmss = (x) => `${Math.floor(x / 60)}:${String(Math.round(x % 60)).padStart(2, '0')}`;
+    const discs = new Set(al.tracks.map((t) => t.disc)).size > 1;
+    const md = (x) => String(x).replace(/([\\*_`~|])/g, '\\$1');
+    const lines = al.tracks.map((t, i) => `${t.now ? '▶️' : `\`${String(t.n || i + 1).padStart(2, ' ')}\``} ${t.now ? `**${md(t.title)}**` : md(t.title)}${t.artist && t.artist !== al.artist ? ` — ${md(t.artist)}` : ''} · ${mmss(t.duration)}`);
+    if (discs) { let d = 0; al.tracks.forEach((t, i) => { if (t.disc !== d) { d = t.disc; lines[i] = `**Disc ${d}**\n${lines[i]}`; } }); }
+    let desc = al.local ? lines.join('\n') : '*Streaming: the tracklist shows for albums in your files.*';
+    if (desc.length > 3900) desc = `${desc.slice(0, 3890)}\n…`;
+    await ctx.reply({ embeds: [{ title: `💿 ${al.album.slice(0, 240)}`, description: desc, color: 0xd93636,
+      author: { name: `${al.artist}${al.year ? ` · ${al.year}` : ''}`.slice(0, 250) },
+      ...(al.tracks.length ? { footer: { text: `${al.tracks.length} songs · ${playerCore.fmtLong(al.secs)}` } } : {}),
+      ...(nowState && /^https:/.test(nowState.cover || '') ? { thumbnail: { url: nowState.cover } } : {}) }], allowed_mentions: { parse: [] } });
+  },
+  // /playlist name [collab]: one of your playlists, with Play / Shuffle (yours) and, when it's
+  // collaborative, ➕ Add a song (anyone). Its name suggested as you type.
+  async 'auto:playlist'(ctx) {
+    if (!ctx.isOwner) return [];
+    const r = await dbotAsk('pl-names', { q: ctx.typing }, 2500);
+    return ((r && r.list) || []).map((p) => ({ name: `${p.name} (${p.count})`, value: p.id }));
+  },
+  async playlist(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    const pl = await dbotAsk('pl-info', { id: String(ctx.options.name || '') });
+    if (!pl) { await ctx.reply('No playlist by that name.', { ephemeral: true }); return; }
+    if (typeof ctx.options.collab === 'boolean') {
+      const set = new Set(readSettings().dbotCollab || []);
+      if (ctx.options.collab) set.add(pl.id); else set.delete(pl.id);
+      writeSettings({ dbotCollab: [...set].slice(-50) });
+    }
+    const collab = (readSettings().dbotCollab || []).includes(pl.id);
+    const md = (x) => String(x).replace(/([\\*_`~|])/g, '\\$1');
+    const lines = pl.items.map((x, i) => `${i + 1}. ${md(x.title).slice(0, 90)}${x.artist ? ` — ${md(x.artist).slice(0, 60)}` : ''}`);
+    if (pl.count > pl.items.length) lines.push(`*…and ${(pl.count - pl.items.length).toLocaleString('en-US')} more*`);
+    const b = (id, emoji, label, style = 2) => ({ type: 2, style, custom_id: id, emoji: { name: emoji }, label });
+    await ctx.reply({
+      embeds: [{ title: `🎶 ${pl.name.slice(0, 240)}`, description: (lines.join('\n') || '*Empty for now.*').slice(0, 4000), color: 0xd93636,
+        author: { name: dbotLib.botName(acctRead() && acctRead().user), ...(dbot.avatarUrl ? { icon_url: dbot.avatarUrl } : {}) },
+        footer: { text: `${pl.count.toLocaleString('en-US')} song${pl.count === 1 ? '' : 's'}${pl.secs ? ` · ${playerCore.fmtLong(pl.secs)}` : ''}${collab ? ' · Anyone can add songs' : ''}` } }],
+      components: [{ type: 1, components: [b(`plplay:${pl.id}`, '▶️', 'Play'), b(`plshuf:${pl.id}`, '🔀', 'Shuffle'), ...(collab ? [b(`pladd:${pl.id}`, '➕', 'Add a song', 1)] : [])] }],
+      allowed_mentions: { parse: [] },
+    });
+  },
+  async plplay(ctx) { await dbotPlPlay(ctx, false); },
+  async plshuf(ctx) { await dbotPlPlay(ctx, true); },
+  async pladd(ctx) {
+    const id = String(ctx.customId).split(':')[1];
+    if (!(readSettings().dbotCollab || []).includes(id)) { await ctx.reply('This playlist isn\'t open for adding any more.', { ephemeral: true }); return; }
+    if (!ctx.isOwner && Date.now() - (dbotReqLast.get(ctx.user.id) || 0) < 60000) { await ctx.reply('One song a minute, please.', { ephemeral: true }); return; }
+    await ctx.modal({ ...dbotLib.requestForm(), custom_id: `pladdform:${id}`, title: 'Add a song to the playlist' });
+  },
+  async pladdform(ctx) {
+    const id = String(ctx.customId).split(':')[1];
+    if (!(readSettings().dbotCollab || []).includes(id)) { await ctx.reply('This playlist isn\'t open for adding any more.', { ephemeral: true }); return; }
+    const q = String(ctx.fields.q || '').replace(/\s+/g, ' ').trim().slice(0, 150);
+    if (!q) { await ctx.reply('Type a song to add.', { ephemeral: true }); return; }
+    dbotReqLast.set(ctx.user.id, Date.now());
+    await ctx.reply('🔎 Looking for it…', { ephemeral: true });
+    const who = (ctx.it.member && ctx.it.member.nick) || ctx.user.global_name || ctx.user.username || 'Someone';
+    const got = await dbotAsk('pl-add', { id, q, who });
+    await ctx.edit(got ? `➕ Added ${songLine(got)} to the playlist.` : `🤷 Couldn't find “${q.slice(0, 100)}”.`);
+  },
+  // /join host:@their Nabbit: ask to listen along.
+  async join(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    const id = String(ctx.options.host || ''), u = ctx.it.data && ctx.it.data.resolved && ctx.it.data.resolved.users && ctx.it.data.resolved.users[id];
+    if (!u || !u.bot) { await ctx.reply('Pick their **Nabbit** (the bot), not them.', { ephemeral: true }); return; }
+    if (id === dbot.id) { await ctx.reply('That\'s your own Nabbit.', { ephemeral: true }); return; }
+    const ch = dbot.channelsNamed('nabbit-sync').find((c) => c.guildId === ctx.guildId);
+    if (!ch) { await ctx.reply('This server has no #nabbit-sync (an admin runs /setup), or your Nabbit can\'t see it yet.', { ephemeral: true }); return; }
+    const name = String(u.global_name || u.username || 'their Nabbit').slice(0, 80);
+    const err = await dbotTogJoin(id, name, ch);
+    if (err) { await ctx.reply(err, { ephemeral: true }); return; }
+    await ctx.reply(`🎧 Asked **${name}** to listen along. Your Nabbit follows its songs once it says yes (\`/leave\` to stop).`, { ephemeral: true });
+  },
+  async leave(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    const t = dbotTog;
+    if (!t) { await ctx.reply('You\'re not listening together.', { ephemeral: true }); return; }
+    await dbotTogEnd('left');
+    await ctx.reply(t.role === 'host' ? '👋 Ended it for everyone.' : `👋 Stopped listening along with ${t.hostName}.`, { ephemeral: true });
+  },
+  // /together [add]: who's listening along; or (as a listener) a song for the host's queue.
+  async together(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    const t = dbotTog, add = String(ctx.options.add || '').trim();
+    if (add) {
+      if (!t || t.role !== 'guest' || t.pending) { await ctx.reply(t && t.role === 'host' ? 'You\'re the host: use `/queue add:`.' : 'Join someone first (`/join host:`).', { ephemeral: true }); return; }
+      await dbotTogSend('add', { q: add.slice(0, 150), who: (acctRead() && acctRead().user) || '' }, [t.host]);
+      await ctx.reply(`➕ Asked ${t.hostName} to queue “${add.slice(0, 100)}”.`, { ephemeral: true });
+      return;
+    }
+    if (!t) { await ctx.reply('Not listening together. `/join host:@their Nabbit` to listen along with a friend.', { ephemeral: true }); return; }
+    if (t.role === 'host') { await ctx.reply(t.guests.size ? `👥 Listening along with you: ${[...t.guests.values()].map((x) => `**${x}**`).join(', ')}` : 'Nobody\'s listening along right now.', { ephemeral: true }); return; }
+    await ctx.reply(t.pending ? `⏳ Waiting for ${t.hostName} to say yes.` : `🎧 Listening along with **${t.hostName}**.`, { ephemeral: true });
+  },
+  async voteskip(ctx) {
+    if (!ctx.isOwner) { await dbotOnlyOwner(ctx); return; }
+    const t = dbotTog;
+    if (!t || t.role !== 'guest' || t.pending) { await ctx.reply(t && t.role === 'host' ? 'You\'re the host: just `/skip`.' : 'You\'re not listening along with anyone.', { ephemeral: true }); return; }
+    await dbotTogSend('vote', {}, [t.host]);
+    await ctx.reply('🗳️ Voted to skip. Half the listeners skips it.', { ephemeral: true });
+  },
+  // /recap: the last 7 days.
+  async recap(ctx) {
+    if (!ctx.isOwner) { await ctx.reply('That\'s for this Nabbit\'s owner.', { ephemeral: true }); return; }
+    const to = Date.now();
+    await ctx.reply({ embeds: [dbotRecapNow(to - 7 * 86400000, to)], allowed_mentions: { parse: [] } });
+  },
+  // /nabbit: whose Nabbit, and what it's doing.
+  async nabbit(ctx) {
+    const n = nowState, a = acctRead();
+    const playing = n && n.has && n.title ? `${n.playing ? '▶' : '⏸'} **${n.title}**${n.artist ? ` · ${n.artist}` : ''}` : 'Nothing playing right now.';
+    await ctx.reply({ embeds: [{ title: dbotLib.botName(a && a.user), description: `${playing}\n\nRunning on ${a && a.user ? `${a.user}'s` : 'its owner\'s'} PC, online while Nabbit is open.${ctx.isOwner ? '\n*(You own this one: the music commands, as they come, are yours.)*' : ''}`, color: 0xd93636, footer: { text: `Nabbit ${app.getVersion()}` } }] }, { ephemeral: !ctx.guildId });
+  },
+};
+async function dbotStart() {
+  dbotStop();
+  const s = readSettings();
+  const token = dec(s.dbotToken);
+  if (!s.dbotOn || !token) { dbotStatus = { state: 'off', error: null, checks: {} }; dbotTell(); return dbotPublic(); }
+  const a = acctRead();
+  const me = dbotLib.createBot({
+    fetch: (u, o) => net.fetch(u, { ...o, signal: AbortSignal.timeout(20000) }), WebSocket: globalThis.WebSocket, token, log: dbotLog,
+    owner: a && a.user, avatar: dbotAvatar(), done: s.dbotDone || null, saveDone: (x) => writeSettings({ dbotDone: x }),
+    handlers: dbotHandlers,
+    nabbitGuild: s.dbotNabbitGuild || null, saveNabbitGuild: (g) => writeSettings({ dbotNabbitGuild: g }),
+    onAccount: !!s.dbotAccount, saveAccount: () => writeSettings({ dbotAccount: true }),
+    // A server set up with /setup: each newly let-in Nabbit (a bot) gets the Nabbits role.
+    onEvent: (t, d) => {
+      if (t === 'MESSAGE_CREATE') { dbotTogMessage(d); return; }
+      if (t !== 'GUILD_MEMBER_ADD' || !d || !d.user || !d.user.bot) return;
+      const cfg = (readSettings().dbotServers || {})[d.guild_id];
+      if (!cfg || !cfg.roleId || d.user.id === me.id) return;
+      me.rest.req('PUT', `/guilds/${d.guild_id}/members/${d.user.id}/roles/${cfg.roleId}`).then(() => dbotLog(`gave ${d.user.username} the Nabbits role`), (e) => dbotLog(`role for ${d.user.username}: ${e.message}`));
+    },
+    onStatus: (st) => { if (dbot !== me) return; const was = dbotStatus.state; dbotStatus = st; dbotTell(); if (st.state === 'online' && was !== 'online') { dbotPresence(); setTimeout(dbotAvatarSync, 3000); setTimeout(dbotBioSync, 8000); dbotCardNo.clear(); dbotCards(6000); setTimeout(dbotRecapCheck, 20000); setTimeout(dbotFriendsPoll, 10000); setTimeout(dbotFTell, 3000); } },
+  });
+  dbot = me;
+  await me.start();
+  return dbotPublic();
+}
+function dbotStop() { clearTimeout(dbotFPoll); clearTimeout(dbotBioTimer); clearTimeout(dbotRecapTimer); clearTimeout(dbotAvTimer); if (dbot) { const b = dbot; dbot = null; b.stop(); } dbotStatus = { ...dbotStatus, state: 'off', checks: { ...(dbotStatus.checks || {}), connected: false } }; }
+app.whenReady().then(() => setTimeout(() => { if (readSettings().dbotOn) { secretsWarm().then(() => dbotStart()).catch(() => {}); } }, 5000));
+ipcMain.handle('dbot-get', () => dbotPublic());
+ipcMain.handle('dbot-set', async (_e, o = {}) => {
+  const patch = {};
+  if (typeof o.token === 'string') {
+    const t = dbotLib.tokenLike(o.token);
+    if (o.token.trim() && !t) throw new Error('That doesn\'t look like a bot token (Bot → Reset Token → Copy).');
+    patch.dbotToken = t ? await enc(t) : '';
+    if (t) patch.dbotOn = true;
+  }
+  if (typeof o.on === 'boolean') patch.dbotOn = o.on;
+  if (typeof o.recap === 'boolean') { writeSettings({ dbotRecap: o.recap }); return dbotPublic(); }
+  if (o.unblockAll === true) { writeSettings({ dbotBlocked: [] }); return dbotPublic(); }
+  if (['ask', 'anyone', 'off'].includes(o.join)) { writeSettings({ dbotJoin: o.join }); return dbotPublic(); }
+  if (['ask', 'auto', 'off'].includes(o.requests)) { writeSettings({ dbotRequests: o.requests }); dbotCards(500); return dbotPublic(); }
+  if (typeof o.sotd === 'boolean') { writeSettings({ dbotSotd: o.sotd }); dbotSotdCache.day = 0; dbotCards(500); return dbotPublic(); }
+  // Turned off: its cards say Offline first.
+  if (o.on === false && dbot && dbotStatus.state === 'online') await Promise.race([Promise.all([dbotTogEnd('off'), dbotCardsNow(true)]), new Promise((r) => setTimeout(r, 3000))]).catch(() => {});
+  writeSettings(patch);
+  return dbotStart();
+});
+// The setup wizard: the developer portal in your browser, and the token picked up when you copy it.
+ipcMain.handle('dbot-wizard', (_e, on) => {
+  clearInterval(dbotWatch); dbotWatch = 0;
+  if (on) {
+    const { clipboard } = require('electron');
+    let before = '';
+    try { before = clipboard.readText(); } catch { /* none */ }
+    dbotWatchUntil = Date.now() + 15 * 60000;
+    dbotWatch = setInterval(async () => {
+      if (Date.now() > dbotWatchUntil) { clearInterval(dbotWatch); dbotWatch = 0; dbotTell(); return; }
+      let text = '';
+      try { text = clipboard.readText(); } catch { return; }
+      if (text === before) return;
+      before = text;
+      const t = dbotLib.tokenLike(text);
+      if (!t) return;
+      clearInterval(dbotWatch); dbotWatch = 0;
+      writeSettings({ dbotToken: await enc(t), dbotOn: true });
+      if (win && !win.isDestroyed()) win.webContents.send('dbot-token-found');
+      // (copied once: off the clipboard, so it isn't pasted somewhere by mistake)
+      try { if (clipboard.readText() === text) clipboard.writeText(''); } catch { /* leave it */ }
+      dbotStart();
+    }, 700);
+    shell.openExternal(dbotLib.PORTAL);
+  }
+  dbotTell();
+  return dbotPublic();
+});
+ipcMain.handle('dbot-invite', () => { const id = dbotStatus.appId || dbotLib.idFromToken(dec(readSettings().dbotToken)); if (!id) return false; shell.openExternal(dbotLib.inviteUrl(id)); return true; });
+// Remove: its commands taken off Discord, the token forgotten (the bot itself stays in the portal).
+ipcMain.handle('dbot-remove', async () => {
+  if (dbot) { try { await dbot.removeCommands(); } catch { /* offline */ } }
+  dbotStop();
+  writeSettings({ dbotToken: '', dbotOn: false, dbotDone: null });
+  dbotStatus = { state: 'off', error: null, checks: {} };
+  dbotTell();
+  return dbotPublic();
+});
 // ---------- Backup / restore (backup.js; Settings → Backup) ----------
 const backup = require('./backup');
 const bkDir = () => { const d = readSettings().backupDir; return typeof d === 'string' && path.isAbsolute(d) ? d : path.join(app.getPath('documents'), 'Nabbit', 'Backups'); };
@@ -9476,7 +10955,7 @@ const bkEvery = () => { const n = readSettings().backupEvery; return [0, 1, 7, 3
 const bkInfo = () => ({ dir: bkDir(), every: bkEvery(), last: Number(readSettings().backupLast) || 0, lastFile: readSettings().backupLastFile || '' });
 function bkWrite(file, local) {
   // (the library as it is now, not as last saved)
-  if (lib) { clearTimeout(libSaveTimer); try { fs.writeFileSync(libFile(), JSON.stringify(lib)); } catch { /* as saved */ } }
+  if (lib) { clearTimeout(libSaveTimer); try { fs.writeFileSync(`${libFile()}.quit.tmp`, JSON.stringify(lib)); moveFile(`${libFile()}.quit.tmp`, libFile()); } catch { /* as saved */ } }
   const { buf, counts } = backup.make(app.getPath('userData'), local, { version: app.getVersion(), pc: require('os').hostname() });
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.part`, buf);
@@ -10607,7 +12086,8 @@ ipcMain.handle('mb-samples', async (_e, song = {}, fresh = false) => {
   return r;
 });
 
-ipcMain.handle('ytm-related', async (_e, song = {}) => {
+ipcMain.handle('ytm-related', (_e, song = {}) => ytmRelated(song));
+async function ytmRelated(song = {}) {
   let vid = ytVideoId(song.url), matched = null;
   const key = vid || `${String(song.artist || '').toLowerCase()}|${String(song.title || '').toLowerCase()}`;
   if (relatedCache.has(key)) return relatedCache.get(key);
@@ -10633,7 +12113,7 @@ ipcMain.handle('ytm-related', async (_e, song = {}) => {
   })();
   relatedCache.set(key, job);
   try { const out = await job; relatedCache.set(key, out); if (relatedCache.size > 100) relatedCache.delete(relatedCache.keys().next().value); ytmRelatedCache.set(key, out); return out; } catch (e) { relatedCache.delete(key); throw e; }
-});
+}
 
 // ---------- AI music (src/ai-tags.js) ----------
 // Zoundhub's public list of artists with signs of AI-made music (zoundhub.com, which grew out of Soul
@@ -11666,6 +13146,20 @@ ipcMain.handle('trim-preview', async (e, file) => {
     });
   });
   return out;
+});
+
+// ---------- Video section (video-main.js; plans in video-player.js) ----------
+// YouTube in the Video section: channels you follow, Watch later, details, SponsorBlock (youtube-home.js).
+ytHome = require('./youtube-home.js').setup({
+  app, ipcMain, net, shell, startJob, ytDlpJson, downloadDir, videoArgs: quick.videoArgs,
+  jobsNow: () => [...jobInfo.values()].filter((j) => j.video && !j.done).map((j) => ({ id: j.id, title: j.title, status: j.status, percent: j.percent })),
+  sbSettings: () => videoOpts.normalize(readSettings().videoDl),
+  signedIn: () => ytmAccountInfo().signedIn,
+  cookieFile: () => ytCookieFile({ always: true }),
+  win: () => win,
+});
+const { vpLib, videoMoves, ytMovingSet } = require('./video-main.js')({
+  app, ipcMain, dialog, FFMPEG, FFPROBE, bgSpawn, downloadDir, isFile, uniquePath, libKnown, libLoad, libSave, win: () => win,
 });
 
 // ---------- Compressor ----------

@@ -8,11 +8,14 @@
   const $ = (id) => document.getElementById(id);
   const Core = window.LibraryCore;
   if (!Core || !$('lp')) return;
+  // (shared collators: localeCompare with options makes a new one each call, slow over thousands of songs)
+  const BY_NAME = new Intl.Collator(undefined, { sensitivity: 'base' });
+  const BY_TEXT = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
   // ---------- Toolbox / Player ----------
   let mode = 'toolbox';
   let vinylHold = false; // a hand on the vinyl (vinyl.js): the player's paused under it, but the music's still on
-  try { mode = localStorage.getItem('nabbit.mode') === 'player' ? 'player' : 'toolbox'; } catch { /* default */ }
+  try { const m = localStorage.getItem('nabbit.mode'); mode = m === 'player' || m === 'video' ? m : 'toolbox'; } catch { /* default */ }
   const brandSub = document.querySelector('.brand-sub');
   function setMode(m) {
     // Back / forward (nav-history.js): Player mode is a place; the Toolbox's places are its tools.
@@ -20,12 +23,14 @@
     else if (window.Nav && m === 'toolbox') { const t = document.querySelector('.tab.active'); if (t) window.Nav.record(`tool:${t.dataset.tool}:${t.dataset.mode || ''}`, () => { setMode('toolbox'); t.click(); }); }
     mode = m;
     document.body.classList.toggle('mode-player', m === 'player');
+    document.body.classList.toggle('mode-video', m === 'video');
+    document.dispatchEvent(new CustomEvent('nabbit-mode', { detail: m }));
     for (const b of document.querySelectorAll('[data-mode-sw]')) {
       const on = b.dataset.modeSw === m;
       b.classList.toggle('on', on);
       b.setAttribute('aria-checked', String(on));
     }
-    if (brandSub) brandSub.textContent = m === 'player' ? 'Media player' : 'Media toolbox';
+    if (brandSub) brandSub.textContent = m === 'player' ? 'Media player' : m === 'video' ? 'Video player' : 'Media toolbox';
     try { localStorage.setItem('nabbit.mode', m); } catch { /* none */ }
     if (m === 'player' && !loaded) load();
     // The oscilloscope: in the sidebar under the Toolbox / Player switch in Player mode (in place of the
@@ -39,6 +44,7 @@
     if (typeof syncYt === 'function') { syncYt(true); if (m === 'player') requestAnimationFrame(() => { if ($('lp-now').classList.contains('looping')) fitLoop(); }); runLoop(); lyrAt = -1; syncLyrics(); }
   }
   for (const b of document.querySelectorAll('[data-mode-sw]')) b.addEventListener('click', () => setMode(b.dataset.modeSw));
+  window.NabbitMode = { set: (m) => setMode(m), get: () => mode };
 
   // ---------- Library data ----------
   let foldersOff = [], folderCounts = null; // folders switched off (their songs hidden), songs per folder
@@ -47,6 +53,19 @@
   try { sortBy = localStorage.getItem('nabbit.lpSort') === 'folder' ? 'folder' : 'album'; } catch { /* default */ }
   let albums = [], shown = []; // albums in the current view; shown = their tracks, in order
   let playlists = []; // [{ id, name, items: [paths] }] (main.js keeps them; player-core.js edits them)
+  // Listening along with a friend's Nabbit (the Discord bot's Together): the host decides what plays, so
+  // play / pause, skipping, going back, jumping and starting or queueing songs are held (bot-crew.js
+  // and bot-actions.js: the host's songs come in with alongBypass). '' = not listening along.
+  let along = '', alongBypass = false, alongToastAt = 0;
+  let alongQ = null, alongOwn = null; // (listening along: the host's queue to show; your own Speed / Stretch, put back after)
+  let holdOn = false, holdTimer = 0; // (listening together, the host: waiting for its listeners at a new song's start)
+  let nudgeTimer = 0, nudgeK = 0; // (listening along: a moment a little faster or slower: Player.nudge)
+  function held(quiet = false) {
+    if (!along || alongBypass) return false;
+    if (!quiet && Date.now() - alongToastAt > 1500) { alongToastAt = Date.now(); toast(`🔒 Listening along with ${along}: right-click their Nabbit to leave`); }
+    return true;
+  }
+  const asHost = (fn) => { alongBypass = true; try { return fn(); } finally { alongBypass = false; } };
   window.api.plGet().then((l) => { playlists = l || []; if (loaded) renderSide(); }).catch(() => {});
   async function savePlaylists(list) {
     playlists = list;
@@ -180,11 +199,18 @@
   }
   const artistKey = (n) => String(n || '').toLowerCase();
 
+  // Your songs' folder|name, so a music video beside its song (same name) is the song's Video, not a song
+  // of its own. Made once per library load (was every redraw, over every song).
+  let stemsFor = null, stemsSet = null;
+  function audioStemsOf() {
+    if (stemsFor !== tracks) { stemsSet = new Set(tracks.filter((t) => !t.hasVideo).map((t) => `${dirOf(t.path)}|${stem(t.path)}`)); stemsFor = tracks; }
+    return stemsSet;
+  }
   function filtered() {
     const q = $('lib-q').value.trim().toLowerCase();
     const DAY = 86400000;
     // A music video kept beside its song (same name) isn't listed twice: it's the song's Video.
-    const audioStems = new Set(tracks.filter((t) => !t.hasVideo).map((t) => `${dirOf(t.path)}|${stem(t.path)}`));
+    const audioStems = audioStemsOf();
     return tracks.filter((t) => {
       if (t.hasVideo && audioStems.has(`${dirOf(t.path)}|${stem(t.path)}`)) return false;
       if (view.kind === 'recent' && !(t.mtime > Date.now() - 30 * DAY)) return false;
@@ -282,7 +308,7 @@
     if (!playlists.length) pb.append(el('div', 'lib-none', 'Right-click a song to add it to one.'));
     // key → { n, spell: Map(spelling → count) }
     const counts = new Map();
-    const audioStems = new Set(tracks.filter((t) => !t.hasVideo).map((t) => `${dirOf(t.path)}|${stem(t.path)}`));
+    const audioStems = audioStemsOf();
     for (const t of tracks) {
       if (t.hasVideo && audioStems.has(`${dirOf(t.path)}|${stem(t.path)}`)) continue; // (a song's video)
       const a = mainArtistOf(t);
@@ -295,7 +321,7 @@
     }
     const ab = $('lib-artists');
     ab.textContent = '';
-    const arts = [...counts.values()].map((c) => [[...c.spell].sort((x, y) => y[1] - x[1])[0][0], c.n]).sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }));
+    const arts = [...counts.values()].map((c) => [[...c.spell].sort((x, y) => y[1] - x[1])[0][0], c.n]).sort((a, b) => BY_NAME.compare(a[0], b[0]));
     // Thousands of artists: built as the sidebar scrolls.
     window.LazyList.fill(ab, arts.length, (k) => {
       const [name, n] = arts[k];
@@ -339,7 +365,9 @@
       fb.append(row);
     }
   }
-  $('lib-q').addEventListener('input', () => renderList());
+  // (a big library: drawn once typing pauses a moment, not on every letter)
+  let qTimer = null;
+  $('lib-q').addEventListener('input', () => { clearTimeout(qTimer); if (tracks.length > 2000) qTimer = setTimeout(renderList, 120); else renderList(); });
   // The sidebar's sections fold away from their heading (Library, Playlists, Artists, Folders), remembered.
   {
     let folded = [];
@@ -530,6 +558,7 @@
     if (t.album) sub.append(`${t.artist ? ' · ' : ''}${t.album}`);
     const tEl = el('span', 't sl-title', t.title);
     if (window.AiTags) window.AiTags.mark(tEl, t); // (on the AI list: ai-tags.js)
+    { const mv = hasMv(t); if (mv) tEl.append(mvBadge(mv)); }
     st.append(tEl, sub);
     // The number, and a play button in its place on hover.
     const n = el('span', 'n');
@@ -617,7 +646,7 @@
     }
     return out;
   }
-  const byText = (f) => (a, b) => String(f(a.t) || '').localeCompare(String(f(b.t) || ''), undefined, { sensitivity: 'base', numeric: true });
+  const byText = (f) => (a, b) => BY_TEXT.compare(String(f(a.t) || ''), String(f(b.t) || ''));
   const ORDER_TEXT = [['title', 'Title', byText((t) => t.title)], ['artist', 'Artist', (a, b) => byText((t) => t.artist)(a, b) || byText((t) => t.title)(a, b)], ['album', 'Album', (a, b) => byText((t) => t.album)(a, b) || byText((t) => t.title)(a, b)]];
   const rateOf = (t) => (t.stream ? (window.StreamRatings ? window.StreamRatings.get(t) : 0) : t.rating || 0);
   const SONG_LISTS = {
@@ -962,6 +991,7 @@
   }
   // Play next / add to queue: after the playing song, or at the end; starts playing if nothing is.
   function queueSongs(list, next, label = '') {
+    if (held()) return;
     list = list.filter((t) => t && t.playable);
     if (!list.length) return;
     if (!current) { base = list.slice(); queue = list.slice(); start(0); return; }
@@ -1280,6 +1310,7 @@
     const byAlbum = view.kind !== 'playlist' && view.kind !== 'played';
     const tt = el('span', byAlbum ? 't' : 't sl-t', t.title);
     if (window.AiTags) window.AiTags.mark(tt, t);
+    { const mv = hasMv(t); if (mv) tt.append(mvBadge(mv)); }
     // The badge in front of the title (stream-badges.js): a streamed song's state; your own files are
     // marked only in lists that mix the two (playlists, Played).
     if (window.SongItems) window.SongItems.set(r, t);
@@ -1371,6 +1402,78 @@
   try { videoOn = localStorage.getItem('nabbit.lpVideo') === '1'; } catch { /* default */ }
   const stem = (p) => String(p).split(/[\\/]/).pop().replace(/\.[^.]+$/, '').toLowerCase();
   const dirOf = (p) => String(p).replace(/[\\/][^\\/]*$/, '').toLowerCase();
+  // Songs with a music video (the MV badge): your own video of it (as videoFor finds it, from an index
+  // made once per library load), or YouTube's that Nabbit has found for it before (kept with the song).
+  // Only one that really moves: a still picture with the song under it ("official audio", a lyric card that
+  // never changes) isn't a music video. Your videos are checked in the background (main: mv-motion, kept);
+  // YouTube's once it's downloaded, or from its cover loop (the canvas) when that's made first.
+  let mvIdx = null, mvIdxFor = null;
+  const ownMoving = new Map(); // video file → true | false (unknown: not in here)
+  const mvAsk = new Set();
+  let mvAskTimer = null;
+  function mvOwnFile(t) {
+    if (t.hasVideo) return t.path;
+    if (mvIdxFor !== tracks || !mvIdx) {
+      mvIdx = new Map();
+      for (const x of tracks) if (x.hasVideo && x.playable) { mvIdx.set(`${dirOf(x.path)}|s|${stem(x.path)}`, x.path); if (x.title) mvIdx.set(`${dirOf(x.path)}|t|${String(x.title).toLowerCase()}`, x.path); }
+      mvIdxFor = tracks;
+    }
+    const d = dirOf(t.path);
+    return mvIdx.get(`${d}|s|${stem(t.path)}`) || (t.title && mvIdx.get(`${d}|t|${String(t.title).toLowerCase()}`)) || null;
+  }
+  function hasMv(t) {
+    if (!t || t.stream) return null;
+    const f = mvOwnFile(t);
+    if (f) {
+      const m = ownMoving.get(f);
+      if (m === true) return 'own';
+      if (m === undefined && window.api.mvMotion) { mvAsk.add(f); if (!mvAskTimer) mvAskTimer = setTimeout(mvAskNow, 400); }
+    }
+    return t.yt && t.yt.moving === true ? 'yt' : null;
+  }
+  async function mvAskNow() {
+    mvAskTimer = null;
+    const files = [...mvAsk];
+    mvAsk.clear();
+    for (const f of files) ownMoving.set(f, null); // (asked: the answer comes as an event if it isn't known yet)
+    const known = await window.api.mvMotion(files).catch(() => ({}));
+    for (const [f, m] of Object.entries(known || {})) ownMoving.set(f, m);
+    if (Object.keys(known || {}).length) remarkMv();
+  }
+  if (window.api.onMvMotion) {
+    window.api.onMvMotion((v) => {
+      if (!v) return;
+      if (v.file) ownMoving.set(v.file, !!v.moving);
+      if (v.path) for (const x of tracks || []) if (x.path === v.path) x.yt = { ...(x.yt || {}), moving: !!v.moving };
+      remarkMv();
+    });
+  }
+  // The badges on the rows showing now, brought up to date (answers come in a few at a time).
+  let remarkTimer = null;
+  function remarkMv() {
+    clearTimeout(remarkTimer);
+    remarkTimer = setTimeout(() => {
+      for (const r of document.querySelectorAll('.lp-tr')) {
+        const t = owner.get(r);
+        if (!t) continue;
+        const k = hasMv(t), b = r.querySelector('.mvb');
+        if (!k) { if (b) b.remove(); continue; }
+        if (b) { b.title = mvBadge(k).title; continue; }
+        const tt = r.querySelector('.t');
+        if (tt) tt.append(mvBadge(k));
+      }
+    }, 150);
+  }
+  function mvBadge(kind) {
+    const b = document.createElement('span');
+    b.className = 'mvb';
+    b.textContent = 'MV';
+    b.title = kind === 'own' ? 'Music video: your own video file' : 'Music video: found on YouTube';
+    b.setAttribute('aria-label', 'Has a music video');
+    return b;
+  }
+  // (a music video just found: the song's row gets its badge once it's known to move)
+  const markMv = () => remarkMv();
   function videoFor(t) {
     if (!t || t.stream) return null;
     if (t.hasVideo) return t;
@@ -1406,7 +1509,19 @@
   const ytv = $('lp-ytv');
   ytv.muted = true;
   const sourceFor = (t) => (videoOn && videoFor(t) ? videoFor(t).path : videoOn && yt && yt.forPath === vKey(t) && !yt.synced ? yt.file : t.path);
+  var mvToVideo = null; // (var: paintVideo can run before this line) the song whose music video goes to the Video section when it's ready (Video just turned on)
   function paintVideo() {
+    if (mvToVideo && !ytBusy && current && mvToVideo === vKey(current) && window.VideoPlayer) {
+      const l = window.Player && window.Player.musicVideoLink ? window.Player.musicVideoLink() : null;
+      if (l) { mvToVideo = null; setTimeout(() => window.VideoPlayer.follow(l, {}), 0); }
+    } else if (mvToVideo && current && mvToVideo !== vKey(current)) mvToVideo = null;
+    // A music video showing (or ready) here: the Video section has it too, in the background, so it's
+    // already playing when you go there (only one of the two plays at a time: each pauses when you're
+    // not looking at it).
+    if (videoOn && !ytBusy && current && !current.stream && window.VideoPlayer && window.VideoPlayer.adopt && window.Player && window.Player.musicVideoLink) {
+      const l = window.Player.musicVideoLink();
+      if (l) setTimeout(() => window.VideoPlayer.adopt(l), 0);
+    }
     const local = videoFor(current);
     $('lp-vtoggle').classList.toggle('hidden', !current);
     const ytShow = !!(videoOn && !local && yt && current && yt.forPath === vKey(current));
@@ -1507,7 +1622,7 @@
     if ((window.NabbitLite && window.NabbitLite.dataSaver) && (t.stream || !videoFor(t))) { loop = { forPath: loopKey(t), file: null }; paintVideo(); return; }
     loopBusy = true;
     paintLoop();
-    const r = await loopAsk(t).catch(() => null);
+    const r = await loopAsk(t).catch((e) => { console.error('Cover loop:', e && e.message); return null; });
     if (current !== t) return;
     loopBusy = false;
     loop = { forPath: loopKey(t), file: r ? r.file : null, still: !!(r && r.still) };
@@ -1673,6 +1788,7 @@
       // A streamed song: always its own sound, the video following it.
       yt = { forPath: vKey(t), file: r.file, synced: t.stream || ytAudio === 'local', title: r.title, channel: r.channel };
       ytMissing = null;
+      X
       ytBusy = null;
       if (yt.synced) {
         swapSource(t.path);
@@ -1819,6 +1935,8 @@
     if (videoOn && current && ytMissing === vKey(current) && !videoFor(current)) { pickVideo(current); return; }
     videoOn = !videoOn;
     try { localStorage.setItem('nabbit.lpVideo', videoOn ? '1' : '0'); } catch { /* none */ }
+    // Turned on: the music video plays in the Video section (once it's here, if it has to be found).
+    mvToVideo = videoOn && current ? vKey(current) : null;
     if (current) {
       if (videoOn && !videoFor(current) && !(yt && yt.forPath === vKey(current))) { paintVideo(); loadYt(current); return; }
       swapSource(sourceFor(current));
@@ -1826,7 +1944,12 @@
     }
     paintVideo();
   });
-  ytv.addEventListener('dblclick', () => { if (document.fullscreenElement) document.exitFullscreen(); else ytv.requestFullscreen().catch(() => {}); });
+  // Double-click the music video (or Watch in player): the Video section, full screen, its picture
+  // following the song (the sound stays here): video-player.js. (Its own full screen had the browser's
+  // controls.)
+  const watchMv = (full) => { const l = window.Player && window.Player.musicVideoLink ? window.Player.musicVideoLink() : null; if (l && window.VideoPlayer) window.VideoPlayer.follow(l, { full }); };
+  ytv.addEventListener('dblclick', () => watchMv(true));
+  $('lp-yt-watch').addEventListener('click', (e) => { e.stopPropagation(); watchMv(false); });
   // Double-click the cover (or the small one beside the title): the picture at full size, over the
   // window (click or Esc closes it).
   $('lp-cover').addEventListener('dblclick', (e) => {
@@ -1905,7 +2028,7 @@
     show(at);
   }
   // Double-click the video: full screen.
-  for (const m of mediaEls) m.addEventListener('dblclick', () => { if (document.fullscreenElement) document.exitFullscreen(); else m.requestFullscreen().catch(() => {}); });
+  for (const m of mediaEls) m.addEventListener('dblclick', () => watchMv(true));
   let queue = [], base = [], qi = -1, current = null, shuffle = false, lrc = null;
   let fromPl = null, plQueue = null; // { id, base }: the queue came from this playlist (its own effects: plFx)
   let guest = null, guestRaf = 0; // another tool playing through the play bar (see attachGuest)
@@ -1919,7 +2042,7 @@
     return [[first, ...rest], 0];
   }
   function playFrom(i) {
-    if (i < 0) return;
+    if (i < 0 || held()) return;
     base = shown.slice();
     // From a playlist: its own effects (if it has them) while its songs play.
     plQueue = view.kind === 'playlist' ? { id: view.id, base } : null;
@@ -2181,6 +2304,7 @@
     }
   });
   onMedia('seeked', () => { lf.last = audio.currentTime; });
+  onMedia('playing', () => { if (holdOn) audio.pause(); }); // (held: see Player.hold)
 
   // ---------- DJ mode ----------
   // Songs blend into each other over a long crossfade, the beats held together, everything done with
@@ -2564,6 +2688,7 @@
   // next song ready to mix (streamed, too short, …) it's the usual change.
   let skipping = 0;
   function skipNext() {
+    if (held()) return;
     if (!dj.on || !current || repeat === 'one' || !queue[qi + 1] || !window.PlayerFx || !window.PlayerFx.fade) { next(); return; }
     if (mix) { endMix(); return; }
     const seq = loadSeq;
@@ -3069,6 +3194,7 @@
   onMedia('playing', () => { if (current && current.stream && streamKind === 'stream') $('lp-bar-state').textContent = 'Streaming'; });
   // Seeking: a song still arriving can't jump ahead yet; once it's cached, it reloads there.
   function seekTo(time) {
+    if (held()) return;
     if (guest) { const d = guest.duration(); guest.seek(Math.max(0, d ? Math.min(d, time) : time)); paintTime(); return; }
     if (!current) return;
     const d = audio.duration || current.duration || 0;
@@ -3118,6 +3244,7 @@
     return n;
   }
   const next = () => {
+    if (held()) return;
     dropHidden();
     if (qi + 1 < queue.length) start(qi + 1);
     else if (repeat === 'all' && queue.length) { const j = queue.findIndex((t) => !hidden(t)); if (j >= 0) start(j); else stop(); }
@@ -3159,6 +3286,7 @@
   const radioSeen = new Set(); // songs the radio has already brought (not brought again)
   // Adds the radio's songs after the last one in the queue. → how many were added.
   function radioTopUp() {
+    if (along) return Promise.resolve(0); // (listening along: the host picks what's next)
     if (radioBusy) return radioBusy;
     const seed = queue[queue.length - 1];
     if (!seed) return Promise.resolve(0);
@@ -3207,8 +3335,9 @@
     if (st) st.addEventListener('click', (ev) => { ev.stopPropagation(); setStopAfter(stopAfter === null ? 'song' : stopAfter === 'song' ? 'album' : null); });
     paintQueueEnd();
   }
-  const prev = () => { if (audio.currentTime > 3 || qi <= 0) seekTo(0); else start(qi - 1); };
+  const prev = () => { if (held()) return; if (audio.currentTime > 3 || qi <= 0) seekTo(0); else start(qi - 1); };
   onMedia('ended', () => {
+    if (held(true)) return; // (listening along: the host's next song comes)
     if (repeat === 'one' && current) { lfStart(current); audio.currentTime = 0; audio.play().catch(() => {}); return; }
     // Stop after this song / album: stopped here, and it switches itself off.
     if (stopAfterHere()) { const was = stopAfter; stopAfter = null; paintQueueEnd(); paintUpNext(); stop(); toast(was === 'album' ? 'Stopped after the album' : 'Stopped after the song'); return; }
@@ -3325,6 +3454,7 @@
   onMedia('loadedmetadata', paintTime);
   $('lp-play').addEventListener('click', toggle);
   function toggle() {
+    if (held()) return;
     if (guest) { guest.toggle(); return; }
     if (!current) {
       // The last song is still being brought back (just started): play it once it's there, not a new queue.
@@ -3666,7 +3796,7 @@
     if (tn) tn.textContent = isSt ? ' Stretch ' : ' Speed ';
     if (lab) lab.classList.toggle('stretch', isSt);
     $('lp-speed').title = isSt ? 'Stretch: faster or slower, the pitch kept. Right-click: Speed instead · double-click: 100%' : 'Speed: like a record (faster is higher). Scroll for one semitone; right-click: Stretch instead · double-click: 100%';
-    $('lp-speed').disabled = !on;
+    $('lp-speed').disabled = !on || !!along; // (listening along: the host's)
     // The song's tempo and key under the cover follow it, however Speed was set (slider, double-click,
     // typed, scrolled, a glide).
     try { djPaint(); } catch { /* not set up yet (at start) */ }
@@ -3744,7 +3874,7 @@
     if (sv) { $('lp-speed-on').checked = !!sv.on; $('lp-speed').value = String(Number(sv.v) || 0); if (sv.mode === 'stretch') sliderMode = 'stretch'; }
   } catch { /* defaults */ }
   // Right-click the slider (or the % above it): Speed ↔ Stretch.
-  for (const id of ['lp-speed', 'lp-speed-v']) $(id).addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); switchSlider(); });
+  for (const id of ['lp-speed', 'lp-speed-v']) $(id).addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); if (!held()) switchSlider(); });
   // Double-click the % to type it exactly (50–400 %; Enter sets it, Esc or clicking away leaves it).
   $('lp-speed-v').title = 'Double-click to type the speed';
   // (A click on the % doesn't switch Speed on and off: the double-click is for typing.)
@@ -3752,6 +3882,7 @@
   $('lp-speed-v').addEventListener('dblclick', (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (held()) return;
     const v = $('lp-speed-v');
     if (v.querySelector('input')) return;
     const inp = document.createElement('input');
@@ -3791,12 +3922,13 @@
   $('lp-speed-on').addEventListener('change', () => applySpeed());
   for (const ev of ['change', 'input']) for (const id of ['lp-speed-on', 'lp-speed']) $(id).addEventListener(ev, () => djPaint());
   $('lp-speed').addEventListener('input', () => applySpeed());
-  $('lp-speed').addEventListener('dblclick', () => { $('lp-speed').value = '0'; applySpeed(); saveSpeed(); });
+  $('lp-speed').addEventListener('dblclick', () => { if (held()) return; $('lp-speed').value = '0'; applySpeed(); saveSpeed(); });
   for (const ev of ['change', 'input']) for (const id of ['lp-speed-on', 'lp-speed']) $(id).addEventListener(ev, saveSpeed);
   // Scroll on the speed slider: one semitone (100 cents) up or down; switches speed on.
   const SEMI = 2 ** (1 / 12);
   function onSpeedWheel(e) {
     e.preventDefault();
+    if (held()) return;
     // Stretch: 5 % a notch (semitones mean nothing when the pitch is kept).
     if (sliderMode === 'stretch') {
       const cur = sliderRate(), step = 0.05;
@@ -4252,12 +4384,13 @@
     $('lp-next-name').classList.toggle('go', canGo);
     $('lp-next-name').tabIndex = canGo ? 0 : -1;
     $('lp-next-name').title = canGo ? `Go to the album "${current.album}"` : current && current.album ? current.album : '';
-    const nx = queue[qi + 1];
-    const left = current ? Math.max(0, queue.length - qi - 1) : 0;
+    const aq = along && alongQ; // (listening along: the host's queue)
+    const nx = aq ? alongQ[0] : queue[qi + 1];
+    const left = aq ? alongQ.length : current ? Math.max(0, queue.length - qi - 1) : 0;
     $('lp-un-next').textContent = current && stopAfterHere() ? (stopAfter === 'album' ? 'Stops after this album' : 'Stops after this song')
       : nx ? `${nx.title || 'Unknown title'}${nx.artist ? ` · ${nx.artist}` : ''}` : current ? (repeat === 'all' && queue.length ? 'Back to the start' : queueEnd === 'radio' ? 'Songs like this one (radio)' : 'Nothing after this') : '—';
     $('lp-un-n').textContent = left ? `${left.toLocaleString()} song${left === 1 ? '' : 's'}` : '';
-    if (pre && (pre.i !== qi + 1 || pre.t !== queue[qi + 1])) { dropPre(); if (current && !audio.paused) preloadSoon(); }
+    if (!aq && pre && (pre.i !== qi + 1 || pre.t !== queue[qi + 1])) { dropPre(); if (current && !audio.paused) preloadSoon(); }
     $('lp-un-count').textContent = left ? `${left.toLocaleString()} after this` : '';
     if (!$('lp-un-pop').classList.contains('hidden')) paintQueue();
     if (typeof paintQTabs === 'function') try { paintQTabs(); } catch { /* not set up yet */ }
@@ -4270,6 +4403,20 @@
     unIO.disconnect();
     ol.textContent = '';
     if (!current) { ol.append(el('li', 'lp-un-empty', 'Nothing playing.')); return; }
+    // Listening along: the host's queue (to see; the host decides).
+    if (along && alongQ) {
+      [current, ...alongQ].slice(0, 201).forEach((t, k) => {
+        const li = el('li', k === 0 ? 'now' : '');
+        const tx = el('span', 'lp-un-tx');
+        tx.append(el('b', '', t.title || 'Unknown title'), el('small', '', t.artist || ''));
+        li.append(el('span', 'lp-un-i', k === 0 ? '▶' : String(k)), coverBox('lp-mini', t.album || t.title || ' ', k === 0 ? t.path || '' : ''), tx, el('span', 'd', t.duration ? fmtTime(t.duration) : ''));
+        li.title = `${along}'s queue`;
+        ol.append(li);
+      });
+      if (!alongQ.length) ol.append(el('li', 'lp-un-empty', `Nothing after this in ${along}'s queue.`));
+      ol.scrollTop = keep;
+      return;
+    }
     const max = $('lp-now').classList.contains('np-tab-next') ? 51 + unMore : UN_MAX;
     const from = Math.max(0, qi), list = queue.slice(from, from + max);
     list.forEach((t, k) => {
@@ -4286,7 +4433,7 @@
       if (window.SongItems) window.SongItems.set(li, t);
       if (t.stream && t.url) li.dataset.playUrl = t.url; else if (t.path) li.dataset.local = '1';
       if (t.unplayable) li.classList.add('bad');
-      li.addEventListener('dblclick', () => start(from + k));
+      li.addEventListener('dblclick', () => { if (!held()) start(from + k); });
       if (window.SongLinks) window.SongLinks.bind(li, t, () => queue.filter((x) => x.stream), { menu: true });
       // Dragged to another place in the queue (not above the song playing).
       if (k > 0) { li.draggable = true; li.dataset.qi = String(from + k); }
@@ -4488,6 +4635,7 @@
   window.Player = {
     /** Plays item, with list (the songs around it) as the queue. */
     async play(item, list = null, index = null) {
+      if (held()) return;
       let items = (list && list.length ? list : [item]).filter((x) => x && x.url).map((x) => ({ ...x, stream: true, playable: true }));
       if (!items.length) return;
       let i = index != null ? index : Math.max(0, items.findIndex((x) => x.url === item.url));
@@ -4556,6 +4704,182 @@
     /** 👎 a song (from any list), or block / unblock an artist: as the player's own menu does it. */
     dislikeSong(t, on) { dislikeSong(t, on); },
     blockArtist(name, on) { blockArtist(name, on); },
+    // For the Discord bot (bot-actions.js): a song by what someone typed, your files first (every word in
+    // its title, artist or album; the title counting most), else YouTube Music's first song. → the song
+    // ({ ...track } or a stream item) or null.
+    async findSong(q) {
+      if (!loaded) await load();
+      const norm = (x) => String(x || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+      const words = norm(q).split(' ').filter(Boolean);
+      if (!words.length) return null;
+      let best = null, bestScore = 0;
+      for (const t of tracks) {
+        if (!t.playable || t.hasVideo) continue;
+        const ti = ` ${norm(t.title)} `, ar = ` ${norm(t.artist)} ${norm(t.albumArtist)} `, al = ` ${norm(t.album)} `;
+        let sc = 0, all = true;
+        for (const w of words) { const W = ` ${w} `; if (ti.includes(W)) sc += 3; else if (ar.includes(W)) sc += 2; else if (al.includes(W)) sc += 1; else { all = false; break; } }
+        if (!all) continue;
+        sc -= ti.length / 1000; // (the shorter title, between equals)
+        if (sc > bestScore) { bestScore = sc; best = t; }
+      }
+      if (best) return best;
+      try {
+        const r = await window.api.musicSearch(String(q).slice(0, 200), 'songs', 'ytmusic');
+        const it = (r || []).find((x) => x && x.url && !(window.Blocks && window.Blocks.hides({ ...x, type: 'songs' })));
+        return it ? ((preferLocal && ownCopy(it)) || { ...it, stream: true, playable: true }) : null;
+      } catch { return null; }
+    },
+    // Play it now, next, or at the end of the queue.
+    playSong(t, how = 'play', host = false) {
+      if (!t) return;
+      if (along && !host) { held(); return; }
+      asHost(() => {
+        if (how === 'play') { if (t.path) window.Player.playTracks([t], 0); else window.Player.play(t); return; }
+        queueSongs([t], how === 'next');
+      });
+    },
+    // The song playing, in detail (no file path: it goes to Discord).
+    songNow() {
+      const t = current;
+      if (!t) return null;
+      const o = { title: t.title || (t.path ? t.path.split(/[\\/]/).pop() : 'Untitled'), artist: t.artist || '', album: t.album || '', year: t.year || 0, genre: t.genre || '',
+        duration: Number.isFinite(audio.duration) ? audio.duration : t.duration || 0, local: !!t.path && !t.stream, url: t.url || '', loved: !!t.loved };
+      if (t.path && !t.stream) Object.assign(o, { codec: t.codec || (t.ext || '').toUpperCase(), rate: t.rate || 0, bits: t.bits || 0, kbps: t.kbps || 0, channels: t.channels || 0, size: t.size || 0 });
+      return o;
+    },
+    // Its lyrics as lines of text, and the line it's on (synced lyrics): { lines, at, source, instrumental } or null.
+    async lyricsNow() {
+      const t = current;
+      if (!t) return null;
+      const r = t.stream
+        ? await window.api.streamLyrics({ title: t.title, artist: t.artist, album: t.album, duration: t.duration }).then((f) => (f ? { text: f.synced || f.plain || '', source: 'lrclib', instrumental: !!f.instrumental } : null)).catch(() => null)
+        : await window.api.libLyrics(t.path, { online: lyricsOnline() }).catch(() => null);
+      if (!r) return null;
+      if (r.instrumental) return { lines: [], at: -1, source: r.source, instrumental: true };
+      const synced = r.text ? Core.parseLrc(r.text) : null;
+      const now = audio.currentTime || 0;
+      if (synced) { let at = -1; synced.forEach((l, k) => { if (l.t <= now) at = k; }); return { lines: synced.map((l) => l.text || '♪'), at, source: r.source }; }
+      return { lines: String(r.text || '').split(/\r?\n/), at: -1, source: r.source };
+    },
+    // Which of these songs you have as files: [true / false …].
+    async haveSongs(list) { if (!loaded) await load(); return (list || []).map((x) => !!ownCopy(x)); },
+    // Playlists for the bot: names to pick from (q: what's typed so far), one in short, playing one, and
+    // a song added to one (a file by its path, a streamed song as itself).
+    async playlistNames(q = '') { if (!loaded) await load(); const w = String(q).toLowerCase(); return playlists.filter((p) => !w || p.name.toLowerCase().includes(w)).slice(0, 25).map((p) => ({ id: p.id, name: p.name, count: p.items.length })); },
+    async playlistInfo(idOrName, n = 25) {
+      if (!loaded) await load();
+      const pl = playlists.find((p) => p.id === idOrName) || playlists.find((p) => p.name.toLowerCase() === String(idOrName).toLowerCase());
+      if (!pl) return null;
+      const list = window.Player.playlistTracks(pl.id) || [];
+      return { id: pl.id, name: pl.name, count: list.length, secs: list.reduce((a, t) => a + (t.duration || 0), 0), items: list.slice(0, n).map((t) => ({ title: t.title || 'Untitled', artist: t.artist || '' })) };
+    },
+    addSongTo(id, t) {
+      if (!t || !playlists.some((p) => p.id === id)) return false;
+      if (t.path && !t.stream) addToPlaylist(id, [t.path]); else addSongsToPlaylist(id, [t]);
+      return true;
+    },
+    // The album of the song playing (your files): { album, artist, year, secs, tracks: [{ n, disc, title, duration, now }] }.
+    async albumNow() {
+      const t = current;
+      if (!t || !t.album) return null;
+      if (!loaded) await load();
+      const aa = (x) => String(x.albumArtist || x.artist || '').toLowerCase();
+      const list = t.stream ? [] : tracks.filter((x) => x.album === t.album && aa(x) === aa(t)).sort((a, b) => (a.disc || 1) - (b.disc || 1) || (a.track || 0) - (b.track || 0));
+      return { album: t.album, artist: t.albumArtist || t.artist || '', year: t.year || 0, local: !t.stream, secs: list.reduce((a, x) => a + (x.duration || 0), 0),
+        tracks: list.map((x) => ({ n: x.track || 0, disc: x.disc || 1, title: x.title || 'Untitled', artist: x.artist || '', duration: x.duration || 0, now: x.path === t.path })) };
+    },
+    // Listening along (the Discord bot's Together): jump to a time, play or pause, and what's on.
+    seekSec(t) { asHost(() => seekTo(Number(t) || 0)); },
+    // Exactly where it is (listening together: the host sends this): { t, playing, rate, d }.
+    hostPos() { return { slider: { mode: sliderMode, on: $('lp-speed-on').checked, v: Number($('lp-speed').value) }, t: audio.currentTime || 0, playing: !!current && !audio.paused, rate: audio.playbackRate || 1, d: Number.isFinite(audio.duration) ? audio.duration : 0, ready: audio.readyState >= 3 }; },
+    // A little faster or slower for a moment (k: +0.04 = 4 % faster, ms long; the pitch kept), to catch up
+    // or let the host catch up without a jump. Then back to your own speed.
+    nudge(k, ms) {
+      clearTimeout(nudgeTimer);
+      const back = () => { const was = nudgeTimer || nudgeK; nudgeTimer = 0; nudgeK = 0; if (was) setRate(audio, (elRate.get(audio) || [speedRate()])[0]); };
+      if (!k || !current || audio.paused) { back(); return; }
+      nudgeK = k;
+      const base = (elRate.get(audio) || [1])[0] * stretchRate();
+      audio.preservesPitch = true;
+      audio.playbackRate = base * (1 + Math.max(-0.08, Math.min(0.08, k)));
+      nudgeTimer = setTimeout(back, Math.max(200, Math.min(10000, ms)));
+    },
+    get nudging() { return nudgeTimer ? nudgeK : 0; },
+    // Listening together, as the host: held at the new song's start while the listeners load it (it
+    // doesn't start, even once loaded), then on for everyone.
+    hold(on, n = 0) {
+      holdOn = !!on;
+      clearInterval(holdTimer);
+      // Every player element, not just the one playing now: a new song can start on the other one (the
+      // next song loaded ahead), and the player may press play again itself once it's loaded.
+      const still = () => { for (const m of mediaEls) if (!m.paused) m.pause(); };
+      if (holdOn) {
+        still();
+        holdTimer = setInterval(still, 120);
+        toast(`⏳ Waiting for ${n === 1 ? 'your listener' : `your ${n || ''} listeners`.replace('  ', ' ')} to load it…`);
+      } else if (current && audio.paused) audio.play().catch(() => {});
+    },
+    // Jumps (yours, or any), to whoever wants to know (listening together: the host tells its listeners).
+    onSeeked(fn) { onMedia('seeked', fn); },
+    lockAlong(name) {
+      const was = along;
+      along = String(name || '');
+      // Speed / Stretch is the host's while you listen along (held); yours comes back when you leave.
+      const on = $('lp-speed-on'), sl = $('lp-speed');
+      if (along && !was) { alongOwn = { on: on.checked, v: Number(sl.value), mode: sliderMode }; on.disabled = true; }
+      if (!along && was) {
+        alongQ = null;
+        on.disabled = false;
+        if (alongOwn) { sliderMode = alongOwn.mode; on.checked = alongOwn.on; sl.value = String(alongOwn.v); alongOwn = null; applySpeed(); }
+        paintUpNext();
+      }
+    },
+    // The host's Speed / Stretch slider: { mode: speed | stretch, on, v (−50 … 300: % from 100) }.
+    get slider() { return { mode: sliderMode, on: $('lp-speed-on').checked, v: Number($('lp-speed').value) }; },
+    setSlider(o) {
+      if (!along || !o) return;
+      const mode = o.mode === 'stretch' ? 'stretch' : 'speed', on = !!o.on, v = Math.max(-50, Math.min(300, Number(o.v) || 0));
+      if (sliderMode === mode && $('lp-speed-on').checked === on && Number($('lp-speed').value) === v) return;
+      sliderMode = mode; $('lp-speed-on').checked = on; $('lp-speed').value = String(v);
+      clearTimeout(nudgeTimer); nudgeTimer = 0; nudgeK = 0;
+      applySpeed();
+      $('lp-speed').disabled = true;
+    },
+    // The host's queue, to show as yours while you listen along: [{ title, artist, album, duration }].
+    setAlongQueue(list) { alongQ = along && Array.isArray(list) ? list.slice(0, 200) : null; paintUpNext(); },
+    get alongWith() { return along; },
+    setPlaying(on) { if (!current) return; if (on && audio.paused) audio.play().catch(() => {}); else if (!on && !audio.paused) audio.pause(); },
+    /** The song's music video, for the Video section to show while the song plays here (video-player.js
+     *  follows it): your own video of it, or YouTube's. null: none. The sound stays here; the picture
+     *  follows the song (YouTube's lined up part by part with your file, as under the cover). */
+    musicVideoLink() {
+      if (!current || current.stream) return null;
+      const own = videoFor(current), mine = !!(yt && yt.forPath === vKey(current) && yt.file);
+      const file = own ? own.path : mine ? yt.file : null;
+      if (!file) return null;
+      const key = `${vKey(current)}|${file}`, t = current;
+      const mapped = mine && file === yt.file && curSrc !== yt.file;
+      return {
+        key, file, url: fileUrl(file),
+        title: [t.artist, t.title].filter(Boolean).join(' – ') || file.split(/[\\/]/).pop(),
+        from: own ? 'Your video' : `YouTube${yt && yt.channel ? ` · ${yt.channel}` : ''}`,
+        alive: () => current === t,
+        get duration() { return audio.duration || t.duration || 0; },
+        get paused() { return audio.paused; },
+        get rate() { return audio.playbackRate || 1; },
+        // where the song is (as heard), and the video's time for it ({ hold }: the video has no part for this)
+        heard: () => Math.max(0, audio.currentTime - fxDelay()),
+        videoTime: (h) => (mapped && yt && yt.map && yt.map.ok && window.AvAlign ? window.AvAlign.videoTime(yt.map, h) : h),
+        toggle: () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); },
+        seek: (x) => { try { audio.currentTime = Math.max(0, Math.min(x, (audio.duration || x) - 0.2)); } catch { /* not ready */ } },
+        get volume() { return Number($('lp-vol').value) / 100; },
+        set volume(v) { $('lp-vol').value = String(Math.round(Math.max(0, Math.min(1, v)) * 100)); $('lp-vol').dispatchEvent(new Event('input')); },
+      };
+    },
+    get isPlaying() { return !!current && !audio.paused; },
+    // What's up next (n songs): { title, artist, album }.
+    upNext(n = 10) { return queue.slice(qi + 1, qi + 1 + n).map((t) => ({ title: t.title || (t.path && !t.stream ? t.path.split(/[\\/]/).pop() : 'Untitled'), artist: t.artist || '', album: t.album || '', duration: Math.round(t.duration || 0) })); },
+    get upNextCount() { return Math.max(0, queue.length - qi - 1); },
     queueItems(items, next, label = '') { queueSongs((items || []).filter((x) => x && x.url).map((x) => (preferLocal && ownCopy(x)) || ({ ...x, stream: true, playable: true })), next, label); },
     /** Your playlists: [{ id, name }]. */
     get playlistList() { return playlists.map((p) => ({ id: p.id, name: p.name })); },
@@ -4627,7 +4951,9 @@
     /** Your playlists again (changed by main.js, e.g. after recycling copies). */
     async reloadPlaylists() { try { playlists = await window.api.plGet(); } catch { /* as they were */ } renderSide(); if (view.kind === 'playlist') render(); },
     /** Plays one of your playlists (id), shuffled or from the top. → false if it has nothing to play. */
-    async playPlaylist(id, { shuffle: mix = false } = {}) {
+    // (shuffled: { shuffle: true }, or just true: the Discord bot asks that way)
+    async playPlaylist(id, o = {}) {
+      const mix = o === true || !!(o && o.shuffle);
       if (!loaded) await load();
       const pl = playlists.find((p) => p.id === id);
       if (!pl || !pl.items.length) return false;
@@ -4667,7 +4993,6 @@
       setTimeout(settle, 150);
     },
     /** Is something playing (not paused)? */
-    get isPlaying() { return !!current && !audio.paused; },
     /** Opens one of your playlists in Player mode. */
     async openPlaylist(id) { if (!loaded) await load(); if (mode !== 'player') setMode('player'); view = { kind: 'playlist', id, artist: null }; if (window.Sources && window.Sources.get() !== 'local') window.Sources.set('local'); render(); navView(); },
     /** Your library for Nabbit Home: { tracks, playlists } (loaded first if Player mode hasn't yet). */
@@ -4716,6 +5041,7 @@
     queueTracks(list, next) { queueSongs((list || []).filter((t) => t && t.playable), next); },
     /** Plays your own songs (library objects): list as the queue, from list[i]. */
     playTracks(list, i = 0) {
+      if (held()) return;
       list = (list || []).filter((t) => t && t.playable).map((t) => (t.stream && preferLocal && ownCopy(t)) || t);
       if (!list.length) return;
       base = list.slice();
@@ -4834,7 +5160,6 @@
     /** The playing song's genre (its tag: your files; '' when it hasn't one). */
     get genre() { return current && current.genre ? String(current.genre) : ''; },
     get songId() { return current ? String((current.stream ? current.url : current.path) || '') : ''; },
-    get isPlaying() { return !!current && !audio.paused; },
     /** What's playing, for plug-ins: { title, artist, album, duration, position, playing, source } or null. */
     get nowInfo() { return current ? { url: current.stream ? current.url || '' : '', title: current.title || '', artist: current.artist || '', album: current.album || '', duration: Number(audio.duration) || current.duration || 0, position: audio.currentTime || 0, playing: !audio.paused, source: !current.stream ? 'local' : /^nabbit-server:/.test(current.url || '') ? 'server' : /soundcloud\.com/i.test(current.url || '') ? 'soundcloud' : /open\.spotify\.com/i.test(current.url || '') ? 'spotify' : 'youtube' } : null; },
     /** When a media key (or Windows' media controls) was last used (performance.now()). */

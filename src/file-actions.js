@@ -16,6 +16,8 @@
   async function play(paths, how) {
     paths = paths.filter(playable);
     if (!paths.length || !P()) return;
+    // (a video: the Video section plays it)
+    if (how === 'now' && kindOf(paths[0]) === 'video' && window.VideoPlayer) { window.VideoPlayer.open(paths[0]); return; }
     if (how === 'now') { await P().playFiles(paths, 0); return; }
     if (how === 'next' || how === 'queue') { if (!(await P().queueFiles(paths, how === 'next'))) P().toast('Nabbit can\'t play that file.'); return; }
     if (how === 'playlist') playlistMenu(paths);

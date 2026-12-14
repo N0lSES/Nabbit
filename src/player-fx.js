@@ -343,6 +343,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   let routed = null;
   function route() {
     if (!ctx) return;
+    vidRoute();
     const on = chainOn();
     if (on === routed) return;
     routed = on;
@@ -358,11 +359,67 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   // The settings, to the worklet.
   function tell() {
     if (limNode) limNode.port.postMessage({ limit: fx.limit });
+    vidTell();
     if (!node) return;
-    node.port.postMessage({ fx: { order: fx.order, on: fx.on, stereo: fx.stereo, eq: fx.eq }, vst: host.state === 'on' && loaded.size > 0 && fx.on.vst });
+    node.port.postMessage({ fx: { order: fx.order, on: fx.on, stereo: fx.stereo, eq: fx.eq }, vst: vstLive() && !vstOwner });
   }
   // The play bar's volume (player-mode.js calls this): true when it's applied here, after the effects.
   window.PlayerFx = {
+    // A video element's sound through the effects: → { on(bool), volume(0 … 1), get on, summary() },
+    // or null when Web Audio can't start. The element's own volume is left at 1 (its volume is here).
+    async video(el) {
+      if (vids.has(el)) return vids.get(el).api;
+      await ensureAudio();
+      if (!ctx) return null;
+      if (vids.has(el)) return vids.get(el).api;
+      const opts = { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' };
+      const v = { src: ctx.createMediaElementSource(el), node: new AudioWorkletNode(ctx, 'nabbit-fx', opts), lim: new AudioWorkletNode(ctx, 'nabbit-limit', opts), out: ctx.createGain(), on: false, routedAs: null, el, fns: new Set(), pdelay: 0 };
+      v.out.connect(ctx.destination);
+      v.notify = () => { for (const f of v.fns) { try { f(); } catch { /* theirs */ } } };
+      v.node.port.onmessage = (e) => {
+        const m = e.data;
+        if (m.stats) {
+          if (vstOwner !== v) return;
+          Object.assign(stats, m.stats);
+          // (the plugins' delay grew: the picture can wait for it)
+          if (Math.abs((m.stats.delay || 0) - v.pdelay) > 0.005) { v.pdelay = m.stats.delay || 0; v.notify(); }
+          return;
+        }
+        toHost(m, v.node);
+      };
+      v.api = {
+        on(b) { v.on = !!b; vidRoute(); sync(); v.notify(); },
+        get isOn() { return v.on; },
+        volume(g) { v.out.gain.setTargetAtTime(Math.max(0, Math.min(1, g)), ctx.currentTime, 0.015); }, // (as the element's own volume would)
+        summary: vidSummary,
+        // How late the effects make the sound (s), for the picture to wait for it: the Mastering preset
+        // (2048 samples) and the plugins, when this video has them, or will once it plays (the music
+        // isn't playing).
+        delay() {
+          if (!v.on) return 0;
+          let d = fx.on.master ? 2048 / ctx.sampleRate : 0;
+          if (vstLive() && (vstOwner === v || (!vstOwner && !playingNow()))) d += v.pdelay || (6 * BLOCK) / ctx.sampleRate;
+          return d;
+        },
+        /** fn() when delay() or the summary may have changed. → a function that stops it. */
+        onChange(fn) { v.fns.add(fn); return () => v.fns.delete(fn); },
+      };
+      vids.set(el, v);
+      for (const ev of ['play', 'playing', 'pause', 'ended']) el.addEventListener(ev, sync);
+      vidTell();
+      vidRoute();
+      sync();
+      return v.api;
+    },
+    /** The effects panel, opened by something else (the video player's settings): beside anchor; onClose after. */
+    openPanel(anchor, onClose = null) {
+      panelAnchor = anchor || null;
+      onPanelClose = onClose;
+      // (in full screen only what's inside the full-screen element shows)
+      const host = document.fullscreenElement || document.body;
+      if (pop.parentNode !== host) host.append(pop);
+      toggle(true);
+    },
     /** The effects as they are (for a playlist to keep: its own). */
     snapshot: () => pick(fx),
     /** A playlist's effects on (onEdit(snapshot): changed meanwhile), or yours back (null). */
@@ -603,7 +660,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       let d = ctx.baseLatency || 0;
       const on = (k) => fx.on[k];
       if (on('master')) d += 2048 / ctx.sampleRate;
-      if (on('vst') && host.state === 'on' && loaded.size && pluginsOn().length) d += stats.delay || (6 * BLOCK) / ctx.sampleRate;
+      if (on('vst') && vstLive() && !vstOwner) d += stats.delay || (6 * BLOCK) / ctx.sampleRate;
       return d;
     },
   };
@@ -614,9 +671,82 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   // The clock only runs while something plays.
   function sync() {
     if (!ctx) return;
-    if (playingNow() && ctx.state === 'suspended') ctx.resume().catch(() => {});
-    else if (!playingNow() && ctx.state === 'running') ctx.suspend().catch(() => {});
+    const live = playingNow() || vidPlaying();
+    pickOwner();
+    if (live && ctx.state === 'suspended') ctx.resume().catch(() => {});
+    else if (!live && ctx.state === 'running') ctx.suspend().catch(() => {});
   }
+
+  // ---------- The video player's sound (video-player.js) ----------
+  // Through the same effects, with the same settings, in a chain of its own (its own volume, and the
+  // music's meters and visualizers left to the music): video → the chain (when an effect is on) → the
+  // limiter (when on) → its volume → speakers. VST3 plugins stay with the music (they're one program,
+  // fed by one chain). Once a video element goes through Web Audio it always does (that can't be undone),
+  // so with the effects off it goes straight to its volume.
+  const vids = new Map(); // element → { src, node, lim, out, on, routedAs }
+  // (any video going through here counts, effects on or off: its sound needs the audio clock running)
+  const vidPlaying = () => { for (const m of vids.keys()) if (!m.paused && !m.ended) return true; return false; };
+  // The VST3 plugins are one program fed by one chain at a time: the music's, or a video's while it plays
+  // and the music doesn't (vstOwner: that video, or null for the music). On a change their leftover
+  // sound (a reverb's tail…) is flushed out with a second of silence, so none of it carries across.
+  let vstOwner = null, flushSeq = 0;
+  const vstLive = () => host.state === 'on' && loaded.size > 0 && fx.on.vst && pluginsOn().length > 0;
+  const sentBy = new Map(); // a block's number → the chain it came from (the answer goes back there)
+  function pickOwner() {
+    let o = null;
+    if (!playingNow()) for (const [m, v] of vids) if (v.on && !m.paused && !m.ended) { o = v; break; }
+    if (o === vstOwner) return;
+    vstOwner = o;
+    sentBy.clear();
+    if (vstLive()) {
+      for (let i = 0; i < Math.ceil((ctx ? ctx.sampleRate : 48000) / BLOCK); i++) {
+        const buf = new ArrayBuffer(8 + 8 * BLOCK), dv = new DataView(buf);
+        dv.setUint32(0, 0xF0000000 + (flushSeq++ % 0x0FFFFFFF), true); dv.setUint32(4, BLOCK, true);
+        window.api.vstAudio(new Uint8Array(buf));
+      }
+    }
+    tell();
+    route();
+    for (const v of vids.values()) v.notify();
+  }
+  // A block from a chain to the plugins (only from the chain that has them).
+  function toHost(m, from) {
+    if (m.seq == null || host.state !== 'on') return;
+    if ((from === node ? null : [...vids.values()].find((v) => v.node === from)) !== vstOwner) return;
+    if (sentBy.size > 4096) sentBy.clear();
+    sentBy.set(m.seq, from);
+    const n = m.L.length;
+    const buf = new ArrayBuffer(8 + 8 * n);
+    const dv = new DataView(buf);
+    dv.setUint32(0, m.seq, true); dv.setUint32(4, n, true);
+    new Float32Array(buf, 8, n).set(m.L);
+    new Float32Array(buf, 8 + 4 * n, n).set(m.R);
+    window.api.vstAudio(new Uint8Array(buf));
+  }
+  function vidTell() {
+    for (const v of vids.values()) {
+      v.lim.port.postMessage({ limit: fx.limit });
+      v.node.port.postMessage({ fx: { order: fx.order, on: fx.on, stereo: fx.stereo, eq: fx.eq }, vst: vstLive() && vstOwner === v });
+    }
+  }
+  function vidRoute() {
+    for (const v of vids.values()) {
+      const chain = ['stereo', 'eq', 'master'].some((k) => fx.on[k]) || (fx.on.vst && pluginsOn().length > 0 && vstOwner === v);
+      const way = !v.on ? 'none' : `${chain ? 'c' : ''}${fx.limit.on ? 'l' : ''}`;
+      if (way === v.routedAs) continue;
+      v.routedAs = way;
+      for (const n of [v.src, v.node, v.lim]) { try { n.disconnect(); } catch { /* not connected */ } }
+      let at = v.src;
+      if (way.includes('c')) { at.connect(v.node); at = v.node; }
+      if (way.includes('l')) { at.connect(v.lim); at = v.lim; }
+      at.connect(v.out);
+    }
+  }
+  // (what the video panel's "Sound effects" row shows)
+  const vidSummary = () => {
+    const names = [...fx.order.filter((k) => fx.on[k] && (k !== 'vst' || pluginsOn().length)).map((k) => NAMES[k]), ...(fx.limit.on ? ['Output limiter'] : [])];
+    return names.length ? names.join(' → ') : 'none turned on';
+  };
   for (const m of mediaEls) for (const ev of ['play', 'playing', 'pause', 'ended']) m.addEventListener(ev, () => { if (m === media) sync(); });
   // Set up straight away (suspended until something plays): the volume meter and oscilloscope need it,
   // and your files then play through the stream server from the first song.
@@ -930,15 +1060,8 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   let procAt = 0, procOrder = 0; // the host's last report (time) and how many plugins it's running
   function onWorklet(e) {
     const m = e.data;
-    if (m.stats) { Object.assign(stats, m.stats); return; }
-    if (m.seq == null || host.state !== 'on') return;
-    const n = m.L.length;
-    const buf = new ArrayBuffer(8 + 8 * n);
-    const dv = new DataView(buf);
-    dv.setUint32(0, m.seq, true); dv.setUint32(4, n, true);
-    new Float32Array(buf, 8, n).set(m.L);
-    new Float32Array(buf, 8 + 4 * n, n).set(m.R);
-    window.api.vstAudio(new Uint8Array(buf));
+    if (m.stats) { if (!vstOwner) Object.assign(stats, m.stats); return; }
+    toHost(m, node);
   }
   if (window.api.onVstAudio) {
     window.api.onVstAudio((u8) => {
@@ -948,7 +1071,11 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       const dv = new DataView(ab);
       const seq = dv.getUint32(0, true), n = dv.getUint32(4, true);
       if (ab.byteLength < 8 + 8 * n) return;
-      node.port.postMessage({ back: true, seq, L: new Float32Array(ab.slice(8, 8 + 4 * n)), R: new Float32Array(ab.slice(8 + 4 * n, 8 + 8 * n)) });
+      // (to the chain that sent it; the silence that flushed the plugins goes nowhere)
+      const to = sentBy.get(seq);
+      if (!to) return;
+      sentBy.delete(seq);
+      to.port.postMessage({ back: true, seq, L: new Float32Array(ab.slice(8, 8 + 4 * n)), R: new Float32Array(ab.slice(8 + 4 * n, 8 + 8 * n)) });
     });
     window.api.onVstEvent((m) => {
       if (m.ev === 'proc') {
@@ -978,6 +1105,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     host = { state: 'on', error: '' };
     for (const p of fx.plugins) await loadPlugin(p);
     sendOrder();
+    for (const v of vids.values()) v.notify();
     paintIfOpen();
   }
   async function loadPlugin(p) {
@@ -993,7 +1121,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   }
   // Settings are saved from the plugin when its window closes, and every half minute while it plays.
   setInterval(async () => {
-    if (host.state !== 'on' || media.paused) return;
+    if (host.state !== 'on' || (media.paused && !vidPlaying())) return;
     for (const p of fx.plugins) {
       if (!loaded.has(p.id)) continue;
       const r = await window.api.vstState(p.id).catch(() => null);
@@ -1010,6 +1138,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     btn.classList.toggle('on', anyOn());
     btn.title = anyOn() ? `Effects: ${[...fx.order.filter((k) => fx.on[k] && (k !== 'vst' || pluginsOn().length)).map((k) => NAMES[k]), ...(fx.limit.on ? ['Output limiter'] : [])].join(' → ')}` : 'Effects';
     save();
+    for (const v of vids.values()) v.notify();
   }
 
   // ---------- Panel ----------
@@ -1290,8 +1419,9 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     grBar.style.width = `${Math.min(100, (-grHold / 12) * 100)}%`;
   }
   const paintIfOpen = () => { if (!pop.classList.contains('hidden')) paint(); };
+  let panelAnchor = null;
   function place() {
-    const r = btn.getBoundingClientRect();
+    const r = (panelAnchor && panelAnchor.isConnected ? panelAnchor : btn).getBoundingClientRect();
     pop.style.right = `${Math.max(8, window.innerWidth - r.right - 60)}px`;
     pop.style.bottom = `${window.innerHeight - r.top + 10}px`;
   }
@@ -1299,11 +1429,14 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     if (open) { paint(); place(); }
     pop.classList.toggle('hidden', !open);
     btn.setAttribute('aria-expanded', String(open));
+    if (!open) { panelAnchor = null; if (pop.parentNode !== document.body) document.body.append(pop); }
+    if (!open && onPanelClose) { const f = onPanelClose; onPanelClose = null; f(); }
   }
+  let onPanelClose = null;
   btn.setAttribute('aria-haspopup', 'dialog');
   btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
   // A dropdown's list (selects.js draws it on top of the page, outside this panel) counts as inside.
-  document.addEventListener('mousedown', (e) => { if (!pop.classList.contains('hidden') && !pop.contains(e.target) && !btn.contains(e.target) && !(e.target.closest && e.target.closest('.dd-pop, .pk-pop'))) toggle(false); });
+  document.addEventListener('mousedown', (e) => { if (!pop.classList.contains('hidden') && !pop.contains(e.target) && !btn.contains(e.target) && !(panelAnchor && panelAnchor.contains(e.target)) && !(e.target.closest && e.target.closest('.dd-pop, .pk-pop'))) toggle(false); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.classList.contains('hidden')) toggle(false); });
   window.addEventListener('resize', () => { if (!pop.classList.contains('hidden')) place(); });
   btn.classList.toggle('on', anyOn());

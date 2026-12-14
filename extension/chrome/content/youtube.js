@@ -41,7 +41,24 @@
     music.setAttribute('aria-label', music.title);
     music.innerHTML = '<span class="nabbit-label">\u266A</span>';
     music.addEventListener('click', () => { const url = videoUrl(); if (url) nabbitMenu(box, { url, mode: 'music', title: pageTitle() }); });
-    box.append(main, music);
+    // Watch later: downloaded into the app's Video section, to watch there.
+    const later = document.createElement('button');
+    later.type = 'button';
+    later.className = 'nabbit-music nabbit-later';
+    later.dataset.title = later.title = 'Watch later in Nabbit';
+    later.setAttribute('aria-label', later.title);
+    later.innerHTML = '<span class="nabbit-label">\u23F1</span>';
+    later.addEventListener('click', async () => {
+      const url = videoUrl();
+      if (!url) return;
+      later.dataset.state = '';
+      let r = null;
+      try { r = await browser.runtime.sendMessage({ type: 'later', url, title: pageTitle() }); } catch (e) { r = { ok: false, error: e.message }; }
+      later.dataset.state = r && r.ok ? 'ok' : 'err';
+      later.title = r && r.ok ? 'Saved for later in Nabbit' : (r && r.error) || 'Couldn’t send';
+      setTimeout(() => { later.dataset.state = ''; later.title = 'Watch later in Nabbit'; }, 4000);
+    });
+    box.append(main, music, later);
     return box;
   }
 

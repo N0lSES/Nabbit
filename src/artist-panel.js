@@ -95,8 +95,10 @@
       const open = h('button', { type: 'button', className: 'link-btn', textContent: 'Show them' });
       open.onclick = () => { close(); window.Player.openView({ kind: 'all', artist: mine[0].albumArtist || nm }); };
       const node = sec('In your library', h('p', { className: 'apn-mine', textContent: `${mine.length} song${mine.length === 1 ? '' : 's'}${albums.length ? ` from ${albums.length} album${albums.length === 1 ? '' : 's'}` : ''}` }), h('div', { className: 'apn-acts' }, play, open));
-      const gigsSec = gigs.closest('.apn-sec');
-      gigsSec.after(node);
+      // (after their top songs, else right under who they are: this used to go after a Concerts section
+      // that's gone, so it threw and never showed)
+      const songs = body.querySelector('.apn-songs');
+      (songs ? songs.closest('.apn-sec') : hero).after(node);
     }).catch(() => {});
     // ----- Similar -----
     if (a.similar && a.similar.length) {

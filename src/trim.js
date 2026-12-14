@@ -33,7 +33,8 @@
   const onKeyframe = (t) => st.kfs.some((k) => Math.abs(k - t) < 0.5 / fps());
 
   // ---------- Opening a file ----------
-  async function open(file) {
+  // (range: [from, to] seconds, as the one part to keep: the Video section's A-B loop)
+  async function open(file, range) {
     if (!file) return;
     const seq = ++st.loadSeq;
     st.file = file; st.info = null; st.kfs = []; st.peaks = null; st.segs = []; st.sel = 0; st.previewing = false;
@@ -47,6 +48,7 @@
       if (seq !== st.loadSeq) return;
       st.info = info;
       st.segs = info.duration ? [[0, info.duration]] : [];
+      if (info.duration && Array.isArray(range) && range[1] > range[0]) st.segs = [[Math.max(0, range[0]), Math.min(info.duration, range[1])]];
       st.tracks = new Set(info.tracks.filter((t) => t.on).map((t) => t.index));
       $('tm-info').textContent = describe(info);
       renderTracks();

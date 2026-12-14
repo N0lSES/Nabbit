@@ -17,8 +17,15 @@ const DEFAULTS = {
   sb: false, sbMode: 'remove', sbSet: 'default', sbCats: ['sponsor', 'selfpromo', 'interaction'],
   delay: false, delayBatchOnly: true, delayMin: 10, delayMax: 20, delayReq: 1,
   clipboard: 'suggest', // a link copied elsewhere: offered in the Video Downloader (off | suggest | paste)
+  subs: false, subsLangs: 'en', subsAuto: true, // the video's subtitles put in the file (and YouTube's own captions when it has none)
 };
 
+// Subtitle languages as typed ("en, es", "all"): yt-dlp's --sub-langs ("en.*,es.*", "all").
+function langs(v) {
+  const a = String(v == null ? 'en' : v).toLowerCase().split(/[\s,;]+/).map((x) => x.replace(/[^a-z-]/g, '')).filter(Boolean);
+  return a.includes('all') ? 'all' : [...new Set(a)].slice(0, 8).join(', ') || 'en';
+}
+const subLangsArg = (l) => (l === 'all' ? 'all,-live_chat' : l.split(', ').map((x) => `${x}.*`).join(','));
 const int = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 
 // What's saved in settings.json (videoDl), cleaned.
@@ -35,6 +42,7 @@ function normalize(s = {}) {
     delay: o.delay === true, delayBatchOnly: o.delayBatchOnly !== false,
     delayMin, delayMax: Math.max(delayMin, int(o.delayMax, 1, 3600, DEFAULTS.delayMax)), delayReq: int(o.delayReq, 0, 60, DEFAULTS.delayReq),
     clipboard: ['off', 'suggest', 'paste'].includes(o.clipboard) ? o.clipboard : 'suggest',
+    subs: o.subs === true, subsLangs: langs(o.subsLangs), subsAuto: o.subsAuto !== false,
   };
 }
 
@@ -49,6 +57,12 @@ function args(settings, { batch = false } = {}) {
   }
   // Marked segments are chapters: they need chapters in the file.
   if (o.chapters || (o.sb && o.sbMode === 'mark')) out.push('--embed-chapters');
+  // Subtitles: the ones the video has, in your languages (YouTube's automatic captions when it has none
+  // of them), put into the file; ones that don't fit its container are left beside it.
+  if (o.subs) {
+    out.push('--write-subs', '--sub-langs', subLangsArg(o.subsLangs), '--embed-subs', '--convert-subs', 'srt');
+    if (o.subsAuto) out.push('--write-auto-subs');
+  }
   if (o.delay && (batch || !o.delayBatchOnly)) {
     out.push('--sleep-interval', String(o.delayMin), '--max-sleep-interval', String(o.delayMax));
     if (o.delayReq > 0) out.push('--sleep-requests', String(o.delayReq));
@@ -59,4 +73,4 @@ function args(settings, { batch = false } = {}) {
 // A YouTube link to a video that's also in a playlist ("watch?v=…&list=…").
 const videoInPlaylist = (url) => /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/watch\?|youtu\.be\/)/i.test(String(url)) && /[?&]list=[\w-]+/.test(String(url)) && /(?:[?&]v=|youtu\.be\/)[\w-]{6,}/.test(String(url));
 
-module.exports = { SB_CATS, SB_MARK_ONLY, DEFAULTS, normalize, args, videoInPlaylist };
+module.exports = { SB_CATS, SB_MARK_ONLY, DEFAULTS, normalize, args, videoInPlaylist, langs };

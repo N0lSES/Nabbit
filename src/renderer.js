@@ -977,7 +977,9 @@ function updateSelection() {
     tech.bitrate = bo && !bo.keep ? (bo.ext === 'mp3' ? '320 kbps' : `Lossless${bo.bits ? ` · ${bo.bits}-bit` : ''}`) : lossless ? `Lossless · ${Number($('dl-abits').value) || 16}-bit`
       : audioConverting() ? (kbpsValue('dl-abr') ? `${kbpsValue('dl-abr')} kbps` : null) : Formats.formatKbps(a.kbps);
   } else if (!v && a && audioConverting()) {
-    const lossless = Formats.LOSSLESS.includes(Formats.parseChoice($('dl-afmt').value).ext);
+    const c = Formats.parseChoice($('dl-afmt').value);
+    const lossless = Formats.LOSSLESS.includes(c.ext);
+    const bo = c.kind === 'best' ? Formats.bestOutcome(a, c.ext) : null; // (was the branch above's: not defined here)
     tech.bitrate = bo && !bo.keep ? `Lossless${bo.bits ? ` · ${bo.bits}-bit` : ''}` : lossless ? `Lossless · ${Number($('dl-abits').value) || 16}-bit` : Formats.formatKbps(kbpsValue('dl-abr'));
   }
   dotLine($('dl-tech'), [tech.resolution, tech.fps, tech.bitrate]);
@@ -1193,6 +1195,8 @@ document.addEventListener('nabbit-now', (e) => { nowFile = e.detail || { path: n
 // getPaths() → the list's files (playable ones only are kept); i: this one. num: shown until hovered.
 function filePlayButton(getPaths, path, { num = null, label = null } = {}) {
   const b = playButton(async () => {
+    // (a video: the Video section plays it)
+    if (window.VideoPlayer && /\.(mp4|m4v|mkv|webm|mov|avi|wmv|flv|ts|m2ts|mts|mpg|mpeg|ogv|3gp|vob|divx|f4v|asf)$/i.test(path)) { window.VideoPlayer.open(path); return; }
     if (window.Player && samePath(window.Player.nowPath, path)) { document.getElementById('lp-play').click(); return; }
     const paths = getPaths().filter(canPlayFile);
     let i = paths.findIndex((p) => samePath(p, path));

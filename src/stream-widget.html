@@ -26,7 +26,7 @@
   const q = new URLSearchParams(location.search);
   const S = Math.max(2, Math.min(10, Number(q.get('size')) || 5));
   const showSong = q.get('song') !== '0', showPet = q.get('pet') !== '0';
-  const W = 48, PW = 14, PS = Math.max(2, Math.round(S * 0.9));
+  const W = 48, PW = 20, PS = Math.max(2, Math.round(S * 0.9));
   const cv = document.getElementById('c');
   const petW = showPet ? PW * PS + 6 : 0;
   cv.width = W * S + petW; cv.height = W * S;
@@ -93,9 +93,10 @@
       const pi = img(pet[fr]);
       if (pi && pi.complete && pi.naturalWidth) {
         g.save();
+        const pn = (pet.size || 14) * PS; // (a hand-drawn one: 20 × 20)
         g.translate(PW * PS / 2, cv.height - 2 * S - (up + air) * PS / 3);
         if (pet.faces === -1) g.scale(-1, 1); // looks at him (he's to its right)
-        g.drawImage(pi, -PW * PS / 2, -PW * PS, PW * PS, PW * PS);
+        g.drawImage(pi, -pn / 2, -pn, pn, pn);
         g.restore();
       }
     }

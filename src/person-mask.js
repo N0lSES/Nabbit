@@ -48,7 +48,8 @@
     },
     /**
      * One frame of `video` → { mask: Uint8Array (0–255, how sure it's a person), w, h, cover (0–1 of
-     * the frame that's surely a person) } or null.
+     * the frame that's surely a person), peak (0–1: how sure it is of its surest part), inside (0–1:
+     * how sure, on average, of what passed `sure`) } or null.
      */
     segment(video, sure = 0.45) {
       if (!seg || !video || video.readyState < 2 || !video.videoWidth) return null;
@@ -60,10 +61,13 @@
         const m = res.confidenceMasks && res.confidenceMasks[0];
         if (!m) return null;
         const f = m.getAsFloat32Array(), n = m.width * m.height;
-        const out = new Uint8Array(n);
-        let on = 0;
-        for (let i = 0; i < n; i++) { const v = f[i]; if (v >= sure) on++; out[i] = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255) | 0; }
-        return { mask: out, w: m.width, h: m.height, cover: n ? on / n : 0 };
+        const out = new Uint8Array(n), hist = new Uint32Array(256);
+        let on = 0, sum = 0;
+        for (let i = 0; i < n; i++) { const v = f[i]; const b = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255) | 0; if (v >= sure) { on++; sum += v; } out[i] = b; hist[b]++; }
+        // How sure it is someone's there: its surest pixels (the top 2 %, so one stray pixel doesn't count).
+        let left = Math.max(1, Math.round(n * 0.02)), peak = 0;
+        for (let b = 255; b >= 0; b--) { left -= hist[b]; if (left <= 0) { peak = b / 255; break; } }
+        return { mask: out, w: m.width, h: m.height, cover: n ? on / n : 0, peak, inside: on ? sum / on : 0 };
       } finally { res.close(); }
     },
     stop() {

@@ -65,7 +65,8 @@
       posesKey = N.lookKey;
       out.poses = N.badgePoses();
       const B = window.NabbitBuddy;
-      out.pet = B && B.id ? { id: B.id, ...B.pics(B.id), move: ((window.NABBIT_PETS || []).find((p) => p.id === B.id) || {}).move || 'walk', faces: ((window.NABBIT_PETS || []).find((p) => p.id === B.id) || {}).faces || 0 } : null;
+      const pp = B && B.id ? B.pics(B.id) : null; // (its two frames and size: not every animation)
+      out.pet = pp ? { id: B.id, a: pp.a, b: pp.b, size: pp.size, move: ((window.NABBIT_PETS || []).find((p) => p.id === B.id) || {}).move || 'walk', faces: ((window.NABBIT_PETS || []).find((p) => p.id === B.id) || {}).faces || 0 } : null;
     }
     if (st.beat && st.beat.period > 0) out.beat = { at: t - (st.beat.n + st.beat.ph) * st.beat.period, period: st.beat.period };
     else if (st.kind === 'dance') out.beat = { at: t, period: 60000 / (st.bpm || 110) };

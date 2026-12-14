@@ -106,6 +106,9 @@ function albumArtistOf(tracks, folder, roots = []) {
 // Tracks → albums: [{ key, album, artist, year, tracks, duration, codec }], sorted by artist, year,
 // album; tracks by disc, number, title. Songs group by album name within their album folder (so a
 // song "feat." someone else stays with its album); files without an album tag group by their folder.
+// (one collator for every sort: localeCompare with options builds a new one each call, which was most
+// of the time it took to show a big library)
+const SORT = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 function groupAlbums(tracks, roots = []) {
   const by = new Map();
   for (const t of tracks) {
@@ -116,7 +119,7 @@ function groupAlbums(tracks, roots = []) {
     g.tracks.push(t);
     if (t.year && (!g.year || t.year < g.year)) g.year = t.year;
   }
-  const cmp = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  const cmp = SORT.compare;
   const albums = [...by.values()];
   for (const g of albums) {
     g.tracks.sort((a, b) => (a.disc - b.disc) || ((a.track || 999) - (b.track || 999)) || cmp(a.title, b.title));
@@ -134,7 +137,7 @@ function groupAlbums(tracks, roots = []) {
 // list them), tracks by file name. The header is the album's name (else the folder's); `path` is the
 // folder's path under its library folder.
 function groupFolders(tracks, roots = []) {
-  const cmp = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  const cmp = SORT.compare;
   const by = new Map();
   for (const t of tracks) {
     const folder = String(t.path).replace(/[\\/][^\\/]*$/, '');

@@ -2,6 +2,7 @@
 const MENU = [
   { id: 'nabbit-video', title: 'Open in Video Downloader', mode: 'video' },
   { id: 'nabbit-music', title: 'Open in Music Downloader', mode: 'music' },
+  { id: 'nabbit-later', title: 'Watch later in Nabbit', mode: 'later' },
 ];
 
 browser.runtime.onInstalled.addListener(() => {
@@ -18,6 +19,23 @@ function notify(message) {
 }
 
 // Returns { ok } or { error } (for the buttons on YouTube / SoundCloud pages).
+// Watch later: downloaded straight into the app's Video section (no format to pick). → { ok } or { error }
+async function sendLater(url, title, { canAsk = true } = {}) {
+  const fail = (error) => { notify(error); return { ok: false, error: error.length > 40 ? 'Couldn’t send' : error }; };
+  if (!sendable(url)) return fail('Only web links (http or https) can be sent to Nabbit.');
+  if (!(await browser.permissions.contains(ORIGINS)) && !(canAsk && (await browser.permissions.request(ORIGINS)))) {
+    return fail('Nabbit needs permission to reach the app. Click the Nabbit toolbar button and choose Allow.');
+  }
+  try {
+    await nabbitDownload(url, 'later', {}, String(title || '').slice(0, 150));
+    return { ok: true };
+  } catch (e) {
+    if (e.kind === 'unpaired') return fail('Not connected yet. Click the Nabbit toolbar button and choose Connect.');
+    if (e.kind === 'offline') { notify(e.message); return { ok: false, error: 'Nabbit isn’t running' }; }
+    return fail(e.message);
+  }
+}
+
 async function sendTo(url, mode, { canAsk = true } = {}) {
   const fail = (error) => { notify(error); return { ok: false, error: error.length > 40 ? 'Couldn’t send' : error }; };
   if (!sendable(url)) return fail('Only web links (http or https) can be sent to Nabbit.');
@@ -40,7 +58,9 @@ browser.contextMenus.onClicked.addListener((info, tab) => {
   if (!m) return;
   // A link you right-clicked, else the video / audio's own address, else the page.
   const media = sendable(info.srcUrl) ? info.srcUrl : null;
-  sendTo(info.linkUrl || media || info.pageUrl || (tab && tab.url), m.mode);
+  const url = info.linkUrl || media || info.pageUrl || (tab && tab.url);
+  if (m.mode === 'later') sendLater(url, info.linkUrl ? info.linkText || '' : (tab && tab.title) || '');
+  else sendTo(url, m.mode);
 });
 
 browser.commands.onCommand.addListener(async (command, tab) => {
@@ -188,6 +208,8 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   if (msg && msg.type === 'send' && sender.tab && (msg.mode === 'video' || msg.mode === 'music')) {
     return sendTo(String(msg.url || ''), msg.mode, { canAsk: false });
   }
+  // The Watch later button on a YouTube page.
+  if (msg && msg.type === 'later' && sender.tab) return sendLater(String(msg.url || ''), String(msg.title || ''), { canAsk: false });
   // The download menu on those pages: its choices, and starting a download.
   if (msg && sender.tab && (msg.type === 'options' || msg.type === 'download')) {
     return (async () => {

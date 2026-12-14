@@ -24,6 +24,11 @@
     if (!v) return;
     $('vds-prefer').checked = v.preferVideo;
     $('vds-chap').checked = v.chapters;
+    $('vds-subs').checked = v.subs;
+    if (document.activeElement !== $('vds-subs-langs')) $('vds-subs-langs').value = v.subsLangs;
+    $('vds-subs-auto').checked = v.subsAuto;
+    $('vds-subs-more').classList.toggle('vds-off', !v.subs);
+    $('vds-subs-langs').disabled = $('vds-subs-auto').disabled = !v.subs;
     $('vds-clip').value = v.clipboard;
     $('vds-sb').checked = v.sb;
     $('vds-sb-more').classList.toggle('vds-off', !v.sb);
@@ -64,6 +69,9 @@
 
   $('vds-prefer').onchange = (e) => save({ preferVideo: e.target.checked });
   $('vds-chap').onchange = (e) => save({ chapters: e.target.checked });
+  $('vds-subs').onchange = (e) => save({ subs: e.target.checked });
+  $('vds-subs-auto').onchange = (e) => save({ subsAuto: e.target.checked });
+  $('vds-subs-langs').onchange = (e) => save({ subsLangs: e.target.value });
   $('vds-clip').onchange = (e) => save({ clipboard: e.target.value });
   $('vds-sb').onchange = (e) => save({ sb: e.target.checked });
   $('vds-sbmode').onchange = (e) => save({ sbMode: e.target.value });

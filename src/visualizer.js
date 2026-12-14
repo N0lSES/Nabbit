@@ -29,7 +29,8 @@
 //   type 'image' (a picture you choose: its id, '' for none; v.image(id) → the <img>).
 //   v also has: v.setMany({ key: value }), v.redefine({ key: { default, min, max … } }), v.set(key, value) (a parameter changed by the visualizer itself: kept, and the window
 //   shows it), v.setOptions(key, options) (a select's or search's list, once known), v.common (the
-//   shared settings' values), v.note(text) (a line shown over it; '' clears it).
+//   shared settings' values), v.note(text) (a line shown over it; '' clears it), v.readout(key, text)
+//   (type 'readout': a live line in the window, shown not set: a meter, a reading).
 //
 // The sound, a, each frame: time / dt (seconds), playing, sampleRate,
 //   spectrum (Float32Array 0 … 1, 1024 linear bins to half the sample rate), bins(n, fmin?, fmax?) → n
@@ -457,6 +458,13 @@
       },
       setOptions(key, options) { me.redefine({ [key]: { options } }); },
       note(text) { if (view === me) showNote(text); },
+      // A readout parameter's line (shown live in the window while it's open; not kept).
+      readout(key, text) {
+        if (view !== me) return;
+        me.params[key] = String(text || '');
+        const row = rows.get(key);
+        if (row && row._show && panel && cur === d) row._show(me.params[key]);
+      },
       // A picture chosen with an image parameter (its id) → an <img> once loaded, or null.
       image(id) { return loadImage(id); },
     });
@@ -1214,6 +1222,13 @@
       input.id = id0; lab.htmlFor = id0;
       lab.ondblclick = null;
       if (def.hint) row.title = def.hint;
+      return row;
+    } else if (def.type === 'readout') {
+      // A live line the visualizer writes (v.readout): nothing to change, no default to go back to.
+      const txt = h('span', 'vis-read-val', val || '—');
+      row._set = () => {};
+      row._show = (t) => { const x = t || '—'; if (txt.textContent !== x) txt.textContent = x; };
+      row.append(lab, txt);
       return row;
     } else if (def.type === 'toggle') {
       input = h('input'); input.type = 'checkbox'; input.checked = val;

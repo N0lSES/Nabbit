@@ -5,7 +5,7 @@
   else root.VisualizerCore = factory();
 })(typeof self !== 'undefined' ? self : this, () => {
   'use strict';
-  const TYPES = ['range', 'int', 'color', 'toggle', 'select', 'search', 'image'];
+  const TYPES = ['range', 'int', 'color', 'toggle', 'select', 'search', 'image', 'readout'];
   const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
   /** A parameter's definition, filled in: { key, label, type, min, max, step, default, options, group, hint }. null if unusable. */
@@ -33,6 +33,10 @@
       // A picture you choose (kept by Nabbit: its id), or '' for none / the visualizer's own choice.
       out.default = '';
       out.none = p.none ? String(p.none) : 'None';
+    } else if (type === 'readout') {
+      // Shown, not set: a live line the visualizer fills in (v.readout(key, text)). Never kept.
+      out.default = '';
+      out.transient = true;
     } else if (type === 'search') {
       // A long list to type into (presets …): any name is kept, even before the list is known.
       out.options = (Array.isArray(p.options) ? p.options : []).map(String);
@@ -58,6 +62,7 @@
       case 'color': return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : def.default;
       case 'toggle': return typeof v === 'boolean' ? v : def.default;
       case 'search': return typeof v === 'string' ? v.slice(0, 300) : def.default;
+      case 'readout': return typeof v === 'string' ? v.slice(0, 200) : '';
       case 'image': return typeof v === 'string' && /^([0-9a-f]{16}\.(png|jpg))?$/.test(v) ? v : def.default;
       default: return def.options.some((o) => o.value === String(v)) ? String(v) : def.default;
     }

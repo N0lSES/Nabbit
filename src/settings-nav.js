@@ -28,7 +28,7 @@
       { name: 'Streaming', groups: ['Streaming'] },
       { name: 'Lyrics & song ID', groups: ['Lyrics translation', 'Song identification'] },
       { name: 'What you hear', groups: ['AI music blocker'], pages: ['Disliked & blocked'] },
-      { name: 'Sharing', pages: ['Last.fm', 'Discord', 'Share links'] },
+      { name: 'Sharing', pages: ['Last.fm', 'Discord', 'Discord bot', 'Share links'] },
     ] },
     { id: 'downloads', name: 'Downloads', hint: 'Folders, downloaders, Soulseek', sections: [
       { name: 'Where files go', groups: ['Where results go', 'Downloads'] },
@@ -53,6 +53,7 @@
     'Disliked & blocked': 'Songs you disliked, artists you blocked',
     'Last.fm': 'Scrobbling, your key',
     Discord: 'What your Discord status shows',
+    'Discord bot': 'Your own Nabbit bot in your servers: now playing, commands',
     'Share links': 'Links that let friends listen',
     Soulseek: 'Your account, sharing, what to look for',
   };
@@ -321,7 +322,7 @@
   // ---------- New since your last version: a “New” tag until you've seen it ----------
   // Ids of new sections (or of a new setting's control). Seen once its category (or page) has been
   // shown and you move on; kept on this PC.
-  const NEW = ['st-sid', 'st-backup', 'st-startpage', 'st-cf', 'st-glow', 'st-ai', 'st-blocks-group', 'st-lyrtr', 'st-gkeys'];
+  const NEW = ['st-dbot', 'st-sid', 'st-backup', 'st-startpage', 'st-cf', 'st-glow', 'st-ai', 'st-blocks-group', 'st-lyrtr', 'st-gkeys'];
   const SEEN = 'nabbit.settings.seen';
   let seen = new Set();
   try { seen = new Set(JSON.parse(localStorage.getItem(SEEN) || '[]')); } catch { seen = new Set(); }

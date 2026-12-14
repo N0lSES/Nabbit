@@ -66,6 +66,7 @@
     const s = v.state, PM = window.PersonMask;
     if (!PM) return;
     if (!PM.ready) {
+      v.readout('pSeen', PM.error && s.personFailed ? 'Didn\'t load' : 'Loading…');
       // (says which step it's on, so one that hangs is clear)
       if (s.personLoading && PM.stage && PM.stage !== s.personStage) { s.personStage = PM.stage; v.note(`Loading the person finder: ${PM.stage}…`); }
       // (once it's failed, not again until the switch is turned off and on: its message stays up)
@@ -81,6 +82,7 @@
     const video = window.Player && window.Player.musicVideo ? window.Player.musicVideo() : null;
     if (!video) {
       if (s.personOn) { s.personOn = false; s.post({ type: 'person', off: true }); }
+      v.readout('pSeen', 'No music video');
       if (!s.personHinted) { s.personHinted = true; v.note('Turn on the music video (the Video button) to put its person in.'); setTimeout(() => v.note(''), 5000); }
       return;
     }
@@ -91,6 +93,12 @@
     if (!r) return;
     // Somebody there (with a little give, so it doesn't flicker).
     s.personSeen = s.personSeen ? r.cover >= 0.007 : r.cover >= 0.012;
+    // The reading in the window (Person → Detected), a few times a second.
+    if (now - (s.readAt || 0) > 250) {
+      s.readAt = now;
+      const pc = (x) => `${Math.round(x * 100)}%`;
+      v.readout('pSeen', s.personSeen ? `${pc(r.peak)} sure · ${pc(r.cover)} of frame` : `Nobody · best ${pc(r.peak)}`);
+    }
     const vw = video.videoWidth, vh = video.videoHeight, W = 512, H = Math.max(2, Math.round((W * vh) / Math.max(1, vw)));
     s.personBusy = true;
     createImageBitmap(video, { resizeWidth: W, resizeHeight: H, resizeQuality: 'low' }).then((bmp) => {
@@ -120,6 +128,7 @@
       { key: 'pStyle', label: 'Look', type: 'select', default: 'video', group: 'Person', options: [{ value: 'video', label: 'As in the video' }, { value: 'neon', label: 'Neon silhouette' }, { value: 'glow', label: 'Glowing outline' }, { value: 'tint', label: 'Tinted' }] },
       { key: 'pOpacity', label: 'Strength', type: 'range', min: 0, max: 1, step: 0.01, default: 0.8, group: 'Person' },
       { key: 'pSure', label: 'How sure', type: 'range', min: 0.1, max: 0.9, step: 0.01, default: 0.45, group: 'Person', hint: 'Higher: only what is surely a person (less of the background)' },
+      { key: 'pSeen', label: 'Detected', type: 'readout', group: 'Person', hint: 'Live: how sure the person finder is that someone is in the video now (its surest part), and how much of the frame passes How sure. Set How sure below the first number when someone is there, above it when nobody is' },
       { key: 'pSoft', label: 'Soft edges', type: 'range', min: 0, max: 0.4, step: 0.01, default: 0.12, group: 'Person' },
       { key: 'pEmpty', label: 'Hide when nobody\'s there', type: 'toggle', default: true, group: 'Person' },
       ...VALUE_PARAMS,
@@ -234,7 +243,7 @@
       if (!s.ready) return;
       // The sound (after Sensitivity), newest 1024 samples.
       s.post({ type: 'audio', mono: toBytes(a.wave, s.mono), left: toBytes(a.left, s.left), right: toBytes(a.right, s.right) });
-      if (p.person) personTick(v, p); else { s.personFailed = false; if (s.personOn) { s.personOn = false; s.post({ type: 'person', off: true }); } }
+      if (p.person) { s.personRead = ''; personTick(v, p); } else { if (s.personRead !== 'off') { s.personRead = 'off'; v.readout('pSeen', 'Off'); } s.personFailed = false; if (s.personOn) { s.personOn = false; s.post({ type: 'person', off: true }); } }
       if (!s.loaded || !p.auto || !a.playing) return;
       s.since += a.dt;
       if (s.since >= p.every && (!p.onBeat || a.beat > 0.35 || s.since >= p.every + 5)) s.show(s.pickNext(false));

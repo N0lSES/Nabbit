@@ -86,11 +86,42 @@
           btn('Keep it, pick a Soulseek name', 'ghost small', () => { slskRow.hidden = false; slskName.value = `${user.value.trim()}_nabbit`.slice(0, 30); slskName.focus(); slskName.select(); choices.textContent = ''; msg.textContent = ''; }));
         return;
       }
-      showConnect({ note: r.soulseek && r.soulseek.offline ? "Soulseek couldn't be reached just now: it signs in with your account as soon as it can." : '' });
+      const note = r.soulseek && r.soulseek.offline ? "Soulseek couldn't be reached just now: it signs in with your account as soon as it can." : '';
+      // Next: your Nabbit in Discord (skipped when it's set up already), then the rest to connect.
+      if (window.DbotSetup && !(window.DbotSetup.state && window.DbotSetup.state.hasToken)) showBot({ then: () => showConnect({ note }) });
+      else showConnect({ note });
     }
   }
 
-  // ---------- 2. Connect your stuff ----------
+  // ---------- 2. Your Nabbit in Discord (discord-bot-ui.js: the same checklist as Settings) ----------
+  function showBot({ then = null, back = null } = {}) {
+    const { body, foot } = dialog('Your Nabbit account', 'Your Nabbit in Discord');
+    body.append(h('p', { className: 'acct-note', textContent: 'Your Nabbit becomes a bot in Discord: what you play, friends listening along, song requests, and the Nabbit server. About a minute, and optional (Settings → Discord bot has it too).' }));
+    const steps = h('div', { className: 'db-steps acct-db' });
+    const acts = h('div', { className: 'row lf-acts' });
+    const tok = h('input', { type: 'password', autocomplete: 'off', spellcheck: false, placeholder: 'Bot → Reset Token → Copy, then paste here' });
+    const msg = h('p', { className: 'acct-msg', role: 'status' });
+    tok.addEventListener('keydown', (e) => e.stopPropagation());
+    tok.addEventListener('change', async () => {
+      const v = tok.value; tok.value = '';
+      if (!v.trim()) return;
+      msg.textContent = 'Checking…'; msg.className = 'acct-msg';
+      try { await window.DbotSetup.token(v); msg.textContent = ''; } catch (e) { msg.textContent = clean(e); msg.className = 'acct-msg bad'; }
+    });
+    body.append(acts, msg, steps, field('Or paste the token', tok)); // (the button first: no scrolling to find it)
+    const nextB = btn(then ? 'Next' : 'Done', 'primary', () => { live.stop(); if (then) then(); else if (back) back(); else close(true); });
+    const skipB = btn(back ? 'Back' : 'Skip for now', 'ghost', () => { live.stop(); if (back) back(); else if (then) then(); else close(true); });
+    foot.append(skipB, nextB);
+    // Kept live: ticks as each step is done (the token copied in the portal, online, …).
+    const live = window.DbotSetup.mount(steps, acts, (st) => {
+      if (!steps.isConnected) { live.stop(); return; }
+      const online = st.state === 'online';
+      nextB.textContent = online ? `${then ? 'Next' : 'Done'} ✓` : then ? 'Next' : 'Done';
+      if (st.state === 'error') { msg.textContent = st.error === 'bad-token' ? 'Discord didn\'t take that token: copy the newest one (it changes on every Reset Token).' : String(st.error || 'Something went wrong.'); msg.className = 'acct-msg bad'; }
+    });
+  }
+
+  // ---------- 3. Connect your stuff ----------
   async function showConnect({ note = '' } = {}) {
     const { body, foot } = dialog('Your Nabbit account', 'Connect your stuff');
     body.append(h('p', { className: 'acct-note', textContent: 'One click each, all optional: anything you skip can be connected later in Settings → Account.' }));
@@ -121,12 +152,15 @@
     const ytR = row('YouTube Music', 'Your home, mixes and playlists', () => api.ytmSignIn());
     const scR = row('SoundCloud', 'Your feed, likes and playlists', () => api.scSignIn());
     const spR = row('Spotify', 'Your playlists and Liked Songs', async () => { close(true); if (window.Player && window.Player.toPlayer) window.Player.toPlayer(); if (window.Sources) window.Sources.set('spotify'); });
+    // (discord-bot-ui.js loads after this file: looked for when clicked)
+    const dbR = api.dbotGet ? row('Discord bot', 'Your Nabbit in Discord: friends, listening together', async () => { if (window.DbotSetup) showBot({ back: () => showConnect() }); }) : null;
     const all = [
       { r: slskR, get: async () => { const s = await api.accountGet(); return s.slsk && s.slsk.user ? (s.slsk.online ? `✓ ${s.slsk.user}` : `${s.slsk.user} · not online now`) : 'Not set'; }, done: (t) => t.startsWith('✓') },
       { r: netR, get: async () => { const n = api.netStatus ? await api.netStatus() : null; if (!n) return 'Not available'; if (!n.have) return 'Not built yet (see Settings → Remote access)'; if (n.state === 'Running') return `✓ ${n.dns || n.name}`; if (n.state === 'NeedsLogin') return 'Waiting for you to sign in (your browser)'; if (n.on && n.state !== 'off') return 'Connecting…'; return 'Not connected'; }, done: (t) => t.startsWith('✓'), noBtn: (t) => /Not built|Not available/.test(t) },
       { r: ytR, get: async () => { const a = await api.ytmAccount(); return a && a.signedIn ? `✓ ${a.name || 'Signed in'}` : 'Not signed in'; }, done: (t) => t.startsWith('✓') },
       { r: scR, get: async () => { const a = await api.scAccount(); return a && a.signedIn ? `✓ ${a.name || 'Signed in'}` : 'Not signed in'; }, done: (t) => t.startsWith('✓') },
       { r: spR, get: async () => { const a = api.spotifyAccount ? await api.spotifyAccount() : null; return a && a.signedIn ? `✓ ${a.name || 'Connected'}` : 'Not connected'; }, done: (t) => t.startsWith('✓') },
+      ...(dbR ? [{ r: dbR, get: async () => { const s = await api.dbotGet(); if (!s || !s.hasToken) return 'Not set up'; if (s.state === 'online') return `✓ ${s.bot ? s.bot.name : 'Online'}`; return s.state === 'error' ? 'Needs a look' : 'Connecting…'; }, done: (t) => t.startsWith('✓') }] : []),
     ];
     return all.map((x) => ({ li: x.r.li, paint: async () => { let t = '…'; try { t = await x.get(); } catch { t = '—'; } x.r.state.textContent = t; x.r.li.classList.toggle('done', x.done(t)); if (x.r.b) x.r.b.hidden = x.done(t) || !!(x.noBtn && x.noBtn(t)); } }));
   }
@@ -236,5 +270,5 @@
     // The first time (or once after the update): after Nabbit has settled.
     if (!st.exists && !st.skipped) setTimeout(() => { if (!box) showCreate(); }, 2500);
   })();
-  window.NabbitAccount = { create: () => showCreate({ fromSettings: true }), connect: () => showConnect(), refresh: paintSettings };
+  window.NabbitAccount = { create: () => showCreate({ fromSettings: true }), connect: () => showConnect(), bot: () => showBot(), refresh: paintSettings };
 })();

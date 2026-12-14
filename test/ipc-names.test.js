@@ -5,8 +5,10 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 
+// main.js and the parts split out of it (they register on the same ipcMain)
+const MAIN = ['main.js', 'video-main.js', 'youtube-home.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).join('\n');
 test('main.js: one handler per channel', () => {
-  const s = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const s = MAIN;
   const seen = new Map();
   for (const m of s.matchAll(/ipcMain\.(handle|on)\('([^']+)'/g)) { const k = `${m[1]} ${m[2]}`; seen.set(k, (seen.get(k) || 0) + 1); }
   const twice = [...seen].filter(([, n]) => n > 1).map(([k]) => k);
@@ -17,4 +19,10 @@ test('preload.js: each name once', () => {
   const names = [...s.matchAll(/^ {2}(\w+):/gm)].map((m) => m[1]);
   const twice = names.filter((n, i) => names.indexOf(n) !== i);
   assert.deepStrictEqual(twice, []);
+});
+test('every channel the window asks for has a handler', () => {
+  const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+  const handled = new Set([...MAIN.matchAll(/ipcMain\.handle\('([^']+)'/g)].map((m) => m[1]));
+  const asked = [...new Set([...pre.matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map((m) => m[1]))];
+  assert.deepStrictEqual(asked.filter((c) => !handled.has(c)), []);
 });

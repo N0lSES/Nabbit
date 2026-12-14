@@ -363,7 +363,14 @@
 
   // The global shortcut (main.js: GLOBAL_ACTIONS 'songid'): listens even with Nabbit in the background.
   if (api.onMediaKey) api.onMediaKey((k) => { if (k === 'songid') { if (busy === 'listening' && stopNow) stopNow(); else listen(); } });
-  window.SongId = { listen, open: show };
+  // For the Discord bot (/whatsthis): listens (no window) → { song } or { error }.
+  async function identify() {
+    if (busy) return { error: 'Song ID is busy listening already.' };
+    if (!ready()) return { error: 'Song ID isn\'t set up yet (Settings → Lyrics & song ID).' };
+    await listen(true);
+    return last || { error: 'No answer' };
+  }
+  window.SongId = { listen, open: show, identify };
 
   // ---------- Settings → Song identification ----------
   const svc = $('st-sid-svc');

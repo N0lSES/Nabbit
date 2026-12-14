@@ -653,7 +653,7 @@
   window.NabbitPet = {
     get look() { return { ...look }; }, setLook,
     // His pictures as he looks now (the mini player draws him): { stand, blink, nod, crouch, air } data URLs.
-    frames() { paint(); return F.stand ? { stand: F.stand.url, blink: F.blink.url, nod: F.nod.url, crouch: F.crouch.url, air: F.air.url, sing: F.sing_open.url } : null; },
+    frames() { paint(); return F.stand ? { stand: F.stand.url, blink: F.blink.url, nod: F.nod.url, step: F.step.url, crouch: F.crouch.url, air: F.air.url, sing: F.sing_open.url } : null; },
     // Changes whenever his pictures do (the mini player and the paw cursor fetch them again then).
     get lookKey() { return `${painted}#${paintN}`; },
     // Where he is (his box's top-left, px), which way he faces, what he's doing and where the floor is
@@ -664,6 +664,9 @@
     get danceStyle() { try { return danceStyle(); } catch { return 'groove'; } },
     badgePoses() { const p = badgePoseCanvases(); return Object.fromEntries(Object.entries(p).map(([k, c]) => [k, c.toDataURL()])); },
     badgeGrids(frames) { return badgeGrids(frames); },
+    // Him standing, eyes open and shut, as he looks now with what he wears (40 × 40 pixel canvases): the
+    // Discord bot's banner and avatar (bot-look.js).
+    profileArt() { const wr = wearing(); return { stand: art({}, 4, COL, wr), blink: art({ blink: true }, 4, COL, wr) }; },
   };
   // Settings → Appearance sets the accent on the page's root (and the theme can change it).
   new MutationObserver(() => paint()).observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });

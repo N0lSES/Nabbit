@@ -2,6 +2,40 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.7.0
+
+A whole new Video section, with ReShade effects, YouTube channels you follow and recommendations. Plus your own Discord bot, friends, and a room for your Nabbit.
+
+### 🎬 Video
+- **A video player for your own files:** plays almost anything (repacked or converted as it plays when it has to), with seek-bar previews, screenshots, and it remembers where you were in each video
+- **A home page:** Continue watching, Up next, Recently added, Shows, Movies and Channels, search, sort, Hide watched, 🎲 Surprise me, and By folder. Works with the arrow keys and a controller
+- **Subtitles** drawn over the picture, with their look and timing; downloads can fetch subtitles in your languages
+- **Colour and effects:** brightness, contrast, saturation, warmth, sharpness and more, plus **ReShade .fx effects** from your own shader folder
+- **The music player's sound effects** work on videos too, and so do **VST plugins**
+- **A-B loop** (straight into the Trimmer), speed and Stretch, Fit, Ambient glow and a **mini player**
+- The settings menu, sorted into Sound and subtitles, Picture, Playing and This video
+
+### ▶️ YouTube
+- **Follow channels:** their new uploads download on their own, with how many to keep, Shorts or not, and quality per channel. **Import your subscriptions** to pick from
+- **Watch later:** from the browser extension's ⏱ button, its right-click menu, or a card; cleared after the days you choose
+- **Recommended for you** from your YouTube home feed (signed in), or, without signing in, **More from channels you watch** and **Because you watched…**. Click to download and it plays when ready
+- **SponsorBlock:** sponsor segments marked on the seek bar and skipped (or a Skip button)
+- **About this video:** the description with clickable timestamps, Open on YouTube at this moment, Copy link
+- Watched downloads can go to the Recycle Bin after a while (off unless you turn it on)
+
+### 🤖 Your own Discord bot
+- **Named after you** ("Matt's Nabbit", say): set up from Settings → Music → Sharing → Discord bot. Nabbit names it, gives it your Nabbit's look and registers its commands
+- **Slash commands:** /np, /play, /queue, /skip, /lyrics, /recap, /similar, /whatsthis (Song ID) and more. Commands that change your music only work for you
+- **Song requests** from friends pop up as a card: Play next, Add to the queue, or No
+- **Listen together:** /join a friend's Nabbit and play the same songs from your own files or services, with /voteskip and a shared queue. Their Nabbits stand on your play bar
+- **/setup** gets a server ready for Nabbits
+
+### 👥 Friends
+- **Friends** beside the logo: what they're playing, their level, top artists this week and shared playlists, with Join and Request a song
+- **Chat** with friends' Nabbits: messages, songs and reactions
+- **Nabbit's room:** a little 3D room to decorate, with furniture from loot crates. The light follows your clock; friends can visit
+- **Right-click your Nabbit** for a quick menu of his settings
+
 ## 0.6.0
 
 Nabbit learns what's playing, keeps your stuff safe, and the Player gets a lot smarter about what comes next. Plus a new Settings window.

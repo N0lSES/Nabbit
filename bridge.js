@@ -58,7 +58,7 @@ function cleanName(s) {
  * @param {(req:{name:string, code:string}) => Promise<boolean>} o.confirmPair  asks the user
  * @param {(req:{url:string, mode:'video'|'music'}) => void} o.open            shows the link in the app
  * @param {() => object} [o.options]                                            the download menu's choices
- * @param {(req:{url:string, mode:string, options:object, title:?string}) => number} [o.download]  starts a job
+ * @param {(req:{url:string, mode:'video'|'music'|'later', options:object, title:?string}) => number} [o.download]  starts a job
  * @param {() => string[]} [o.wants]                                            services a sign-in is awaited for
  * @param {(req:{service:string, cookies:object[]}) => Promise<boolean>} [o.session]  takes that sign-in
  * @param {() => ?string} [o.extLatest]                                      the newest extension version out
@@ -148,7 +148,8 @@ function createBridge({ storeFile, version, confirmPair, open, options, download
         const body = await readJson(req);
         const link = String(body.url || '').trim();
         if (link.length > 4096 || !/^https?:\/\/\S+$/i.test(link)) return send(res, 400, { error: 'Only http(s) links can be sent.' });
-        const mode = body.mode === 'music' ? 'music' : 'video';
+        // (later: downloaded into the Video section's Watch later)
+        const mode = body.mode === 'music' ? 'music' : body.mode === 'later' ? 'later' : 'video';
         const opts = body.options && typeof body.options === 'object' && !Array.isArray(body.options) ? body.options : {};
         const title = String(body.title || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 150) || null;
         const id = download({ url: link, mode, options: opts, title });
