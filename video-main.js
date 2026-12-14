@@ -13,8 +13,22 @@ module.exports = function setupVideo(ctx) {
   const W = ctx.win; // (the window changes: asked each time)
   // Videos on your own media server (Movies & TV): opened by a key ('srv:…'), never by their address,
   // which has the server's token in it: movies-tv.js turns the key into the address when it's needed.
-  const isRemote = (f) => typeof f === 'string' && /^srv:[0-9a-f]{12}:[\w-]{1,64}$/.test(f);
-  const remoteOf = async (key) => { const r = ctx.remote ? await ctx.remote(key) : null; if (!r || !r.url) throw new Error('That video isn\'t on your server any more (or the server is off).'); return r; };
+  const isRemote = (f) => typeof f === 'string' && (/^srv:[0-9a-f]{12}:[\w-]{1,64}$/.test(f) || /^plg:[0-9a-f]{24}$/.test(f));
+  const remoteOf = async (key) => { const r = ctx.remote ? await ctx.remote(key) : null; if (!r || !r.url) throw new Error('That video isn\'t available any more.'); return r; };
+  const ffHeaderStr = (h) => {
+    if (!h || typeof h !== 'object') return '';
+    const lines = Object.entries(h).filter(([k, v]) => /^[\w-]{1,60}$/.test(k) && v != null && String(v).trim()).map(([k, v]) => `${k}: ${String(v).replace(/[\r\n]+/g, ' ').trim()}`);
+    return lines.length ? `${lines.join('\r\n')}\r\n` : '';
+  };
+  const withHeaders = (args, h) => {
+    const hs = ffHeaderStr(h);
+    if (!hs) return args;
+    const i = args.indexOf('-i');
+    if (i < 0) return args;
+    const out = args.slice();
+    out.splice(i, 0, '-headers', hs);
+    return out;
+  };
   // ---------- Video section (src/video-player.js; plans in video-player.js) ----------
   // A file you open gets an id; the player asks for it by id (only files opened here are ever served).
   // Remuxed / transcoded streams come from a small server on this computer only (127.0.0.1, a random port
@@ -128,7 +142,9 @@ module.exports = function setupVideo(ctx) {
           if (o.remote) {
             const ac = new AbortController();
             req.on('close', () => ac.abort());
-            (ctx.net || globalThis).fetch(o.file, { headers: req.headers.range ? { Range: req.headers.range } : {}, signal: ac.signal }).then((r) => {
+            const hdr = { ...(o.headers || {}) };
+            if (req.headers.range) hdr.Range = req.headers.range;
+            (ctx.net || globalThis).fetch(o.file, { headers: hdr, signal: ac.signal }).then((r) => {
               const head = { 'Content-Type': r.headers.get('content-type') || 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' };
               for (const h of ['content-length', 'content-range']) if (r.headers.get(h)) head[h.replace(/(^|-)\w/g, (c) => c.toUpperCase())] = r.headers.get(h);
               res.writeHead(r.status, head);
@@ -163,7 +179,7 @@ module.exports = function setupVideo(ctx) {
         const kind = u.searchParams.get('t') === 'a' ? 'a' : 'v', kk = `${o.id}|${kind}`;
         const old = vpKids.get(kk);
         if (old) old.kill('SIGKILL');
-        const child = spawn(FFMPEG, vpLib.trackArgs(o.file, p, kind, ss, a, o.info), { windowsHide: true });
+        const child = spawn(FFMPEG, withHeaders(vpLib.trackArgs(o.file, p, kind, ss, a, o.info), o.headers), { windowsHide: true });
         vpKids.set(kk, child);
         res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
         child.stdout.pipe(res);
@@ -198,17 +214,19 @@ module.exports = function setupVideo(ctx) {
     if (vpOpen.size > 30) vpOpen.delete(vpOpen.keys().next().value);
     return { id, info, url: vpFileUrl(file), resume: vpResume()[file] || null };
   });
-  // One on your server: read from there (ffprobe and ffmpeg read addresses as well as files).
+  // One on your server (or a plug-in stream): read from there (ffprobe and ffmpeg read addresses as well as files).
   async function openRemote(key) {
     const rm = await remoteOf(key);
-    const json = await new Promise((resolve, reject) => execFile(FFPROBE, ['-v', 'error', '-rw_timeout', '20000000', '-show_streams', '-show_format', '-show_chapters', '-of', 'json', rm.url],
-      { windowsHide: true, maxBuffer: 32 << 20, timeout: 60000 }, (err, out) => { if (err) reject(new Error(`Couldn't read this video from ${rm.server || 'your server'}.`)); else { try { resolve(JSON.parse(out)); } catch (e) { reject(e); } } }));
+    const json = await new Promise((resolve, reject) => execFile(FFPROBE, withHeaders(['-v', 'error', '-rw_timeout', '20000000', '-show_streams', '-show_format', '-show_chapters', '-of', 'json', '-i', rm.url], rm.headers),
+      { windowsHide: true, maxBuffer: 32 << 20, timeout: 60000 }, (err, out) => { if (err) reject(new Error(`Couldn't read this video from ${rm.server || 'the source'}.`)); else { try { resolve(JSON.parse(out)); } catch (e) { reject(e); } } }));
     const info = vpLib.probeInfo(json, 'video.mkv');
     if (!info.video && !info.audio.length) throw new Error('No picture or sound in this video.');
     info.title = rm.name || info.title;
-    info.external = [];
+    info.external = Array.isArray(rm.subtitles)
+      ? rm.subtitles.slice(0, 20).map((s, i) => ({ n: i, file: s.url, title: s.label || s.lang || `Subtitle ${i + 1}`, headers: s.headers || rm.headers || null }))
+      : [];
     const id = crypto.createHash('sha1').update(key).digest('hex').slice(0, 16);
-    vpOpen.set(id, { id, file: rm.url, key, name: rm.name || 'Video', remote: true, info });
+    vpOpen.set(id, { id, file: rm.url, key, name: rm.name || 'Video', remote: true, headers: rm.headers || null, info });
     if (vpOpen.size > 30) vpOpen.delete(vpOpen.keys().next().value);
     return { id, info, url: '', resume: vpResume()[key] || null };
   }
@@ -224,9 +242,9 @@ module.exports = function setupVideo(ctx) {
     const T = Math.max(0, Math.min(Number(ss) || 0, (o.info.duration || 0) - 0.5));
     // (the picture and the sound as two streams, each placed at exactly where it starts: video-player.js)
     const run = {
-      keyframe: (t) => new Promise((resolve) => execFile(FFMPEG, vpLib.keyframeArgs(o.file, t), { windowsHide: true, timeout: 8000, maxBuffer: 1 << 20 }, (err, out) => resolve(err ? null : vpLib.keyframeOf(out)))),
+      keyframe: (t) => new Promise((resolve) => execFile(FFMPEG, withHeaders(vpLib.keyframeArgs(o.file, t), o.headers), { windowsHide: true, timeout: 8000, maxBuffer: 1 << 20 }, (err, out) => resolve(err ? null : vpLib.keyframeOf(out)))),
       delay: async (t) => { if (o.delay == null) o.delay = await vpDelay(o, t); return o.delay; },
-      audioStart: (t) => new Promise((resolve) => execFile(FFMPEG, vpLib.audioStartArgs(o.file, t, Math.max(0, Number(a) || 0)), { windowsHide: true, timeout: 8000, maxBuffer: 1 << 20 }, (err, out) => resolve(err ? null : vpLib.keyframeOf(out)))),
+      audioStart: (t) => new Promise((resolve) => execFile(FFMPEG, withHeaders(vpLib.audioStartArgs(o.file, t, Math.max(0, Number(a) || 0)), o.headers), { windowsHide: true, timeout: 8000, maxBuffer: 1 << 20 }, (err, out) => resolve(err ? null : vpLib.keyframeOf(out)))),
     };
     const plan = await vpLib.planStreams(o.info, p, T, Math.max(0, Number(a) || 0), run);
     const port = await vpServer();
@@ -245,7 +263,7 @@ module.exports = function setupVideo(ctx) {
   function vpDelay(o, at) {
     return new Promise((resolve) => {
       const one = [];
-      const ff = spawn(FFMPEG, vpLib.delayProbeArgs(o.file, at, o.info), { windowsHide: true });
+      const ff = spawn(FFMPEG, withHeaders(vpLib.delayProbeArgs(o.file, at, o.info), o.headers), { windowsHide: true });
       ff.stdout.on('data', (d) => one.push(d));
       ff.on('error', () => resolve(0));
       ff.on('close', () => {
@@ -273,9 +291,10 @@ module.exports = function setupVideo(ctx) {
     if (sub && sub.picture) throw new Error('These subtitles are pictures (Blu-ray / DVD): they can\'t be shown yet.');
     const key = `${o.id}|${ext ? ext.file : `s${sub.n}`}`;
     if (vpSubCache.has(key)) return vpSubCache.get(key);
-    const args = ['-hide_banner', '-nostdin', '-v', 'error', '-i', ext ? ext.file : o.file];
-    if (sub) args.push('-map', `0:s:${sub.n}`);
-    args.push('-f', 'webvtt', 'pipe:1');
+    const rawArgs = ['-hide_banner', '-nostdin', '-v', 'error', '-i', ext ? ext.file : o.file];
+    if (sub) rawArgs.push('-map', `0:s:${sub.n}`);
+    rawArgs.push('-f', 'webvtt', 'pipe:1');
+    const args = withHeaders(rawArgs, ext ? ext.headers : o.headers);
     const text = await new Promise((resolve, reject) => execFile(FFMPEG, args, { windowsHide: true, maxBuffer: 64 << 20, timeout: 120000 }, (err, out) => (err ? reject(new Error('Couldn\'t read these subtitles.')) : resolve(out))));
     const cues = vpLib.parseVtt(text);
     vpSubCache.set(key, cues);

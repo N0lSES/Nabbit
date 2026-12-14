@@ -315,6 +315,7 @@ contextBridge.exposeInMainWorld('api', {
   extPluginEnable: (id, on) => ipcRenderer.invoke('ext-plugin-enable', id, on),
   extPluginCode: (id) => ipcRenderer.invoke('ext-plugin-code', id),
   extFetch: (id, url, o) => ipcRenderer.invoke('ext-fetch', id, url, o),
+  extStreamRegister: (o) => ipcRenderer.invoke('ext-stream-register', o),
   extThemeGet: () => ipcRenderer.invoke('ext-theme-get'),
   extThemeSet: (id) => ipcRenderer.invoke('ext-theme-set', id),
   extOpenFolder: (kind) => ipcRenderer.invoke('ext-open-folder', kind),

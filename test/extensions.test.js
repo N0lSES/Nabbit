@@ -3,10 +3,10 @@ const assert = require('node:assert');
 const X = require('../extensions');
 
 test('extensions: plug-in manifests', () => {
-  const m = X.pluginManifest({ id: 'Sleep-Timer', name: 'Sleep timer', permissions: ['player', 'filesystem', 'player'] }, 'x');
+  const m = X.pluginManifest({ id: 'Sleep-Timer', name: 'Sleep timer', permissions: ['player', 'sources', 'filesystem', 'player'] }, 'x');
   assert.equal(m.id, 'sleep-timer');
   assert.equal(m.main, 'plugin.js');
-  assert.deepStrictEqual(m.permissions, ['player']);
+  assert.deepStrictEqual(m.permissions, ['player', 'sources']);
   assert.throws(() => X.pluginManifest({ id: '../evil' }), /id/);
   assert.throws(() => X.pluginManifest({ id: 'ok', main: '../../main.js' }), /main/);
   const ex = X.pluginManifest(JSON.parse(X.EXAMPLE_PLUGIN['plugin.json']), 'sleep-timer');

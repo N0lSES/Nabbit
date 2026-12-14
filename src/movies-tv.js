@@ -11,6 +11,59 @@
   const btn = (cls, label, fn, title) => { const b = h('button', cls, label); b.type = 'button'; if (title) b.title = title; b.onclick = fn; return b; };
   const ext = (url) => api.openExternal(url);
   const play = (key) => { if (window.VideoPlayer) window.VideoPlayer.open(key); };
+  const hasPluginSources = () => !!(window.NabbitPlugins && window.NabbitPlugins.hasSources && window.NabbitPlugins.hasSources());
+  async function playPlugin(query, triggerEl) {
+    if (!window.NabbitPlugins || !window.NabbitPlugins.querySources || !api.extStreamRegister) return;
+    const prev = triggerEl ? triggerEl.textContent : '';
+    if (triggerEl) { triggerEl.disabled = true; triggerEl.textContent = 'Finding…'; }
+    try {
+      const items = await window.NabbitPlugins.querySources(query);
+      if (!items.length) {
+        if (window.Player && window.Player.toast) window.Player.toast('No plugin streams found for this title.');
+        return;
+      }
+      const best = items[0];
+      const key = await api.extStreamRegister(best);
+      play(key);
+    } catch (err) {
+      if (window.Player && window.Player.toast) window.Player.toast(clean(err) || 'Could not load stream.');
+    } finally {
+      if (triggerEl) { triggerEl.disabled = false; triggerEl.textContent = prev; }
+    }
+  }
+  async function pickPluginSource(query, triggerEl, hostEl) {
+    if (!window.NabbitPlugins || !window.NabbitPlugins.querySources || !api.extStreamRegister || !hostEl) return;
+    const old = hostEl.querySelector('.mt-src-menu');
+    if (old) { old.remove(); return; }
+    const prev = triggerEl ? triggerEl.textContent : '';
+    if (triggerEl) { triggerEl.disabled = true; triggerEl.textContent = 'Finding…'; }
+    try {
+      const items = await window.NabbitPlugins.querySources({ ...query, all: true });
+      const existing = hostEl.querySelector('.mt-src-menu');
+      if (existing) existing.remove();
+      const box = h('div', 'mt-src-menu');
+      if (!items.length) {
+        box.append(h('span', 'mt-sub', 'No working sources found.'));
+      } else {
+        for (const item of items) {
+          const b = btn('ghost small', `▶ ${item.label || item.provider}`, async () => {
+            b.disabled = true;
+            try { const key = await api.extStreamRegister(item); box.remove(); play(key); } catch (err) {
+              if (window.Player && window.Player.toast) window.Player.toast(clean(err) || 'Could not open stream.');
+              b.disabled = false;
+            }
+          });
+          box.append(b);
+        }
+      }
+      box.append(btn('ghost small', '✕', () => box.remove(), 'Close'));
+      hostEl.append(box);
+    } catch (err) {
+      if (window.Player && window.Player.toast) window.Player.toast(clean(err) || 'Could not find sources.');
+    } finally {
+      if (triggerEl) { triggerEl.disabled = false; triggerEl.textContent = prev; }
+    }
+  }
 
   let root = null, body = null, bar = null, qIn = null, backBtn = null;
   let conf = null, list = [], have = { movie: new Set(), tv: new Set() }, local = null, localAt = 0;
@@ -223,9 +276,22 @@
     if (v.kind === 'movie') {
       if (lm) acts.append(btn('primary', lm.seen && lm.seen.t > 10 && !lm.seen.done ? '▶ Carry on' : '▶ Play', () => play(lm.file), 'From this PC'));
       for (const w of where) acts.append(btn(lm ? 'ghost' : 'primary', `▶ Play from ${w.server}`, () => play(w.key)));
+      if (hasPluginSources()) {
+        const mq = { kind: 'movie', tmdbId: t.id, imdbId: t.imdb, title: t.title, year: t.year };
+        const sb = btn(lm || where.length ? 'ghost' : 'primary', '▶ Stream', () => playPlugin(mq, sb), 'Best source from enabled plug-ins');
+        const pb = btn('ghost', 'Sources ▾', () => pickPluginSource(mq, pb, info), 'Choose a specific provider');
+        acts.append(sb, pb);
+      }
     } else {
       const next = nextEpisode(t, ls, where);
       if (next) acts.append(btn('primary', `▶ ${next.label}`, () => play(next.key)));
+      else if (hasPluginSources() && t.seasons.length) {
+        const s0 = t.seasons.find((s) => s.n > 0) || t.seasons[0];
+        const eq = { kind: 'tv', tmdbId: t.id, imdbId: t.imdb, title: t.title, year: t.year, season: s0.n, episode: 1 };
+        const sb = btn('primary', `▶ Stream: S${s0.n} E1`, () => playPlugin(eq, sb), 'Best source from enabled plug-ins');
+        const pb = btn('ghost', 'Sources ▾', () => pickPluginSource(eq, pb, info), 'Choose a specific provider');
+        acts.append(sb, pb);
+      }
     }
     if (t.trailer) acts.append(btn('ghost', '▶ Trailer ↗', () => ext(`https://www.youtube.com/watch?v=${t.trailer.key}`), `${t.trailer.name} (on YouTube)`));
     acts.append(listBtn(t));
@@ -301,11 +367,14 @@
     const lf = ls && ls.eps.get(`${sn}:${e.n}`);
     const srv = where[`${sn}:${e.n}`] || [];
     const can = lf ? lf.file : srv.length ? srv[0].key : null;
-    const el = h('div', `mt-ep${can ? ' can' : ''}`);
-    const pic = h(can ? 'button' : 'span', 'mt-ep-pic');
+    const plg = hasPluginSources();
+    const epQuery = { kind: 'tv', tmdbId: t.id, imdbId: t.imdb, title: t.title, year: t.year, season: sn, episode: e.n, episodeTitle: e.name };
+    const el = h('div', `mt-ep${can || plg ? ' can' : ''}`);
+    const pic = h(can || plg ? 'button' : 'span', 'mt-ep-pic');
     if (can) { pic.type = 'button'; pic.title = `Play S${sn} E${e.n}${lf ? '' : ` from ${srv[0].server}`}`; pic.onclick = () => play(can); }
+    else if (plg) { pic.type = 'button'; pic.title = `Stream S${sn} E${e.n}`; pic.onclick = () => playPlugin(epQuery, pic); }
     if (e.still) { const i = h('img'); i.loading = 'lazy'; i.alt = ''; i.src = e.still; i.onload = () => i.classList.add('in'); pic.append(i); }
-    if (can) pic.append(h('span', 'mt-ep-play', '▶'));
+    if (can || plg) pic.append(h('span', 'mt-ep-play', '▶'));
     if (lf && lf.seen) {
       if (lf.seen.done) pic.append(h('span', 'mt-ep-seen', '✓ Watched'));
       else if (lf.seen.d && lf.seen.t > 10) { const b = h('i', 'mt-ep-bar'); b.style.width = `${Math.min(100, (lf.seen.t / lf.seen.d) * 100)}%`; pic.append(b); }
@@ -317,7 +386,12 @@
     const where2 = h('div', 'mt-badges in');
     if (lf) where2.append(h('i', 'mt-b pc', 'On this PC'));
     for (const s of srv) where2.append(h('i', 'mt-b srv', s.server));
-    if (!lf && !srv.length && e.date && new Date(e.date) > new Date()) where2.append(h('i', 'mt-b soon', 'Coming'));
+    if (plg) {
+      const sb = btn('mt-b', '▶ Stream', () => playPlugin(epQuery, sb), 'Stream from enabled plug-ins');
+      const pb = btn('mt-b', 'Sources ▾', () => pickPluginSource(epQuery, pb, txt), 'Choose a specific provider');
+      where2.append(sb, pb);
+    }
+    if (!lf && !srv.length && !plg && e.date && new Date(e.date) > new Date()) where2.append(h('i', 'mt-b soon', 'Coming'));
     if (where2.childNodes.length) txt.append(where2);
     el.append(pic, txt);
     return el;
@@ -416,7 +490,20 @@
       add.disabled = false;
     };
     s2.append(sl, af, btn('ghost', 'Read the servers again', async () => { amsg.textContent = 'Reading…'; paintServers(await api.mtvReindex()); await refreshHave(true); amsg.textContent = 'Done.'; }));
-    el.append(s1, s2, h('p', 'mt-credit', 'This product uses the TMDB API but is not endorsed or certified by TMDB.'));
+    // Stream plug-ins (providers, priority order, cache)
+    const s3 = h('section', 'mt-set');
+    s3.append(h('h3', null, 'Stream plug-ins'), h('p', 'mt-sub', 'Configure enabled video source plug-ins, toggle individual providers, or change their priority order.'));
+    const pbox = h('div', 'mt-plug-box');
+    const mountedAny = window.NabbitPlugins && window.NabbitPlugins.mountSourcePanels && window.NabbitPlugins.mountSourcePanels(pbox);
+    if (!mountedAny) {
+      pbox.append(h('p', 'mt-sub', 'No video source plug-in is currently enabled.'), btn('ghost', 'Open Plug-ins & themes…', () => {
+        const t = document.querySelector('.tab[data-tool="settings"]');
+        if (t) t.click();
+        setTimeout(() => { const g = document.getElementById('st-px'); if (g) g.scrollIntoView({ block: 'start' }); }, 250);
+      }));
+    }
+    s3.append(pbox);
+    el.append(s1, s2, s3, h('p', 'mt-credit', 'This product uses the TMDB API but is not endorsed or certified by TMDB.'));
   }
 
   // ---------- What you have ----------
