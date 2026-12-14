@@ -1,3 +1,5 @@
-Nabbit net-helper build Tue 12/08/2026 22:19:27.37 
+Nabbit net-helper build Mon 12/14/2026  7:06:22.51 
 go version go1.27.4 windows/amd64
+go: downloading tailscale.com v1.106.5
+go: upgraded tailscale.com v1.106.4 => v1.106.5
 OK 

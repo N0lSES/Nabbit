@@ -83,6 +83,8 @@ function inStep(r, T, label) {
   assert.ok(fl.length >= 2, `${label}: flashes seen (${r.note})`);
   for (const f of fl.slice(0, 4)) {
     const b = r.beeps.find((x) => Math.abs(x - f) < 1);
+    // (the file's very first beep: some encoders (Opus) trim their start-up, cutting most of it off)
+    if (b == null && f < 0.05) continue;
     assert.ok(b != null, `${label}: a beep with the flash at ${f.toFixed(3)} (${r.note})`);
     assert.ok(Math.abs(b - f) <= TOL, `${label}: picture and sound ${((b - f) * 1000).toFixed(0)} ms apart at ${f.toFixed(3)} (${r.note})`);
     const want = Math.round(f / EVERY) * EVERY;

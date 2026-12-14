@@ -82,8 +82,11 @@ test('discord: connects through the first pipe that answers, sends the newest ac
   pr.setApp('123456789012345678');
   pr.set({ type: 2, details: 'A' });
   pr.set({ type: 2, details: 'B' });
-  return new Promise((done) => setTimeout(() => {
+  // (waits for the second pipe to have answered: a fixed wait can run first on a busy PC)
+  const until = (ok, then, t0 = Date.now()) => (ok() || Date.now() - t0 > 3000 ? then() : setTimeout(() => until(ok, then, t0), 5));
+  return new Promise((done) => until(() => socks[1] && socks[1].out.length > 0, () => {
     const s = socks[1];
+    assert.ok(s, 'the second pipe was tried');
     assert.ok(s.path.endsWith('discord-ipc-1'));
     const out = [];
     const feed = D.decoder((op, m) => out.push([op, m]));
@@ -102,7 +105,7 @@ test('discord: connects through the first pipe that answers, sends the newest ac
     assert.equal(s.out.length, out2.length);
     pr.close();
     done();
-  }, 30));
+  }));
 });
 
 test('discord: updates paced (Discord drops a burst), the newest sent; times a moment off are no change', () => {
