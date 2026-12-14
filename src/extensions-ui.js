@@ -26,13 +26,14 @@
 
   // ---------- Plug-ins ----------
   const BOOT = `
-const __p = new Map(); let __n = 0; const __on = {}; const __cmd = {}; let __src = null;
+const __p = new Map(); let __n = 0; const __on = {}; const __cmd = {}; let __src = null; const __cv = new Map();
 const __call = (op, args = []) => new Promise((res, rej) => { const id = ++__n; __p.set(id, { res, rej }); postMessage({ t: 'call', id, op, args }); });
 self.onmessage = (e) => {
   const m = e.data || {};
   if (m.t === 'reply') { const p = __p.get(m.id); if (p) { __p.delete(m.id); if (m.error) p.rej(new Error(m.error)); else p.res(m.value); } }
   else if (m.t === 'event') { for (const fn of __on[m.name] || []) { try { fn(m.data); } catch (err) { console.error(err); } } }
   else if (m.t === 'command') { const fn = __cmd[m.id]; if (fn) { try { fn(); } catch (err) { console.error(err); } } }
+  else if (m.t === 'canvas') { const w = __cv.get(m.id); if (w) { __cv.delete(m.id); w({ canvas: m.canvas, ctx: m.canvas.getContext('2d'), scale: m.scale || 1 }); } }
   else if (m.t === 'sources-query') {
     Promise.resolve().then(() => (__src ? __src(m.query) : []))
       .then((items) => postMessage({ t: 'sources-reply', reqId: m.reqId, items: Array.isArray(items) ? items : [] }))
@@ -45,10 +46,29 @@ const nabbit = Object.freeze({
   panel(id, title) { postMessage({ t: 'panel', id: String(id), title: String(title || id) }); },
   render(id, html) { postMessage({ t: 'render', id: String(id), html: String(html == null ? '' : html) }); },
   toast(text) { postMessage({ t: 'toast', text: String(text) }); },
-  player: Object.freeze({ pause: () => __call('pause'), resume: () => __call('resume'), next: () => __call('next'), previous: () => __call('previous'), now: () => __call('now') }),
+  player: Object.freeze({ pause: () => __call('pause'), resume: () => __call('resume'), next: () => __call('next'), previous: () => __call('previous'), now: () => __call('now'),
+    toggle: () => __call('toggle'), seek: (t) => __call('seek', [t]), time: () => __call('time'), volume: (v) => __call('volume', [v]), song: () => __call('song'), lyrics: () => __call('lyrics'),
+    play: (song) => __call('playSong', [song, 'play']), playNext: (song) => __call('playSong', [song, 'next']), addToQueue: (song) => __call('playSong', [song, 'end']) }),
+  library: Object.freeze({ songs: (o) => __call('songs', [o || {}]), artists: () => __call('artists'), albums: (artist) => __call('albums', [artist || '']), playlists: () => __call('playlists'), playlist: (which) => __call('playlist', [which]) }),
+  video: Object.freeze({ now: () => __call('videoNow'), toggle: () => __call('videoToggle'), pause: () => __call('videoPause'), seek: (t) => __call('videoSeek', [t]), list: () => __call('videos'), open: (file) => __call('videoOpen', [file]) }),
+  ui: Object.freeze({
+    button: (id, o) => __call('uiButton', [String(id), o || {}]), menuItem: (id, o) => __call('uiMenu', [String(id), o || {}]), shortcut: (id, keys) => __call('uiShortcut', [String(id), String(keys)]),
+    window: (id, o) => __call('uiWindow', [String(id), o || {}]), update: (id, html) => __call('uiUpdate', [String(id), String(html == null ? '' : html)]), close: (id) => __call('uiClose', [String(id)]),
+    remove: (id) => __call('uiRemove', [String(id)]), dialog: (o) => __call('uiDialog', [typeof o === 'string' ? { text: o } : o || {}]),
+    canvas: (id, o) => new Promise((res, rej) => { __cv.set(String(id), res); __call('uiCanvas', [String(id), o || {}]).catch((e) => { __cv.delete(String(id)); rej(e); }); }),
+  }),
+  style: Object.freeze({ set: (css) => __call('styleSet', [String(css == null ? '' : css)]), clear: () => __call('styleClear') }),
+  audio: Object.freeze({ now: () => __call('audioNow'), watch: (fps) => __call('audioWatch', [fps == null ? 20 : fps]), unwatch: () => __call('audioWatch', [0]) }),
+  files: Object.freeze({ open: (o) => __call('fileOpen', [o || {}]), save: (name, data) => __call('fileSave', [String(name), data]) }),
+  clipboard: Object.freeze({ write: (text) => __call('clipboard', [String(text)]) }),
+  open: (url) => __call('openLink', [String(url)]),
+  notify: (title, body) => __call('notifySystem', [String(title || ''), String(body || '')]),
+  app: Object.freeze({ mode: () => __call('appMode'), info: () => __call('appInfo') }),
+  bus: Object.freeze({ send: (topic, data) => __call('busSend', [String(topic), data]) }),
+  settings: Object.freeze({ all: () => __call('settingsAll'), get: (k) => __call('settingsAll').then((o) => o[k]) }),
   sources: Object.freeze({ provide(fn) { if (typeof fn === 'function') { __src = fn; postMessage({ t: 'sources-ready' }); } } }),
   fetch: (url, o) => __call('fetch', [String(url), o || {}]),
-  storage: Object.freeze({ get: (k) => __call('get', [String(k)]), set: (k, v) => __call('set', [String(k), v]) }),
+  storage: Object.freeze({ get: (k) => __call('get', [String(k)]), set: (k, v) => __call('set', [String(k), v]), keys: () => __call('storageKeys'), remove: (k) => __call('storageRemove', [String(k)]) }),
 });
 self.nabbit = nabbit;
 for (const k of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'indexedDB', 'caches']) { try { self[k] = undefined; } catch (_) {} }
@@ -126,7 +146,11 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
           }
           case 'get': reply(msg, store()[msg.args[0]] ?? null); break;
           case 'set': { const s = store(); s[msg.args[0]] = msg.args[1]; const text = JSON.stringify(s); if (text.length > 1e6) throw new Error('Storage is full (1 MB).'); localStorage.setItem(`nabbit.plugin.${id}`, text); reply(msg, true); break; }
-          default: reply(msg, null, `Unknown request: ${msg.op}`);
+          default: {
+            // Everything else plug-ins can ask: src/plugin-host.js (it checks the permission)
+            const r = window.PluginHost ? await window.PluginHost.call(id, p, msg.op, msg.args) : null;
+            if (!r) reply(msg, null, `Unknown request: ${msg.op}`); else reply(msg, r.value);
+          }
         }
       } catch (err) { reply(msg, null, errText(err)); }
     };
@@ -139,6 +163,7 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     p.sourceReqs.clear();
     try { p.worker.terminate(); } catch { /* gone */ }
     running.delete(id);
+    if (window.PluginHost) window.PluginHost.stop(id);
     paintMenu();
   }
   let srcReqSeq = 0;
@@ -219,6 +244,8 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
   const ALLOWED = new Set(['P', 'B', 'I', 'EM', 'STRONG', 'H3', 'H4', 'UL', 'OL', 'LI', 'BR', 'SPAN', 'DIV', 'BUTTON', 'A', 'IMG', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH', 'CODE', 'SMALL', 'HR', 'PRE']);
   // A plug-in's page: its HTML with only plain tags kept (no scripts, styles, handlers or forms).
   function clean(html, id, panel) {
+    // (simple forms too, their values sent with a button's action: src/plugin-host.js)
+    if (window.PluginHost) return window.PluginHost.clean(html, (action, values) => { const p = running.get(id); if (p) p.worker.postMessage({ t: 'event', name: 'action', data: { panel, action, values } }); });
     const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
     const walk = (node) => {
       for (const c of [...node.childNodes]) {
@@ -276,7 +303,7 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
   const btn = $('lp-plug');
   function paintMenu() {
     if (!btn) return;
-    const any = [...running.values()].some((p) => p.commands.size || p.panels.size);
+    const any = [...running.values()].some((p) => p.commands.size || p.panels.size) || (window.PluginHost && window.PluginHost.hasMenus());
     btn.classList.toggle('hidden', !any);
   }
   if (btn) btn.addEventListener('click', (e) => {
@@ -290,6 +317,7 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
       for (const [pid, pn] of p.panels) item(`${pn.title} ›`, () => openPanel(id, pid), 'sub');
       for (const [cid, title] of p.commands) item(title, () => p.worker.postMessage({ t: 'command', id: cid }), 'sub');
     }
+    if (window.PluginHost) window.PluginHost.pluginMenu((label, fn) => item(label, fn, 'sub'));
     m.append(h('div', { className: 'lp-ctx-sep' }));
     item('Plug-ins & themes…', () => { const s = document.querySelector('.tab[data-tool="settings"]'); if (s) s.click(); setTimeout(() => { const g = $('st-px'); if (g) g.scrollIntoView({ block: 'start' }); }, 250); });
     document.body.append(m);
@@ -368,7 +396,8 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
         p.description ? h('p', { className: 'hint small', textContent: p.description }) : null,
         p.permissionText && p.permissionText.length ? h('p', { className: 'hint small st-ext-perm', textContent: `Can: ${p.permissionText.join('; ')}` }) : null,
         p.error ? h('p', { className: 'hint small st-ext-err', textContent: `Can't be used: ${p.error}` }) : null,
-        r && r.error ? h('p', { className: 'hint small st-ext-err', textContent: `Stopped with an error: ${r.error}` }) : null));
+        r && r.error ? h('p', { className: 'hint small st-ext-err', textContent: `Stopped with an error: ${r.error}` }) : null,
+        p.enabled && window.PluginHost ? window.PluginHost.settingsUi(p) : null));
     }
   }
   if ($('st-px')) {
@@ -402,5 +431,5 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     for (const p of l.plugins) if (p.enabled) { const err = await startPlugin(p.id); if (err) console.warn(`Plug-in ${p.id}:`, err); }
   }
   if (api.extList) setTimeout(startAll, 1500);
-  window.NabbitPlugins = { running, start: startPlugin, stop: stopPlugin, applyTheme, paintSettings, hasSources, querySources, mountSourcePanels, list: () => list };
+  window.NabbitPlugins = { running, paintMenu, start: startPlugin, stop: stopPlugin, applyTheme, paintSettings, hasSources, querySources, mountSourcePanels, list: () => list };
 })();

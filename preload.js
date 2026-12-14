@@ -333,6 +333,8 @@ contextBridge.exposeInMainWorld('api', {
   onExtTheme: (cb) => ipcRenderer.on('ext-theme', (_e, t) => cb(t)),
   extThemeRead: (id) => ipcRenderer.invoke('ext-theme-read', id),
   extThemePreview: (id, json, css) => ipcRenderer.invoke('ext-theme-preview', id, json, css),
+  extSaveFile: (id, name, data) => ipcRenderer.invoke('ext-save-file', id, name, data),
+  extAppInfo: () => ipcRenderer.invoke('ext-app-info'),
   extThemeSave: (id, json, css) => ipcRenderer.invoke('ext-theme-save', id, json, css),
   extThemeAddFile: (id, kind) => ipcRenderer.invoke('ext-theme-add-file', id, kind),
   extThemeExport: (id) => ipcRenderer.invoke('ext-theme-export', id),

@@ -958,6 +958,8 @@
     if (!t.stream && t.path && window.TagEditor && tracks.some((x) => x.path === t.path)) item('Edit details…', () => window.TagEditor.open([t.path]));
     if (!t.stream && t.path && window.CoverFinder && tracks.some((x) => x.path === t.path)) item('Find a new cover…', () => window.CoverFinder.open(t));
     item('Show in folder', () => window.api.showItem(t.path));
+    // Plug-ins' own items (src/plugin-host.js)
+    if (window.PluginHost) window.PluginHost.songMenu(item, sep, t);
     document.body.append(m);
     const r = m.getBoundingClientRect();
     m.style.left = `${Math.min(x, window.innerWidth - r.width - 8)}px`;

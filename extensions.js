@@ -10,9 +10,17 @@
 // PLUGIN_API below and the example). Plug-ins are off until you turn each one on.
 
 const PERMISSIONS = {
-  player: 'See what’s playing and control playback',
+  player: 'See what’s playing and control the music (play, pause, seek, volume, the queue)',
+  library: 'Read your music library and playlists',
+  video: 'See what video is on and control the video player',
+  ui: 'Add buttons, menu items, keyboard shortcuts and windows to Nabbit',
+  style: 'Change how Nabbit looks (CSS of its own)',
+  audio: 'Hear the music as it plays (its spectrum, loudness and beat)',
+  files: 'Open files you pick and save files where you say',
+  clipboard: 'Copy text to your clipboard',
+  links: 'Open web pages in your browser',
   network: 'Fetch things from the internet (https only)',
-  notify: 'Show messages in Nabbit',
+  notify: 'Show messages in Nabbit and notifications on your desktop',
   panel: 'Add a page of its own to Player mode',
   sources: 'Provide video streams for Movies & TV',
 };
@@ -27,7 +35,30 @@ function pluginManifest(json, folder) {
   const main = str(json.main, 100) || 'plugin.js';
   if (!/^[\w.-]+\.js$/.test(main)) throw new Error('"main" should be a .js file in the plug-in’s folder.');
   const perms = (Array.isArray(json.permissions) ? json.permissions : []).map(String).filter((p) => p in PERMISSIONS);
-  return { id, name: str(json.name, 60) || id, version: str(json.version, 20) || '0.0.0', description: str(json.description, 300), author: str(json.author, 60), main, permissions: [...new Set(perms)] };
+  return { id, name: str(json.name, 60) || id, version: str(json.version, 20) || '0.0.0', description: str(json.description, 300), author: str(json.author, 60), main, permissions: [...new Set(perms)], settings: pluginSettings(json.settings) };
+}
+// Its own settings, shown under it in Settings → Plug-ins & themes: [{ key, label, type: 'toggle' | 'text' |
+// 'number' | 'select' | 'color', default, options: [{ value, label }] (select), min, max, step (number) }].
+const SETTING_TYPES = ['toggle', 'text', 'number', 'select', 'color'];
+function pluginSettings(list) {
+  const out = [];
+  for (const d of Array.isArray(list) ? list.slice(0, 30) : []) {
+    if (!d || typeof d !== 'object') continue;
+    const key = str(d.key, 40);
+    if (!/^[\w.-]{1,40}$/.test(key) || out.some((x) => x.key === key)) continue;
+    const type = SETTING_TYPES.includes(d.type) ? d.type : 'text';
+    const s = { key, label: str(d.label, 80) || key, type };
+    if (type === 'toggle') s.default = d.default === true;
+    else if (type === 'number') { s.default = Number.isFinite(+d.default) ? +d.default : 0; for (const k of ['min', 'max', 'step']) if (Number.isFinite(+d[k])) s[k] = +d[k]; }
+    else if (type === 'select') {
+      s.options = (Array.isArray(d.options) ? d.options : []).slice(0, 50).map((o) => (o && typeof o === 'object' ? { value: str(String(o.value ?? ''), 100), label: str(String(o.label ?? o.value ?? ''), 80) } : { value: str(String(o), 100), label: str(String(o), 80) })).filter((o) => o.value);
+      if (!s.options.length) continue;
+      s.default = s.options.some((o) => o.value === String(d.default)) ? String(d.default) : s.options[0].value;
+    } else if (type === 'color') s.default = /^#[0-9a-f]{6}$/i.test(d.default || '') ? d.default : '#ff2a1f';
+    else s.default = str(d.default == null ? '' : String(d.default), 500);
+    out.push(s);
+  }
+  return out;
 }
 const VAR = /^--[a-z0-9-]{1,40}$/i;
 const VALUE = /^[^;{}<>\\]{1,300}$/;
@@ -102,17 +133,48 @@ const EXAMPLE_PLUGIN = {
     main: 'plugin.js', permissions: ['player', 'notify', 'panel'],
   }, null, 2),
   'plugin.js': `// Sleep timer: an example Nabbit plug-in. It runs in a worker of its own; \`nabbit\` is its way to Nabbit.
+// Everything returns a promise. Ask for what it needs in plugin.json "permissions"; you approve them when
+// you turn it on. Events come to nabbit.on(name, fn).
 //
-//   nabbit.command(id, title, fn)          a command (Player → Plug-ins menu)
-//   nabbit.panel(id, title)                a page of its own in Player mode ('panel' permission);
-//   nabbit.render(id, html)                  its content: simple HTML (no scripts); <button data-action="x">
-//                                            calls nabbit.on('action', ({ panel, action }) => …)
-//   nabbit.on('song', fn)                  the song changed: { title, artist, album, duration } ('player')
-//   nabbit.on('state', fn)                 playing or paused: { playing, position } ('player')
-//   nabbit.player.pause() / .resume() / .next() / .previous() / .now()   ('player')
-//   nabbit.toast(text)                     a message at the bottom of the window ('notify')
-//   nabbit.fetch(url, { method, headers, body }) → { status, text }       https only ('network')
-//   nabbit.storage.get(key) / .set(key, value)    kept for this plug-in
+// Always
+//   nabbit.command(id, title, fn)           a command in the play bar's Plug-ins menu
+//   nabbit.storage.get(k) / .set(k, v) / .keys() / .remove(k)     kept for this plug-in (1 MB)
+//   nabbit.settings.all() / .get(k)         its settings (plugin.json "settings": [{ key, label, type:
+//                                           'toggle' | 'text' | 'number' | 'select' | 'color', default,
+//                                           options, min, max, step }]), shown under it in Settings;
+//                                           on('settings', all) when you change one
+//   nabbit.app.mode() / .info()             which section is showing ('player', 'video', 'toolbox' …);
+//                                           on('mode', { mode })
+//   nabbit.bus.send(topic, data)            to every other plug-in: on('bus', { from, topic, data })
+// 'player'   nabbit.player.pause() .resume() .toggle() .next() .previous() .seek(sec) .volume(0–1?)
+//            .time() → { t, duration, playing }  .now() / .song() (the song, in detail)  .lyrics()
+//            .play(song) .playNext(song) .addToQueue(song)   (a song from nabbit.library)
+//            on('song', song)  on('state', { playing })  on('time', { t, duration }) (each second)
+// 'library'  nabbit.library.songs({ q, artist, album, limit }) → [{ path, title, artist, album, … }]
+//            .artists() .albums(artist?) .playlists() .playlist(idOrName)
+// 'video'    nabbit.video.now() → { file, name, t, duration, playing }  .toggle() .pause() .seek(sec)
+//            .list() (your videos)  .open(file)
+//            on('video', now)  on('video-state', { playing, t })  on('video-time', { t, duration })
+// 'ui'       nabbit.ui.button(id, { where: 'playbar' | 'video', label: '★', title })  → on('ui:button', { id })
+//            nabbit.ui.menuItem(id, { where: 'song' | 'plugins', label })   → on('ui:menu', { id, song })
+//            nabbit.ui.shortcut(id, 'Ctrl+Shift+L')                          → on('ui:key', { id })
+//            nabbit.ui.window(id, { title, html, width, height, x, y })  .update(id, html)  .close(id)
+//              its HTML: plain tags, simple style="", and forms: <input data-field="name">, <select>,
+//              <textarea>, <button data-action="go">  → on('ui:action', { window, action, values })
+//            nabbit.ui.canvas(id, { title, width, height }) → { canvas, ctx, scale }: draw on it
+//              (an OffscreenCanvas); on('ui:pointer', { id, x, y }) when it's clicked
+//            nabbit.ui.dialog({ title, text | html, buttons: ['Cancel', 'OK'] }) → { button, values }
+//            nabbit.ui.remove(id)                    a button, menu item, shortcut or window
+// 'panel'    nabbit.panel(id, title) / nabbit.render(id, html)   a page in Player mode (the same HTML);
+//            its buttons → on('action', { panel, action, values })
+// 'style'    nabbit.style.set(css) / .clear()       CSS of its own over Nabbit's look (no internet in it)
+// 'audio'    nabbit.audio.now() → { bands: [16 × 0–1], energy, pulse, rms }
+//            nabbit.audio.watch(fps) / .unwatch()   → on('audio', { bands, energy, pulse, rms })
+// 'files'    nabbit.files.open({ accept: '.txt,.json', as: 'text' | 'base64' }) → { name, text | base64 } or null
+//            nabbit.files.save(name, text | { base64 }) → the name saved, or null (you pick where)
+// 'clipboard' nabbit.clipboard.write(text)    'links' nabbit.open(httpsUrl)
+// 'notify'   nabbit.toast(text)  nabbit.notify(title, body) (a desktop notification)
+// 'network'  nabbit.fetch(url, { method, headers, body }) → { status, ok, text }   (https only)
 
 let until = 0, endOfSong = false, timer = null;
 function stop() {
@@ -171,4 +233,4 @@ Pictures: png, jpg, gif, webp, avif, svg. Fonts: woff2, woff, ttf, otf. Nothing 
 // The colours a theme can set (Nabbit's own, read from the page when making an example).
 const THEME_VARS = ['--bg', '--panel', '--panel-2', '--line', '--line-strong', '--text', '--muted', '--hover', '--active', '--accent', '--on-accent', '--red', '--on-red', '--ok', '--err'];
 
-module.exports = { PERMISSIONS, pluginManifest, themeManifest, cleanCss, themeSheet, localUrls, assetFile, MIME, EXAMPLE_PLUGIN, exampleTheme, THEME_VARS };
+module.exports = { PERMISSIONS, pluginManifest, pluginSettings, themeManifest, cleanCss, themeSheet, localUrls, assetFile, MIME, EXAMPLE_PLUGIN, exampleTheme, THEME_VARS };

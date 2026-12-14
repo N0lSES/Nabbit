@@ -5449,3 +5449,33 @@ button.mt-ep-pic:focus-visible { outline: none; border-color: var(--text); }
 .mt-src-menu { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line); background: var(--panel); }
 .mt-top .mt-src-menu { background: rgba(0, 0, 0, .65); border-color: rgba(255, 255, 255, .25); }
 .mt-top .mt-src-menu .ghost { background: rgba(255, 255, 255, .08); color: #fff; border-color: rgba(255, 255, 255, .3); }
+
+/* ---------- Plug-ins: windows, dialogs, their forms, their settings (src/plugin-host.js) ---------- */
+.pg-win { position: fixed; display: flex; flex-direction: column; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); background: var(--panel); color: var(--text); border: 1px solid var(--line-strong, var(--line)); box-shadow: 0 14px 40px rgba(0, 0, 0, .5); font: 12px var(--mono); }
+.pg-win-h { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 12px; border-bottom: 1px solid var(--line); cursor: move; user-select: none; touch-action: none; }
+.pg-win-h b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pg-win-who { margin-right: auto; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.pg-win-x { border: 0; background: none; color: var(--muted); cursor: pointer; font: 13px var(--mono); padding: 2px 6px; }
+.pg-win-x:hover, .pg-win-x:focus-visible { color: var(--text); outline: none; }
+.pg-win-b { padding: 12px; overflow: auto; }
+.pg-canvas { display: block; }
+.pg-win .pg-win-b:has(> .pg-canvas) { padding: 0; }
+.pg-dlg-back { position: fixed; inset: 0; z-index: 5000; display: grid; place-items: center; background: rgba(0, 0, 0, .55); }
+.pg-dlg { width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 40px); display: flex; flex-direction: column; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong, var(--line)); box-shadow: 0 18px 50px rgba(0, 0, 0, .6); font: 12px var(--mono); }
+.pg-dlg .pg-win-h { cursor: default; }
+.pg-dlg-btns { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.pg-html { line-height: 1.5; }
+.pg-html p { margin: 0 0 8px; }
+.pg-html h1, .pg-html h2, .pg-html h3, .pg-html h4 { margin: 4px 0 8px; font-family: var(--mono); }
+.pg-html input[type=text], .pg-html input[type=number], .pg-html input[type=search], .pg-html input[type=date], .pg-html input[type=time], .pg-html select, .pg-html textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); font: 12px var(--mono); padding: 5px 8px; max-width: 100%; }
+.pg-html input:focus, .pg-html select:focus, .pg-html textarea:focus { outline: none; border-color: var(--text); }
+.pg-html label { display: inline-flex; align-items: center; gap: 6px; margin: 2px 10px 2px 0; }
+.pg-html table { border-collapse: collapse; width: 100%; }
+.pg-html td, .pg-html th { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; }
+.pg-html img { max-width: 100%; }
+.pg-html .muted, .pg-html .hint { color: var(--muted); }
+.pg-btn { font-size: 13px; }
+.st-ext-set { display: grid; gap: 6px; margin: 6px 0 2px 26px; padding: 8px 10px; border-left: 2px solid var(--line); }
+.st-ext-field { display: flex; align-items: center; gap: 10px; font: 12px var(--mono); }
+.st-ext-field span { min-width: 140px; color: var(--muted); }
+.st-ext-field input[type=text], .st-ext-field input[type=number], .st-ext-field select { background: var(--bg); color: var(--text); border: 1px solid var(--line); font: 12px var(--mono); padding: 4px 8px; }

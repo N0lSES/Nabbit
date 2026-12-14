@@ -8188,6 +8188,19 @@ ipcMain.handle('ext-plugin-code', (_e, id) => {
   if (!isFile(file)) throw new Error(`${p.main} is missing from the plug-in’s folder.`);
   return { code: fs.readFileSync(file, 'utf8').slice(0, 2000000), manifest: p };
 });
+// A plug-in saving a file ('files' permission): only where you say, in a Save dialog. → its name, or null.
+ipcMain.handle('ext-save-file', async (_e, id, name, data = {}) => {
+  const p = extScan('plugins').find((x) => x.id === id && !x.error);
+  if (!p || pluginsOn()[p.id] !== true || !p.permissions.includes('files')) throw new Error('This plug-in may not save files.');
+  const safe = String(name || 'file.txt').replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ').trim().slice(0, 120) || 'file.txt';
+  const buf = data && typeof data.base64 === 'string' ? Buffer.from(data.base64, 'base64') : Buffer.from(String((data && data.text) || ''), 'utf8');
+  if (buf.length > 50 * 1024 * 1024) throw new Error('That\'s bigger than 50 MB.');
+  const r = await dialog.showSaveDialog(win, { title: `${p.name}: save a file`, defaultPath: path.join(app.getPath('downloads'), safe) });
+  if (r.canceled || !r.filePath) return null;
+  fs.writeFileSync(r.filePath, buf);
+  return path.basename(r.filePath);
+});
+ipcMain.handle('ext-app-info', () => ({ version: app.getVersion() }));
 // A plug-in's internet request (with the 'network' permission): https only, through Nabbit.
 ipcMain.handle('ext-fetch', async (_e, id, url, o = {}) => {
   const p = extScan('plugins').find((x) => x.id === id && !x.error);

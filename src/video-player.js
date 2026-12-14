@@ -2335,5 +2335,7 @@
 
   // A video opened anywhere in Nabbit (Recent downloads, the conversion window's Open: main.js) plays here.
   if (api.onVideoOpen) api.onVideoOpen((p) => { if (window.NabbitMode) window.NabbitMode.set('video'); load(p); });
-  window.VideoPlayer = { follow, adopt, open: (file) => { if (window.NabbitMode) window.NabbitMode.set('video'); load(file); }, get current() { return cur ? { file: cur.file, t: abs(), d: dur(), mode: cur.mode } : null; } };
+  window.VideoPlayer = { follow, adopt, open: (file) => { if (window.NabbitMode) window.NabbitMode.set('video'); load(file); }, get current() { return cur ? { file: cur.file, t: abs(), d: dur(), mode: cur.mode } : null; },
+    // (for plug-ins: src/plugin-host.js)
+    get playing() { return !!cur && !video.paused && !video.ended; }, toggle: () => playPause(), pause: () => { if (cur && !video.paused) playPause(); }, seek: (t) => { if (cur) seekTo(Math.max(0, Math.min(Number(t) || 0, dur() || 0))); } };
 })();
