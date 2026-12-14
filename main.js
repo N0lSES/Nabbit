@@ -13158,8 +13158,11 @@ ytHome = require('./youtube-home.js').setup({
   cookieFile: () => ytCookieFile({ always: true }),
   win: () => win,
 });
+// Movies & TV: TMDB for what films and shows are, your own files and media server for playing them.
+const moviesTv = require('./movies-tv.js').setup({ app, ipcMain, net, enc, dec, open: secretOpen });
 const { vpLib, videoMoves, ytMovingSet } = require('./video-main.js')({
   app, ipcMain, dialog, FFMPEG, FFPROBE, bgSpawn, downloadDir, isFile, uniquePath, libKnown, libLoad, libSave, win: () => win,
+  net, remote: (key) => moviesTv.resolve(key), remotePlayed: (key) => moviesTv.played(key),
 });
 
 // ---------- Compressor ----------
