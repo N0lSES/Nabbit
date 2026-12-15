@@ -2,6 +2,25 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.8.0
+
+Movies & TV in the Video section, and plug-ins that can do far more.
+
+### 🎬 Movies & TV
+- **A new page in Video** (Your videos / Movies & TV): trending, popular and top-rated films and shows with their posters, a big pick at the top, search for titles and people, and **My list**
+- **Each title's page:** backdrop, poster, rating, runtime, genres to browse, cast (each with their own page), the trailer, **More like this**, and where to stream, rent or buy it where you live
+- **Seasons and episodes** with pictures: what you've watched, where you are, and ▶ Carry on
+- **Plays what you have:** your own files (matched by name), or your own **Jellyfin, Emby or Plex** server, played in Nabbit's player and marked played on the server too
+- No key or sign-up needed: the details come from TMDB, through Nabbit's own server
+
+### 🧩 Plug-ins
+- **Much more they can do,** each asked for and approved when you turn a plug-in on:
+  - buttons on the play bar and video bar, items in a song's right-click menu, keyboard shortcuts, dialogs, and windows of their own (with forms, or a canvas to draw on)
+  - their own look for Nabbit (CSS), your library and playlists, seeking, volume and your queue, the video player, the music's spectrum and beat, and opening and saving files you pick
+- **Their own settings,** under them in Settings → Plug-ins & themes
+- Plug-ins can talk to each other
+- The full list is in the example plug-in (Settings → Plug-ins & themes → Add the example)
+
 ## 0.7.0
 
 A whole new Video section, with ReShade effects, YouTube channels you follow and recommendations. Plus your own Discord bot, friends, and a room for your Nabbit.
