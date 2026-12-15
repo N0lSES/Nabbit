@@ -905,7 +905,7 @@
     k.classList.remove('hidden');
   }
   // ---------- Home: arrow keys (and a game controller) move between the cards ----------
-  const NAV = '.vh-modes button, .mt-card, .mt-person, .mt-ep-pic, .mt-stab, .mt-hero .primary, .mt-top .mt-acts button, .vh-card:not(.vh-dl), .vh-ep, .vh-hero .primary, .vh-now .primary, .vh-more, .vh-fold-h, .vh-tabs button, .vh-back, .vh-show-top .primary, .vh-ch-btns button';
+  const NAV = '.vh-modes button, .mtv-card, .mtv-person, .mtv-ep-pic, .mtv-stab, .mtv-hero .primary, .mtv-top .mtv-acts button, .vh-card:not(.vh-dl), .vh-ep, .vh-hero .primary, .vh-now .primary, .vh-more, .vh-fold-h, .vh-tabs button, .vh-back, .vh-show-top .primary, .vh-ch-btns button';
   const navTargets = () => [...homeEl.querySelectorAll(NAV)].filter((x) => x.offsetParent !== null && !x.disabled);
   function homeMove(dir) {
     const all = navTargets();

@@ -33,17 +33,17 @@
   }
   async function pickPluginSource(query, triggerEl, hostEl) {
     if (!window.NabbitPlugins || !window.NabbitPlugins.querySources || !api.extStreamRegister || !hostEl) return;
-    const old = hostEl.querySelector('.mt-src-menu');
+    const old = hostEl.querySelector('.mtv-src-menu');
     if (old) { old.remove(); return; }
     const prev = triggerEl ? triggerEl.textContent : '';
     if (triggerEl) { triggerEl.disabled = true; triggerEl.textContent = 'Finding…'; }
     try {
       const items = await window.NabbitPlugins.querySources({ ...query, all: true });
-      const existing = hostEl.querySelector('.mt-src-menu');
+      const existing = hostEl.querySelector('.mtv-src-menu');
       if (existing) existing.remove();
-      const box = h('div', 'mt-src-menu');
+      const box = h('div', 'mtv-src-menu');
       if (!items.length) {
-        box.append(h('span', 'mt-sub', 'No working sources found.'));
+        box.append(h('span', 'mtv-sub', 'No working sources found.'));
       } else {
         for (const item of items) {
           const b = btn('ghost small', `▶ ${item.label || item.provider}`, async () => {
@@ -102,37 +102,37 @@
   // ---------- Pieces ----------
   // A poster card: the picture (2:3), its title and year; badges for what you have.
   function poster(c) {
-    const el = h('button', 'mt-card');
+    const el = h('button', 'mtv-card');
     el.type = 'button';
     el.dataset.k = `${c.kind}${c.id}`;
-    const pic = h('span', 'mt-pic');
-    if (c.poster) { const i = h('img'); i.loading = 'lazy'; i.alt = ''; i.src = c.poster; i.onload = () => i.classList.add('in'); pic.append(i); } else pic.append(h('span', 'mt-noimg', c.title));
-    if (c.rating) pic.append(h('span', 'mt-rate', `★ ${c.rating.toFixed(1)}`));
-    const badges = h('span', 'mt-badges');
-    if (onPc(c)) badges.append(h('i', 'mt-b pc', 'On this PC'));
-    if (have[c.kind] && have[c.kind].has(c.id)) badges.append(h('i', 'mt-b srv', 'On your server'));
+    const pic = h('span', 'mtv-pic');
+    if (c.poster) { const i = h('img'); i.loading = 'lazy'; i.alt = ''; i.src = c.poster; i.onload = () => i.classList.add('in'); pic.append(i); } else pic.append(h('span', 'mtv-noimg', c.title));
+    if (c.rating) pic.append(h('span', 'mtv-rate', `★ ${c.rating.toFixed(1)}`));
+    const badges = h('span', 'mtv-badges');
+    if (onPc(c)) badges.append(h('i', 'mtv-b pc', 'On this PC'));
+    if (have[c.kind] && have[c.kind].has(c.id)) badges.append(h('i', 'mtv-b srv', 'On your server'));
     if (badges.childNodes.length) pic.append(badges);
-    el.append(pic, h('b', null, c.title), h('span', 'mt-sub', [c.year, c.kind === 'tv' ? 'Show' : 'Film'].filter(Boolean).join(' · ')));
+    el.append(pic, h('b', null, c.title), h('span', 'mtv-sub', [c.year, c.kind === 'tv' ? 'Show' : 'Film'].filter(Boolean).join(' · ')));
     el.onclick = () => go({ v: 'title', kind: c.kind, id: c.id });
     return el;
   }
   // A row that scrolls sideways, with ‹ › on its ends.
   function row(titleText, items, more) {
-    const sec = h('section', 'mt-row');
-    const hd = h('div', 'mt-h');
+    const sec = h('section', 'mtv-row');
+    const hd = h('div', 'mtv-h');
     hd.append(h('b', null, titleText));
-    if (more) hd.append(btn('mt-more', 'See all ›', more));
-    const strip = h('div', 'mt-strip');
+    if (more) hd.append(btn('mtv-more', 'See all ›', more));
+    const strip = h('div', 'mtv-strip');
     for (const c of items) strip.append(c.nodeType ? c : poster(c));
-    const nav = (d) => btn(`mt-nav ${d < 0 ? 'l' : 'r'}`, d < 0 ? '‹' : '›', () => strip.scrollBy({ left: d * strip.clientWidth * 0.85, behavior: 'smooth' }), d < 0 ? 'Back' : 'More');
-    const wrap = h('div', 'mt-strip-w');
+    const nav = (d) => btn(`mtv-nav ${d < 0 ? 'l' : 'r'}`, d < 0 ? '‹' : '›', () => strip.scrollBy({ left: d * strip.clientWidth * 0.85, behavior: 'smooth' }), d < 0 ? 'Back' : 'More');
+    const wrap = h('div', 'mtv-strip-w');
     wrap.append(nav(-1), strip, nav(1));
     sec.append(hd, wrap);
     return sec;
   }
-  function grid(items) { const g = h('div', 'mt-grid'); for (const c of items) g.append(poster(c)); return g; }
-  function note(text, ...extra) { const p = h('div', 'mt-note'); p.append(h('p', null, text), ...extra); return p; }
-  const spin = () => h('div', 'mt-load', 'Loading…');
+  function grid(items) { const g = h('div', 'mtv-grid'); for (const c of items) g.append(poster(c)); return g; }
+  function note(text, ...extra) { const p = h('div', 'mtv-note'); p.append(h('p', null, text), ...extra); return p; }
+  const spin = () => h('div', 'mtv-load', 'Loading…');
 
   // ---------- Getting about ----------
   function go(v, replace) {
@@ -144,8 +144,8 @@
   function back() { if (stack.length > 1) { stack.pop(); paint(false); } }
 
   function makeBar() {
-    bar = h('div', 'mt-bar');
-    backBtn = btn('mt-back', '‹ Back', back, 'Back (Backspace)');
+    bar = h('div', 'mtv-bar');
+    backBtn = btn('mtv-back', '‹ Back', back, 'Back (Backspace)');
     qIn = h('input');
     qIn.type = 'search';
     qIn.placeholder = 'Search films, shows and people…';
@@ -161,9 +161,9 @@
     };
     qIn.onkeydown = (e) => { if (e.key === 'Escape') { qIn.value = ''; qIn.oninput(); } };
     bar.append(backBtn, qIn,
-      btn('mt-tool', 'Home', () => { stack.length = 0; go({ v: 'browse' }); }, 'Movies & TV home'),
-      btn('mt-tool', 'My list', () => go({ v: 'list' }), 'Films and shows you saved'),
-      btn('mt-tool mt-gear', '⚙', () => go({ v: 'setup' }), 'TMDB key, your country, your media servers'));
+      btn('mtv-tool', 'Home', () => { stack.length = 0; go({ v: 'browse' }); }, 'Movies & TV home'),
+      btn('mtv-tool', 'My list', () => go({ v: 'list' }), 'Films and shows you saved'),
+      btn('mtv-tool mtv-gear', '⚙', () => go({ v: 'setup' }), 'TMDB key, your country, your media servers'));
   }
 
   async function paint(fresh) {
@@ -176,12 +176,12 @@
     const my = v;
     try {
       if (!conf) conf = await api.mtvConfig();
-      const el = h('div', 'mt-view');
+      const el = h('div', 'mtv-view');
       if (v.v === 'browse') await paintBrowse(el);
       else if (v.v === 'search') await paintSearch(el, v.q);
       else if (v.v === 'title') await paintTitle(el, v);
       else if (v.v === 'person') await paintPerson(el, v.id);
-      else if (v.v === 'genre') el.append(h('h2', 'mt-page-h', `${v.name} ${v.kind === 'tv' ? 'shows' : 'films'}`), grid(await api.mtvGenre(v.kind, v.id)));
+      else if (v.v === 'genre') el.append(h('h2', 'mtv-page-h', `${v.name} ${v.kind === 'tv' ? 'shows' : 'films'}`), grid(await api.mtvGenre(v.kind, v.id)));
       else if (v.v === 'list') paintList(el);
       else if (v.v === 'setup') await paintSetup(el);
       if (my !== viewNow()) return;
@@ -205,16 +205,16 @@
       if (!r.items.length) continue;
       el.append(row(r.title, pick && r === rows[0] ? r.items.filter((x) => x !== pick) : r.items));
     }
-    el.append(h('p', 'mt-credit', 'Pictures and details: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.'));
+    el.append(h('p', 'mtv-credit', 'Pictures and details: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.'));
   }
   function hero(c) {
-    const el = h('div', 'mt-hero');
-    const img = h('img', 'mt-hero-img');
+    const el = h('div', 'mtv-hero');
+    const img = h('img', 'mtv-hero-img');
     img.alt = ''; img.src = c.backdrop.replace('/w780/', '/w1280/');
     img.onload = () => img.classList.add('in');
-    const txt = h('div', 'mt-hero-t');
-    txt.append(h('span', 'mt-kick', 'Trending'), h('h2', null, c.title), h('p', 'mt-sub', [c.year, c.kind === 'tv' ? 'Show' : 'Film', c.rating ? `★ ${c.rating.toFixed(1)}` : ''].filter(Boolean).join(' · ')), h('p', 'mt-ov', c.overview));
-    const acts = h('div', 'mt-acts');
+    const txt = h('div', 'mtv-hero-t');
+    txt.append(h('span', 'mtv-kick', 'Trending'), h('h2', null, c.title), h('p', 'mtv-sub', [c.year, c.kind === 'tv' ? 'Show' : 'Film', c.rating ? `★ ${c.rating.toFixed(1)}` : ''].filter(Boolean).join(' · ')), h('p', 'mtv-ov', c.overview));
+    const acts = h('div', 'mtv-acts');
     acts.append(btn('primary', 'More about it', () => go({ v: 'title', kind: c.kind, id: c.id })), listBtn(c));
     txt.append(acts);
     el.append(img, txt);
@@ -225,17 +225,17 @@
   async function paintSearch(el, q) {
     await loadLocal();
     const r = await api.mtvSearch(q);
-    el.append(h('h2', 'mt-page-h', `“${q}”`));
+    el.append(h('h2', 'mtv-page-h', `“${q}”`));
     if (!r.titles.length && !r.people.length) { el.append(note('Nothing found.')); return; }
     if (r.people.length) el.append(row('People', r.people.map(personCard)));
     if (r.titles.length) el.append(grid(r.titles));
   }
   function personCard(p) {
-    const el = h('button', 'mt-person');
+    const el = h('button', 'mtv-person');
     el.type = 'button';
-    const ph = h('span', 'mt-face');
+    const ph = h('span', 'mtv-face');
     if (p.photo) { const i = h('img'); i.loading = 'lazy'; i.alt = ''; i.src = p.photo; ph.append(i); } else ph.append(h('span', null, (p.name || '?').slice(0, 1)));
-    el.append(ph, h('b', null, p.name), h('span', 'mt-sub', p.role || p.dept || (p.eps ? `${p.eps} episodes` : '')));
+    el.append(ph, h('b', null, p.name), h('span', 'mtv-sub', p.role || p.dept || (p.eps ? `${p.eps} episodes` : '')));
     if (p.role && p.eps) el.lastChild.textContent = `${p.role} · ${p.eps} ep.`;
     el.onclick = () => go({ v: 'person', id: p.id });
     return el;
@@ -244,7 +244,7 @@
   // ---------- A title ----------
   function listBtn(c) {
     const on = () => list.some((x) => x.kind === c.kind && x.id === c.id);
-    const b = btn('ghost mt-listbtn', '', async () => { list = await api.mtvListSet(c, !on()); paintB(); });
+    const b = btn('ghost mtv-listbtn', '', async () => { list = await api.mtvListSet(c, !on()); paintB(); });
     const paintB = () => { b.textContent = on() ? '✓ In my list' : '+ My list'; b.setAttribute('aria-pressed', String(on())); };
     paintB();
     return b;
@@ -255,23 +255,23 @@
     const lm = v.kind === 'movie' ? localMovie(t) : null;
     const ls = v.kind === 'tv' ? localShow(t) : null;
     // The top: backdrop, poster, what it is
-    const top = h('div', 'mt-top');
-    if (t.backdrop) { const b = h('img', 'mt-top-bg'); b.alt = ''; b.src = t.backdrop; b.onload = () => b.classList.add('in'); top.append(b); }
-    const inner = h('div', 'mt-top-in');
-    const pp = h('div', 'mt-top-poster');
+    const top = h('div', 'mtv-top');
+    if (t.backdrop) { const b = h('img', 'mtv-top-bg'); b.alt = ''; b.src = t.backdrop; b.onload = () => b.classList.add('in'); top.append(b); }
+    const inner = h('div', 'mtv-top-in');
+    const pp = h('div', 'mtv-top-poster');
     if (t.poster) { const i = h('img'); i.alt = ''; i.src = t.poster; pp.append(i); }
-    const info = h('div', 'mt-top-info');
+    const info = h('div', 'mtv-top-info');
     info.append(h('h1', null, t.title));
     const facts = [t.year, t.cert, t.runtime ? (v.kind === 'tv' ? `${t.runtime} min episodes` : `${Math.floor(t.runtime / 60) ? `${Math.floor(t.runtime / 60)} h ` : ''}${t.runtime % 60} min`) : '', v.kind === 'tv' && t.seasons.length ? `${t.seasons.filter((s) => s.n > 0).length} season${t.seasons.filter((s) => s.n > 0).length === 1 ? '' : 's'}` : '', t.rating ? `★ ${t.rating.toFixed(1)}` : ''].filter(Boolean);
-    info.append(h('p', 'mt-facts', facts.join(' · ')));
-    const gl = h('div', 'mt-genres');
-    for (const g of t.genreIds || []) gl.append(btn('mt-genre', g.name, () => go({ v: 'genre', kind: v.kind, id: g.id, name: g.name })));
+    info.append(h('p', 'mtv-facts', facts.join(' · ')));
+    const gl = h('div', 'mtv-genres');
+    for (const g of t.genreIds || []) gl.append(btn('mtv-genre', g.name, () => go({ v: 'genre', kind: v.kind, id: g.id, name: g.name })));
     info.append(gl);
-    if (t.tagline) info.append(h('p', 'mt-tagline', t.tagline));
-    info.append(h('p', 'mt-ov', t.overview || 'No overview yet.'));
-    if (t.by.length) info.append(h('p', 'mt-by', `${v.kind === 'tv' ? 'Created by' : 'Directed by'} ${t.by.join(', ')}`));
-    if (t.next) info.append(h('p', 'mt-by', `Next episode: S${t.next.s} E${t.next.e}${t.next.date ? `, ${new Date(t.next.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`));
-    const acts = h('div', 'mt-acts');
+    if (t.tagline) info.append(h('p', 'mtv-tagline', t.tagline));
+    info.append(h('p', 'mtv-ov', t.overview || 'No overview yet.'));
+    if (t.by.length) info.append(h('p', 'mtv-by', `${v.kind === 'tv' ? 'Created by' : 'Directed by'} ${t.by.join(', ')}`));
+    if (t.next) info.append(h('p', 'mtv-by', `Next episode: S${t.next.s} E${t.next.e}${t.next.date ? `, ${new Date(t.next.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`));
+    const acts = h('div', 'mtv-acts');
     // ▶: a film from this PC or your server; a show: where you are in it (its next episode you have)
     if (v.kind === 'movie') {
       if (lm) acts.append(btn('primary', lm.seen && lm.seen.t > 10 && !lm.seen.done ? '▶ Carry on' : '▶ Play', () => play(lm.file), 'From this PC'));
@@ -299,16 +299,16 @@
     info.append(acts);
     // Where to watch (when you don't have it): the services that carry it where you are
     if (t.providers && (t.providers.stream.length || t.providers.free.length || t.providers.rent.length || t.providers.buy.length)) {
-      const pv = h('div', 'mt-prov');
+      const pv = h('div', 'mtv-prov');
       const group = (label, ps) => {
         if (!ps.length) return;
-        const g = h('div', 'mt-prov-g');
+        const g = h('div', 'mtv-prov-g');
         g.append(h('span', null, label));
         for (const p of ps) { const i = h('img'); i.src = p.logo; i.alt = p.name; i.title = p.name; g.append(i); }
         pv.append(g);
       };
       group('Stream', t.providers.stream); group('Free', t.providers.free); group('Rent', t.providers.rent); group('Buy', t.providers.buy);
-      if (t.providers.link) pv.append(btn('mt-more', 'Where to watch ↗', () => ext(t.providers.link), 'TMDB\'s page, with JustWatch\'s links'));
+      if (t.providers.link) pv.append(btn('mtv-more', 'Where to watch ↗', () => ext(t.providers.link), 'TMDB\'s page, with JustWatch\'s links'));
       info.append(pv);
     }
     inner.append(pp, info);
@@ -330,10 +330,10 @@
     return null;
   }
   async function seasonsBox(t, v, ls, where) {
-    const box = h('section', 'mt-seasons');
-    const tabs = h('div', 'mt-stabs');
+    const box = h('section', 'mtv-seasons');
+    const tabs = h('div', 'mtv-stabs');
     tabs.setAttribute('role', 'tablist');
-    const list2 = h('div', 'mt-eps');
+    const list2 = h('div', 'mtv-eps');
     const firstReal = (t.seasons.find((s) => s.n > 0) || t.seasons[0]).n;
     let sel = v.season != null && t.seasons.some((s) => s.n === v.season) ? v.season : firstReal;
     const show = async (n) => {
@@ -349,16 +349,16 @@
       if (!s.eps.length) list2.append(note('No episodes listed yet.'));
     };
     for (const s of t.seasons) {
-      const b = btn('mt-stab', s.n === 0 ? 'Specials' : `Season ${s.n}`, () => show(s.n));
+      const b = btn('mtv-stab', s.n === 0 ? 'Specials' : `Season ${s.n}`, () => show(s.n));
       b.dataset.n = s.n;
       b.setAttribute('role', 'tab');
       // (how many of its episodes you have)
       let got = 0;
       for (let e = 1; e <= s.eps; e++) if ((ls && ls.eps.has(`${s.n}:${e}`)) || where[`${s.n}:${e}`]) got++;
-      if (got) b.append(h('i', 'mt-got', got === s.eps ? '✓' : `${got}/${s.eps}`));
+      if (got) b.append(h('i', 'mtv-got', got === s.eps ? '✓' : `${got}/${s.eps}`));
       tabs.append(b);
     }
-    box.append(h('div', 'mt-h', null), tabs, list2);
+    box.append(h('div', 'mtv-h', null), tabs, list2);
     box.firstChild.append(h('b', null, 'Episodes'));
     await show(sel);
     return box;
@@ -369,29 +369,29 @@
     const can = lf ? lf.file : srv.length ? srv[0].key : null;
     const plg = hasPluginSources();
     const epQuery = { kind: 'tv', tmdbId: t.id, imdbId: t.imdb, title: t.title, year: t.year, season: sn, episode: e.n, episodeTitle: e.name };
-    const el = h('div', `mt-ep${can || plg ? ' can' : ''}`);
-    const pic = h(can || plg ? 'button' : 'span', 'mt-ep-pic');
+    const el = h('div', `mtv-ep${can || plg ? ' can' : ''}`);
+    const pic = h(can || plg ? 'button' : 'span', 'mtv-ep-pic');
     if (can) { pic.type = 'button'; pic.title = `Play S${sn} E${e.n}${lf ? '' : ` from ${srv[0].server}`}`; pic.onclick = () => play(can); }
     else if (plg) { pic.type = 'button'; pic.title = `Stream S${sn} E${e.n}`; pic.onclick = () => playPlugin(epQuery, pic); }
     if (e.still) { const i = h('img'); i.loading = 'lazy'; i.alt = ''; i.src = e.still; i.onload = () => i.classList.add('in'); pic.append(i); }
-    if (can || plg) pic.append(h('span', 'mt-ep-play', '▶'));
+    if (can || plg) pic.append(h('span', 'mtv-ep-play', '▶'));
     if (lf && lf.seen) {
-      if (lf.seen.done) pic.append(h('span', 'mt-ep-seen', '✓ Watched'));
-      else if (lf.seen.d && lf.seen.t > 10) { const b = h('i', 'mt-ep-bar'); b.style.width = `${Math.min(100, (lf.seen.t / lf.seen.d) * 100)}%`; pic.append(b); }
+      if (lf.seen.done) pic.append(h('span', 'mtv-ep-seen', '✓ Watched'));
+      else if (lf.seen.d && lf.seen.t > 10) { const b = h('i', 'mtv-ep-bar'); b.style.width = `${Math.min(100, (lf.seen.t / lf.seen.d) * 100)}%`; pic.append(b); }
     }
-    const txt = h('div', 'mt-ep-t');
-    const hd = h('div', 'mt-ep-h');
-    hd.append(h('b', null, `${e.n}. ${e.name}`), h('span', 'mt-sub', [e.runtime ? `${e.runtime} min` : '', e.date ? new Date(e.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : ''].filter(Boolean).join(' · ')));
+    const txt = h('div', 'mtv-ep-t');
+    const hd = h('div', 'mtv-ep-h');
+    hd.append(h('b', null, `${e.n}. ${e.name}`), h('span', 'mtv-sub', [e.runtime ? `${e.runtime} min` : '', e.date ? new Date(e.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : ''].filter(Boolean).join(' · ')));
     txt.append(hd, h('p', null, e.overview || ''));
-    const where2 = h('div', 'mt-badges in');
-    if (lf) where2.append(h('i', 'mt-b pc', 'On this PC'));
-    for (const s of srv) where2.append(h('i', 'mt-b srv', s.server));
+    const where2 = h('div', 'mtv-badges in');
+    if (lf) where2.append(h('i', 'mtv-b pc', 'On this PC'));
+    for (const s of srv) where2.append(h('i', 'mtv-b srv', s.server));
     if (plg) {
-      const sb = btn('mt-b', '▶ Stream', () => playPlugin(epQuery, sb), 'Stream from enabled plug-ins');
-      const pb = btn('mt-b', 'Sources ▾', () => pickPluginSource(epQuery, pb, txt), 'Choose a specific provider');
+      const sb = btn('mtv-b', '▶ Stream', () => playPlugin(epQuery, sb), 'Stream from enabled plug-ins');
+      const pb = btn('mtv-b', 'Sources ▾', () => pickPluginSource(epQuery, pb, txt), 'Choose a specific provider');
       where2.append(sb, pb);
     }
-    if (!lf && !srv.length && !plg && e.date && new Date(e.date) > new Date()) where2.append(h('i', 'mt-b soon', 'Coming'));
+    if (!lf && !srv.length && !plg && e.date && new Date(e.date) > new Date()) where2.append(h('i', 'mtv-b soon', 'Coming'));
     if (where2.childNodes.length) txt.append(where2);
     el.append(pic, txt);
     return el;
@@ -400,25 +400,25 @@
   // ---------- A person ----------
   async function paintPerson(el, id) {
     const [p] = await Promise.all([api.mtvPerson(id), loadLocal()]);
-    const top = h('div', 'mt-ptop');
-    const ph = h('div', 'mt-pphoto');
+    const top = h('div', 'mtv-ptop');
+    const ph = h('div', 'mtv-pphoto');
     if (p.photo) { const i = h('img'); i.alt = ''; i.src = p.photo; ph.append(i); }
-    const info = h('div', 'mt-top-info');
+    const info = h('div', 'mtv-top-info');
     info.append(h('h1', null, p.name));
     const born = [p.born ? `Born ${new Date(p.born).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}` : '', p.place].filter(Boolean).join(' · ');
-    if (born) info.append(h('p', 'mt-facts', born));
+    if (born) info.append(h('p', 'mtv-facts', born));
     if (p.bio) {
-      const bio = h('p', 'mt-ov mt-clamp', p.bio);
+      const bio = h('p', 'mtv-ov mtv-clamp', p.bio);
       info.append(bio);
-      if (p.bio.length > 400) info.append(btn('mt-more', 'More', (e) => { bio.classList.toggle('mt-clamp'); e.target.textContent = bio.classList.contains('mt-clamp') ? 'More' : 'Less'; }));
+      if (p.bio.length > 400) info.append(btn('mtv-more', 'More', (e) => { bio.classList.toggle('mtv-clamp'); e.target.textContent = bio.classList.contains('mtv-clamp') ? 'More' : 'Less'; }));
     }
     top.append(ph, info);
-    el.append(top, h('h2', 'mt-page-h', 'Known for'), grid(p.known));
+    el.append(top, h('h2', 'mtv-page-h', 'Known for'), grid(p.known));
   }
 
   // ---------- My list ----------
   function paintList(el) {
-    el.append(h('h2', 'mt-page-h', 'My list'));
+    el.append(h('h2', 'mtv-page-h', 'My list'));
     if (!list.length) el.append(note('Nothing here yet: + My list on a film or show keeps it here.'));
     else el.append(grid(list.map((x) => ({ ...x, rating: null }))));
   }
@@ -426,41 +426,41 @@
   // ---------- Settings: TMDB key, country, your media servers ----------
   async function paintSetup(el) {
     conf = await api.mtvConfig();
-    el.append(h('h2', 'mt-page-h', 'Movies & TV settings'));
-    const s1 = h('section', 'mt-set');
-    s1.append(h('h3', null, 'Film and TV details'), h('p', 'mt-sub', conf.ownKey ? 'From TMDB with your own API key.' : 'From TMDB, through Nabbit\'s own server: nothing to set up. If you have a TMDB API key of your own, you can use it instead (optional).'));
-    const kf = h('form', 'mt-keyform');
+    el.append(h('h2', 'mtv-page-h', 'Movies & TV settings'));
+    const s1 = h('section', 'mtv-set');
+    s1.append(h('h3', null, 'Film and TV details'), h('p', 'mtv-sub', conf.ownKey ? 'From TMDB with your own API key.' : 'From TMDB, through Nabbit\'s own server: nothing to set up. If you have a TMDB API key of your own, you can use it instead (optional).'));
+    const kf = h('form', 'mtv-keyform');
     const k = h('input');
     k.placeholder = conf.ownKey ? 'Your key is saved (paste a new one to change it)' : 'Your own TMDB API key (optional)';
     k.setAttribute('aria-label', 'TMDB API key');
     const ok = h('button', 'primary', 'Save'); ok.type = 'submit';
-    const msg = h('span', 'mt-msg');
+    const msg = h('span', 'mtv-msg');
     kf.append(k, ok);
     if (conf.ownKey) kf.append(btn('ghost', 'Forget it (use Nabbit\'s)', async () => { await api.mtvKey(''); conf = null; stack.length = 0; go({ v: 'browse' }); }));
     kf.append(btn('ghost', 'Get a key ↗', () => ext('https://www.themoviedb.org/settings/api')), msg);
     kf.onsubmit = async (e) => { e.preventDefault(); ok.disabled = true; msg.textContent = 'Checking…'; try { await api.mtvKey(k.value); k.value = ''; msg.textContent = 'Saved.'; conf = null; } catch (err) { msg.textContent = clean(err); } ok.disabled = false; };
-    const rg = h('label', 'mt-field');
+    const rg = h('label', 'mtv-field');
     const ri = h('input'); ri.value = conf.region; ri.maxLength = 2; ri.size = 3;
     ri.onchange = async () => { ri.value = await api.mtvRegion(ri.value); };
     rg.append(h('span', null, 'Your country (for where to stream, and ratings), as two letters:'), ri);
     s1.append(kf, rg);
     // Servers
-    const s2 = h('section', 'mt-set');
-    s2.append(h('h3', null, 'Your media servers'), h('p', 'mt-sub', 'Jellyfin, Emby or Plex: what\'s on them shows up here (by TMDB id, as your server matched it) and plays in Nabbit\'s player, from the server. Your password isn\'t kept: only the server\'s sign-in.'));
-    const sl = h('div', 'mt-servers');
+    const s2 = h('section', 'mtv-set');
+    s2.append(h('h3', null, 'Your media servers'), h('p', 'mtv-sub', 'Jellyfin, Emby or Plex: what\'s on them shows up here (by TMDB id, as your server matched it) and plays in Nabbit\'s player, from the server. Your password isn\'t kept: only the server\'s sign-in.'));
+    const sl = h('div', 'mtv-servers');
     const paintServers = (servers) => {
       sl.textContent = '';
       for (const s of servers) {
-        const r = h('div', 'mt-server');
-        r.append(h('b', null, s.name), h('span', 'mt-sub', `${s.kind[0].toUpperCase()}${s.kind.slice(1)} · ${s.url}${s.user ? ` · ${s.user}` : ''}`));
-        if (s.error) r.append(h('span', 'mt-err', s.error));
+        const r = h('div', 'mtv-server');
+        r.append(h('b', null, s.name), h('span', 'mtv-sub', `${s.kind[0].toUpperCase()}${s.kind.slice(1)} · ${s.url}${s.user ? ` · ${s.user}` : ''}`));
+        if (s.error) r.append(h('span', 'mtv-err', s.error));
         r.append(btn('ghost', 'Remove', async () => paintServers(await api.mtvServerRemove(s.id))));
         sl.append(r);
       }
-      if (!servers.length) sl.append(h('p', 'mt-sub', 'None yet.'));
+      if (!servers.length) sl.append(h('p', 'mtv-sub', 'None yet.'));
     };
     paintServers(conf.servers);
-    const af = h('form', 'mt-addsrv');
+    const af = h('form', 'mtv-addsrv');
     const kind = h('select');
     for (const [v2, t2] of [['jellyfin', 'Jellyfin'], ['emby', 'Emby'], ['plex', 'Plex']]) { const o = h('option', null, t2); o.value = v2; kind.append(o); }
     const url = h('input'); url.placeholder = 'Address, like http://192.168.1.20:8096'; url.setAttribute('aria-label', 'Server address');
@@ -468,8 +468,8 @@
     const pw = h('input'); pw.type = 'password'; pw.placeholder = 'Password'; pw.setAttribute('aria-label', 'Password'); pw.autocomplete = 'off';
     const tok = h('input'); tok.type = 'password'; tok.placeholder = 'Plex token (X-Plex-Token)'; tok.setAttribute('aria-label', 'Plex token'); tok.autocomplete = 'off';
     const add = h('button', 'primary', 'Add server'); add.type = 'submit';
-    const amsg = h('span', 'mt-msg');
-    const help = h('p', 'mt-sub');
+    const amsg = h('span', 'mtv-msg');
+    const help = h('p', 'mtv-sub');
     const shape = () => {
       const plex = kind.value === 'plex';
       user.classList.toggle('hidden', plex); pw.classList.toggle('hidden', plex); tok.classList.toggle('hidden', !plex);
@@ -491,19 +491,19 @@
     };
     s2.append(sl, af, btn('ghost', 'Read the servers again', async () => { amsg.textContent = 'Reading…'; paintServers(await api.mtvReindex()); await refreshHave(true); amsg.textContent = 'Done.'; }));
     // Stream plug-ins (providers, priority order, cache)
-    const s3 = h('section', 'mt-set');
-    s3.append(h('h3', null, 'Stream plug-ins'), h('p', 'mt-sub', 'Configure enabled video source plug-ins, toggle individual providers, or change their priority order.'));
-    const pbox = h('div', 'mt-plug-box');
+    const s3 = h('section', 'mtv-set');
+    s3.append(h('h3', null, 'Stream plug-ins'), h('p', 'mtv-sub', 'Configure enabled video source plug-ins, toggle individual providers, or change their priority order.'));
+    const pbox = h('div', 'mtv-plug-box');
     const mountedAny = window.NabbitPlugins && window.NabbitPlugins.mountSourcePanels && window.NabbitPlugins.mountSourcePanels(pbox);
     if (!mountedAny) {
-      pbox.append(h('p', 'mt-sub', 'No video source plug-in is currently enabled.'), btn('ghost', 'Open Plug-ins & themes…', () => {
+      pbox.append(h('p', 'mtv-sub', 'No video source plug-in is currently enabled.'), btn('ghost', 'Open Plug-ins & themes…', () => {
         const t = document.querySelector('.tab[data-tool="settings"]');
         if (t) t.click();
         setTimeout(() => { const g = document.getElementById('st-px'); if (g) g.scrollIntoView({ block: 'start' }); }, 250);
       }));
     }
     s3.append(pbox);
-    el.append(s1, s2, s3, h('p', 'mt-credit', 'This product uses the TMDB API but is not endorsed or certified by TMDB.'));
+    el.append(s1, s2, s3, h('p', 'mtv-credit', 'This product uses the TMDB API but is not endorsed or certified by TMDB.'));
   }
 
   // ---------- What you have ----------
@@ -522,7 +522,7 @@
         root = scrollEl;
         el.textContent = '';
         makeBar();
-        body = h('div', 'mt-body');
+        body = h('div', 'mtv-body');
         el.append(bar, body);
         stack.length = 0;
         stack.push({ v: 'browse' });

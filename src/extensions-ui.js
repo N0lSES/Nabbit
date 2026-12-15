@@ -290,7 +290,7 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     for (const [id, p] of running) {
       if (!p.manifest.permissions.includes('sources') || !p.panels.size) continue;
       for (const [pid, pn] of p.panels) {
-        const wrap = h('div', { className: 'mt-plug-panel' });
+        const wrap = h('div', { className: 'mtv-plug-panel' });
         const box = h('div', { className: 'pg-page' }, clean(pn.html, id, pid));
         wrap.append(box);
         container.append(wrap);
