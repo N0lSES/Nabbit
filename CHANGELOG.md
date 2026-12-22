@@ -2,6 +2,40 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.9.1
+
+New sound effects, a visualizer, and your Discord bot stays online while Nabbit is closed.
+
+### 🎛️ Effects
+- **+ Add an effect,** at the bottom of the Effects panel. An effect only takes up room once you add it, and they work on your music and in the video player
+  - **Tape machine:** wobble, warmth and hiss
+  - **Bitcrush:** fewer bits, a lower sample rate
+  - **MP3 crunch:** a bad MP3, swirly and underwater, or a bad call. From Poop Deck, after the Maim plug-in
+- Each has presets and sliders, and goes anywhere in the chain
+
+### 🌀 Visualizers
+- **Burrow:** rings of bars that dig in on the beat (press V, then pick it at the top)
+
+### 🤖 Nabbit Bot
+- **A new program in Toolbox → Apps** that keeps your Discord bot online while Nabbit is closed. It's the same bot, so there's nothing new to set up
+- It answers your commands, keeps song requests until you're back, and your own `/play` opens Nabbit on your PC
+
+### 🧩 Plug-ins
+- **Plug-ins can add effects and visualizers.** One that crashes or can't keep up is turned off, with the reason, and your music plays on
+- Turning one on shows what it can and can't do
+- **Add a plug-in file…** for one someone sent you, and examples of an effect, a visualizer and a page to make your own from (Settings → Plug-ins & themes)
+
+### 🎬 Movies & TV
+- Server addresses work however you type them, and the newest Jellyfin is supported
+- Titles are matched by name and year when your server doesn't know their ID
+- Continue watching uses your server's progress and pictures
+
+### 🔧 Fixes
+- **Last.fm:** it now charges for reading your stats and loved songs. Nabbit uses its own play history where it can, and says so where it can't. Scrobbling is still free
+- Songs without tags no longer get their track number as part of the artist
+- MilkDrop says why when your graphics can't run it
+- Security updates. This one is the full installer; small updates carry on from the next version
+
 ## 0.9.0
 
 Music videos work again, there's a new Apps page, and the installer is about 100 MB smaller.
