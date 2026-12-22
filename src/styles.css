@@ -647,7 +647,7 @@ body.glitch #gbar { display: block; position: fixed; left: 0; right: 0; height: 
   background-image: linear-gradient(var(--hover), var(--hover)); background-repeat: no-repeat; background-position: left center; }
 
 /* ---------- Tooltips (tips.js) ---------- */
-#tip { position: fixed; left: 0; top: 0; z-index: 3000; max-width: 300px; padding: 7px 10px; pointer-events: none;
+#tip { position: fixed; left: 0; top: 0; z-index: 5200; max-width: 300px; padding: 7px 10px; pointer-events: none;
   background: var(--text); color: var(--bg); border: 1px solid var(--text); box-shadow: 3px 3px 0 var(--red);
   font: 11px/1.45 var(--mono); letter-spacing: .02em; white-space: normal;
   opacity: 0; transform: translateY(4px); transition: opacity .15s ease, transform .2s var(--ease); }
@@ -978,7 +978,8 @@ select.dd-native { position: absolute !important; width: 1px !important; height:
 .dd.open .pk-btn { box-shadow: 0 0 0 3px var(--hover), 3px 3px 0 var(--red); }
 .dd.open .pk-caret { transform: rotate(180deg); }
 /* The list: drawn on top of everything, below the button or above it near the bottom */
-.dd-pop { position: fixed; left: 0; top: 0; right: auto; z-index: 3000; max-width: min(420px, calc(100vw - 12px)); overflow-y: auto; padding: 4px 0; }
+/* (above every window that can hold a dropdown: the Effects one, dialogs, full screen) */
+.dd-pop { position: fixed; left: 0; top: 0; right: auto; z-index: 5100; max-width: min(420px, calc(100vw - 12px)); overflow-y: auto; padding: 4px 0; }
 .dd-pop.up { box-shadow: 4px -4px 0 var(--text); }
 .dd-pop .pk-item { white-space: nowrap; }
 .dd-pop .pk-item:disabled { opacity: .4; cursor: default; background: none; }
@@ -3589,7 +3590,6 @@ body.vis-idle .vis { cursor: none; }
 .vis-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; pointer-events: none; background: #000; }
 .vis-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; max-width: min(560px, 80vw); padding: 10px 14px; background: rgba(0,0,0,.7); border: 1px solid rgba(255,255,255,.35); color: #ddd; font: 12px var(--mono); text-align: center; pointer-events: none; }
 /* Dropdowns' lists over the visualizer and full-screen lyrics (both sit at 3000) */
-body.vis-on .dd-pop, body.fsl-on .dd-pop { z-index: 3100; }
 .vis-row.vis-image { grid-template-columns: 96px 1fr; }
 .vis-img { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .vis-thumb { flex: none; width: 34px; height: 34px; border: 1px solid var(--line); background: center / cover no-repeat rgba(127,127,127,.12); display: grid; place-items: center; color: var(--muted); font-size: 11px; }

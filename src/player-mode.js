@@ -1790,7 +1790,6 @@
       // A streamed song: always its own sound, the video following it.
       yt = { forPath: vKey(t), file: r.file, synced: t.stream || ytAudio === 'local', title: r.title, channel: r.channel };
       ytMissing = null;
-      X
       ytBusy = null;
       if (yt.synced) {
         swapSource(t.path);

@@ -2927,9 +2927,11 @@ async function findYtFor(p, next = false) {
       const artist = libCore.splitArtists(t.artist || t.albumArtist)[0] || '';
       const yt = await searchMusicVideo({ title: t.title, artist, duration: t.duration }, u.ytSkip || []);
       if (!yt) { libSave(); throw new Error(next ? 'No other music video found.' : 'No music video found on YouTube.'); }
-      u.yt = yt; u.ytV = YT_PICK_V;
+      // (onto the song's notes as they are now: anything saved while this looked replaced the ones it began with,
+      // and the video found for the canvas was lost to the Video button)
+      const now = (libLoad().user[p] = { ...(libLoad().user[p] || {}), yt, ytV: YT_PICK_V });
       libSave();
-      return u;
+      return now;
     })();
     ytFinding.set(p, job);
     try { return await job; } finally { ytFinding.delete(p); }
@@ -7816,6 +7818,8 @@ async function ytmSetTracks(url) {
 const plc = require('./downloader/playlist-convert');
 const plcSong = (t) => ({ title: String(t.title || '').slice(0, 300), artist: String(t.artist || '').slice(0, 300), album: String(t.album || '').slice(0, 300),
   duration: Number(t.duration) || null, url: typeof t.url === 'string' ? t.url : null, path: typeof t.path === 'string' ? t.path : null });
+// A list's song with its own link kept, when it's one that can be used as it is (plc.ownRow).
+const plcListed = (t) => { const own = plc.ownRow('stream', t); return { ...plcSong(t), ...(own ? { own } : {}) }; };
 // → { title, from, thumbnail, tracks: [{ title, artist, album, duration, url, path }] }
 ipcMain.handle('plc-read', async (_e, input = {}) => {
   if (input.playlistId) {
@@ -7824,7 +7828,7 @@ ipcMain.handle('plc-read', async (_e, input = {}) => {
     const pl = list.find((x) => x.id === input.playlistId);
     if (!pl) throw new Error('That playlist is gone.');
     const tracks = pl.items.map((p) => (playerCore.isStreamItem(p) ? { ...(pl.songs[p] || {}), url: p } : (libTrack(p) || { path: p, title: path.parse(p).name })))
-      .map((t) => plcSong({ ...t, path: t.url ? null : t.path }));
+      .map((t) => plcListed({ ...t, path: t.url ? null : t.path }));
     return { title: pl.name, from: 'Nabbit', thumbnail: null, tracks };
   }
   const text = String(input.text || '').trim();
@@ -7846,21 +7850,21 @@ ipcMain.handle('plc-read', async (_e, input = {}) => {
   // YouTube Music / YouTube: as you see it (your private playlists too, when signed in).
   if (/youtube\.com|youtu\.be/i.test(url) && /[?&]list=|\/browse\//.test(url)) {
     const rows = await ytmSetTracks(url).catch(() => []);
-    if (rows.length) return { title: 'Playlist', from: 'YouTube Music', thumbnail: null, tracks: rows.map(plcSong), ...(await plcTitle(url)) };
+    if (rows.length) return { title: 'Playlist', from: 'YouTube Music', thumbnail: null, tracks: rows.map(plcListed), ...(await plcTitle(url)) };
   }
   if (isSoundCloud(url) && /\/sets\//.test(url)) {
     const rows = await scSetTracks({ url }).catch(() => []);
-    if (rows.length) return { title: 'Playlist', from: 'SoundCloud', thumbnail: null, tracks: rows.map(plcSong), ...(await plcTitle(url)) };
+    if (rows.length) return { title: 'Playlist', from: 'SoundCloud', thumbnail: null, tracks: rows.map(plcListed), ...(await plcTitle(url)) };
   }
   const res = await muInfo(url);
   const from = isSoundCloud(url) ? 'SoundCloud' : /youtube\.com|youtu\.be/i.test(url) ? 'YouTube' : new URL(url).hostname.replace(/^www\./, '');
   if (res.kind === 'album') {
     const a = res.album;
     return { title: a.title || 'Playlist', from, thumbnail: a.thumbnail || null,
-      tracks: (a.entries || []).map((e) => plcSong({ ...e, artist: e.artist || a.artist, album: a.kind === 'Album' ? a.title : '' })) };
+      tracks: (a.entries || []).map((e) => plcListed({ ...e, artist: e.artist || a.artist, album: a.kind === 'Album' ? a.title : '' })) };
   }
   const i = res.info;
-  return { title: i.track || i.title, from, thumbnail: i.thumbnail || null, tracks: [plcSong({ title: i.track || i.title, artist: i.artist || i.uploader, album: i.album, duration: i.duration, url })] };
+  return { title: i.track || i.title, from, thumbnail: i.thumbnail || null, tracks: [plcListed({ title: i.track || i.title, artist: i.artist || i.uploader, album: i.album, duration: i.duration, url })] };
 });
 // A list's own title and cover (yt-dlp's quick look), when the reader above didn't give them.
 async function plcTitle(url) {
@@ -7881,6 +7885,9 @@ async function plcFindOne(target, t = {}) {
     if (x) return { row: plcSong(x), loose: false, have: target === 'nabbit' };
     if (target === 'library') return null;
   }
+  // From YouTube Music or SoundCloud already: its own link, nothing to look for.
+  const own = plc.ownRow(target, t.own ? { ...t, ...t.own } : t);
+  if (own) return { row: own, loose: false, own: true };
   const look = async (w) => {
     if (target === 'soundcloud') {
       const split = better.splitTitle(w.title, w.artist || null);

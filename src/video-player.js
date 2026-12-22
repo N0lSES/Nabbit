@@ -1057,12 +1057,15 @@
     let timer = 0, wait = 0, img = null, urls = null, i = 0, on = false;
     card.addEventListener('pointerenter', () => {
       on = true;
+      clearTimeout(wait);
       wait = setTimeout(async () => {
         if (!api.vpStrip) return;
         if (!urls) urls = await api.vpStrip(file).catch(() => []);
         if (!on || !urls.length) return;
         img = img || p.appendChild(Object.assign(new Image(), { className: 'in', alt: '' }));
-        const step = () => { img.src = urls[i++ % urls.length]; };
+        // (the page repainted under the pointer: no "leave" comes, so it stops itself)
+        const step = () => { if (!img || !card.isConnected) { clearInterval(timer); return; } img.src = urls[i++ % urls.length]; };
+        clearInterval(timer);
         step();
         timer = setInterval(step, 700);
       }, 500);

@@ -63,3 +63,16 @@ test('nearLocal: your songs most like it, for picking by hand', () => {
   assert.deepStrictEqual(plc.nearLocal({}, lib, 8, 'm83 nope').map((x) => x.path)[0], 'c');
   assert.deepStrictEqual(plc.nearLocal({ title: '' }, lib), []);
 });
+test('playlist converter: a song\'s own YouTube Music / SoundCloud link is used, not looked for', () => {
+  const { ownRow } = require('../downloader/playlist-convert');
+  const y = { title: 'Song', artist: 'A', duration: 200, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1' };
+  const s = { title: 'Track', artist: 'B', id: 123, url: 'https://soundcloud.com/some-artist/some-track?in=x/sets/y' };
+  assert.strictEqual(ownRow('stream', y).url, 'https://music.youtube.com/watch?v=dQw4w9WgXcQ');
+  assert.strictEqual(ownRow('stream', s).url, 'https://soundcloud.com/some-artist/some-track');
+  assert.ok(ownRow('nabbit', y) && ownRow('ytmusic', y) && ownRow('soundcloud', s));
+  assert.strictEqual(ownRow('soundcloud', y), null, 'another site\'s account: looked for');
+  assert.strictEqual(ownRow('ytmusic', s), null);
+  assert.strictEqual(ownRow('soundcloud', { ...s, id: null }), null, 'its number is needed to add it');
+  assert.strictEqual(ownRow('stream', { ...s, snip: true }), null, 'a 30-second preview');
+  for (const url of ['https://soundcloud.com/a/sets/b', 'https://soundcloud.com/a', 'https://soundcloud.com/a/likes', 'https://open.spotify.com/track/1', 'https://notyoutube.com/watch?v=dQw4w9WgXcQ', '', null]) assert.strictEqual(ownRow('stream', { title: 'x', url }), null, String(url));
+});

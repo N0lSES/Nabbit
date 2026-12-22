@@ -58,6 +58,25 @@ function videoIdOf(url) {
   return m ? m[1] : null;
 }
 
+/** A song that comes with a link of its own, for where it's going (target): the row to use as it is, or null
+ *  (look for it). A streamed playlist or a download takes YouTube Music's and SoundCloud's; an account, its own
+ *  site's. Not SoundCloud's 30-second previews (snip): those are looked for elsewhere, to get the whole song. */
+function ownRow(target, t) {
+  const url = String((t && t.url) || '').trim();
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  const host = u.hostname.toLowerCase(), id = /(^|\.)(youtube\.com|youtu\.be)$/.test(host) ? videoIdOf(url) : null;
+  const part = u.pathname.split('/').filter(Boolean);
+  const sc = !id && /^(www\.|m\.)?soundcloud\.com$/.test(host) && part.length === 2 && !/^(sets|tracks|albums|likes|reposts|popular-tracks|followers|following|comments)$/.test(part[1]) && !/^(discover|search|you|charts|stations|tags|pages|upload)$/.test(part[0]);
+  if (!t.title || (!id && !sc) || (sc && t.snip)) return null;
+  if (target !== 'stream' && target !== 'nabbit' && target !== (id ? 'ytmusic' : 'soundcloud')) return null;
+  const num = Number(t.id) > 0 ? Number(t.id) : null;
+  if (target === 'soundcloud' && !num) return null; // (adding it to an account takes its number)
+  return { title: String(t.title).slice(0, 300), artist: String(t.artist || '').slice(0, 300), album: String(t.album || '').slice(0, 300), duration: Number(t.duration) || null,
+    url: id ? `${YTM}/watch?v=${id}` : `https://soundcloud.com/${part[0]}/${part[1]}`, path: null, id: id || num, thumbnail: typeof t.thumbnail === 'string' ? t.thumbnail : null };
+}
+
 /** YouTube Music's own requests (as its web app makes them), built from a base request (ytmusic.browseRequest). */
 function ytmCreateRequest(base, title, videoIds, privacy = 'PRIVATE', description = '') {
   const body = JSON.parse(base.init.body);
@@ -185,4 +204,4 @@ function nearLocal(want, tracks, n = 8, q = '') {
   return out.sort((a, b) => b.score - a.score).slice(0, n).map((o) => o.x);
 }
 
-module.exports = { parseTextList, nearLocal, isLink, videoIdOf, ytmCreateRequest, ytmAddRequest, ytmRemoveRequest, ytmSetIds, syncPlan, ytmPlaylistUrl, scCreateBody, toM3U, toCSV, toText, matchLocal, norm };
+module.exports = { ownRow, parseTextList, nearLocal, isLink, videoIdOf, ytmCreateRequest, ytmAddRequest, ytmRemoveRequest, ytmSetIds, syncPlan, ytmPlaylistUrl, scCreateBody, toM3U, toCSV, toText, matchLocal, norm };

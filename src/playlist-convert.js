@@ -14,6 +14,7 @@
   let found = [];         // per track: undefined (not looked for), null (not found), { row, loose, skip }
   let target = 'ytmusic';
   let foundFor = '';      // the target the matches are for
+  let byTarget = {};      // target → the matches made for it (going back to one keeps them)
   let run = 0;            // the search running (a new one or Stop ends it)
   let accounts = null;
   let view = null;        // Check these: the rows being checked (their numbers), else all of them
@@ -74,13 +75,14 @@
       list = await window.api.plcRead(mine ? { playlistId: mine } : { text });
       { const rb = $('pc-resume'); if (rb) rb.remove(); }
       found = new Array(list.tracks.length);
-      foundFor = '';
+      foundFor = ''; byTarget = {};
       view = null;
       $('pc-read-note').textContent = '';
       // Where it came from isn't where it goes: pick another place.
       if ((list.from === 'YouTube Music' || list.from === 'YouTube') && target === 'ytmusic') target = 'soundcloud';
       else if (list.from === 'SoundCloud' && target === 'soundcloud') target = 'ytmusic';
       else if (list.from === 'Nabbit' && (target === 'library' || target === 'nabbit')) target = 'ytmusic';
+      useOwn();
       paintHead();
       paintTarget();
       paintList();
@@ -90,6 +92,17 @@
     } finally {
       $('pc-read').disabled = false;
     }
+  }
+  // Songs that came with a link of their own (read from YouTube Music or SoundCloud) are found already:
+  // only the others are looked for. Going back to a place keeps what was found for it.
+  const ownFor = (t) => (t.own && (target === 'stream' || target === (/soundcloud\.com/i.test(t.own.url) ? (t.own.id ? 'soundcloud' : '') : 'ytmusic')) ? { row: t.own, loose: false, own: true } : undefined);
+  function useOwn() {
+    if (!list || foundFor === target) return;
+    const was = byTarget[target], own = was ? null : list.tracks.map(ownFor);
+    if (!was && !own.some(Boolean)) return;
+    if (foundFor) byTarget[foundFor] = found;
+    found = was || own;
+    foundFor = target;
   }
   const clean = (e) => String((e && e.message) || e || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   $('pc-read').addEventListener('click', read);
@@ -131,7 +144,7 @@
         note.append(b);
       }
     } else if (target === 'library') note.append('Finds the songs among your own files and makes a Nabbit playlist of them.');
-    else if (target === 'stream') note.append('Finds each song on YouTube Music (else SoundCloud) and makes a Nabbit playlist that streams them: nothing is downloaded, and your own files aren\'t used.');
+    else if (target === 'stream') note.append('Songs from YouTube Music and SoundCloud keep their own links; any others are looked for there. It makes a Nabbit playlist that streams them: nothing is downloaded, and your own files aren\'t used.');
     else if (target === 'nabbit') note.append('Uses the songs you already have, downloads the rest (from YouTube Music, else SoundCloud) into Music\\Nabbit\\Music\\Playlist\\<name>, and makes a Nabbit playlist of them all.');
     else note.append($('pc-file').value === 'm3u8' ? 'Saves the songs as an M3U8 playlist (their links), for other players.'
       : $('pc-file').value === 'csv' ? 'Saves a spreadsheet of the songs: title, artist, album, length and link. Many playlist sites can import it.'
@@ -144,6 +157,7 @@
     closePick();
     target = b.dataset.t;
     view = null;
+    useOwn();
     paintTarget();
     paintList();
     keep();
@@ -230,7 +244,7 @@
     chk.classList.toggle('hidden', !!run || !(view || toCheck));
     chk.textContent = view ? 'Show all songs' : `Check these (${toCheck})`;
     chk.title = view ? '' : 'Only the songs not found and the matches that may be wrong, to pick the right ones yourself';
-    $('pc-find').classList.toggle('hidden', !needsSearch());
+    $('pc-find').classList.toggle('hidden', !needsSearch() || (looked > 0 && m.length === list.tracks.length && m.every((f) => f && f.own)));
     $('pc-find').textContent = looked && looked < list.tracks.length ? 'Find the rest' : looked ? 'Find again' : 'Find songs';
     $('pc-find').disabled = !!run;
     $('pc-stop').classList.toggle('hidden', !run);
@@ -247,6 +261,7 @@
     if (!list || run) return;
     const me = Date.now();
     run = me;
+    if (foundFor && foundFor !== target) byTarget[foundFor] = found;
     if (foundFor !== target) { found = new Array(list.tracks.length); foundFor = target; }
     view = null;
     closePick();
