@@ -29,8 +29,10 @@ body{background:#070b16;color:#c9cfdb;font:13px/1.4 "Segoe UI",system-ui,sans-se
   background:rgba(20,22,30,.35);backdrop-filter:blur(42px) saturate(1.5);-webkit-backdrop-filter:blur(42px) saturate(1.5)}
 .win iframe{display:block;width:100%;height:100%;border:0;background:transparent}
 .box{position:relative}
-.cap{opacity:.7;text-align:center;padding:0 16px}
+.cap{opacity:.85;text-align:center;padding:0 16px}
 .cap a{color:inherit}
+.cap button{margin:6px 6px 0 0;padding:5px 12px;border:1px solid #c9cfdb;border-radius:4px;background:none;color:inherit;font:inherit;cursor:pointer}
+.cap button:hover,.cap button:focus-visible{background:#c9cfdb;color:#070b16;outline:none}
 .home{position:fixed;top:14px;left:16px;z-index:2;display:flex;gap:14px;font:12px/1 "Segoe UI",system-ui,sans-serif;letter-spacing:.04em}
 .home a{color:#c9cfdb;text-decoration:none;opacity:.75}.home a:hover{opacity:1;text-decoration:underline}
 @media (prefers-reduced-motion:no-preference){.box{animation:rise .6s cubic-bezier(.2,.8,.2,1) both}@keyframes rise{from{opacity:0;transform:translateY(14px)}}}
@@ -41,14 +43,16 @@ body{background:#070b16;color:#c9cfdb;font:13px/1.4 "Segoe UI",system-ui,sans-se
 <nav class="home"><a href="../">← Nabbit</a><a href="https://github.com/N0lSES/Nabbit">GitHub</a></nav>
 <div class="stage">
   <div class="box" id="box"><div class="win" id="win"><iframe src="app/src/index.html" title="Nabbit app interface" allowtransparency="true"></iframe></div></div>
-  <div class="cap">Nabbit's real interface, running on sample data. Click around: nothing is downloaded or converted.</div>
+  <div class="cap">Nabbit's real interface, running on sample data. Click around: nothing is downloaded or converted.<br>
+    <button type="button" id="own">Use your own music</button> Pick a folder and play it here. Nothing is uploaded: your files stay on your computer.</div>
 </div>
 <script>
 {
+  document.getElementById('own').onclick = () => { const w = document.querySelector('iframe').contentWindow; if (w.DemoAddMusic) w.DemoAddMusic(); };
   const win = document.getElementById('win'), box = document.getElementById('box');
   const W = 1320, H = 860;
   const fit = () => {
-    const s = Math.min(1, (innerWidth - 32) / W, (innerHeight - 64) / H);
+    const s = Math.min(1, (innerWidth - 32) / W, (innerHeight - 96) / H);
     win.style.transform = `scale(${s})`;
     box.style.width = W * s + 'px';
     box.style.height = H * s + 'px';

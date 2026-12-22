@@ -429,6 +429,7 @@
     onSettings: listen('settings'), onProgress: listen('progress'), onDone: listen('done'), onStatus: listen('status'), onLog: listen('log'),
     onJobAdded: listen('job-added'),
   };
+  Object.assign(api, window.DemoLibrary({ base: { ...api }, listen, emit })); // your own music, beside the sample (demo-library.js)
   window.api = new Proxy(api, { get: (o, k) => (k in o ? o[k] : String(k).startsWith('on') ? () => {} : async () => null) });
 
   // Open every tool mid-use: a video card, two files in the converter, a clip in the trimmer, a compressor queue.

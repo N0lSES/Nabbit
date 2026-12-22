@@ -47,8 +47,12 @@ copyDir(r('demo', 'media'), path.join(app, 'src', 'demo'));
 fs.copyFileSync(r('demo', 'index.html'), path.join(out, 'index.html'));
 // Load the fake backend before the UI, and let the Trimmer play the sample clip from the site.
 patch(path.join(app, 'src', 'index.html'), '<script src="renderer.js"></script>',
-  '<script src="../slsk-search.js"></script>\n<script src="../slsk-inputs.js"></script>\n<script src="demo-data.js"></script>\n<script src="demo-video.js"></script>\n<script src="demo-people.js"></script>\n<script src="demo.js"></script>\n<script src="renderer.js"></script>');
+  '<script src="../slsk-search.js"></script>\n<script src="../slsk-inputs.js"></script>\n<script src="demo-data.js"></script>\n<script src="demo-video.js"></script>\n<script src="demo-people.js"></script>\n<script src="demo-tags.js"></script>\n<script src="demo-library.js"></script>\n<script src="demo.js"></script>\n<script src="renderer.js"></script>');
 patch(path.join(app, 'src', 'trim.js'), "const fileUrl = (p) => 'file:///'", "const fileUrl = (p) => /^demo\\//.test(p) ? p : 'file:///'");
+// Your own music in the demo: read, played and drawn from addresses the browser makes for it (blob:).
+for (const f of ['demo-tags.js', 'demo-library.js']) fs.copyFileSync(r('demo', f), path.join(app, 'src', f));
+patch(path.join(app, 'src', 'index.html'), "img-src 'self' https:", "img-src 'self' blob: https:");
+patch(path.join(app, 'src', 'player-mode.js'), 'if (window.PlayerFx && window.PlayerFx.routed()) {\n      const url', 'if (window.PlayerFx) {\n      const url');
 // The demo's friends and listening history, with Nabbit's own counting for Hopped and the Charts.
 const lib = (f, deps = '') => `(() => { const module = { exports: {} }; ${deps}\n${fs.readFileSync(r(...f.split('/')), 'utf8')}\nreturn module.exports; })()`;
 fs.writeFileSync(path.join(app, 'src', 'demo-people.js'), `window.DemoLib = {};\nwindow.DemoLib.hopped = ${lib('lib/player/hopped.js')};\nwindow.DemoLib.charts = ${lib('lib/player/charts.js', 'const require = () => window.DemoLib.hopped;')};\n${fs.readFileSync(r('demo', 'demo-people.js'), 'utf8')}`);

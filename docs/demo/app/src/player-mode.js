@@ -1708,7 +1708,7 @@
   // A file on this PC into the player: file:// normally; while the effects are running, through the
   // local stream server (Web Audio gets only silence from file:// audio). True once it's set.
   async function setLocalSrc(p, seq = loadSeq) {
-    if (window.PlayerFx && window.PlayerFx.routed()) {
+    if (window.PlayerFx) {
       const url = await window.api.mediaUrl(p).catch(() => null);
       if (seq !== loadSeq) return false;
       if (url) { audio.crossOrigin = 'anonymous'; audio.src = url; return true; }
