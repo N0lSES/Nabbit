@@ -1,0 +1,117 @@
+name: release
+
+# Builds Nabbit's Windows installer on GitHub and posts it to Releases, with no PC needed.
+#   A new version number in package.json, pushed to main  → built, tested and released (notes from CHANGELOG.md).
+#   The same number as a release that's there already     → built and tested only; nothing is posted.
+# The engines (ffmpeg, Ghostscript, Deno, yt-dlp) and the small helpers come from the last release's installer, so
+# small updates keep fitting (scripts/update-parts.js). A helper is built again when its code has changed.
+on:
+  push:
+    branches: [main]
+    paths: [package.json, .github/workflows/release.yml, "scripts/*.js"]
+  workflow_dispatch:
+    inputs:
+      fresh:
+        description: "Download the newest engines (everyone then needs the full installer once)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Which version, and is it out already?
+        id: v
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          LAST=$(gh release view --json tagName -q .tagName || true)
+          if gh release view "v$VERSION" >/dev/null 2>&1; then NEW=false; else NEW=true; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"; echo "last=$LAST" >> "$GITHUB_OUTPUT"; echo "new=$NEW" >> "$GITHUB_OUTPUT"
+          echo "Nabbit $VERSION (last release: ${LAST:-none}). New: $NEW" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$NEW" = true ] && ! node -e "process.exit(require('./scripts/release.js').notesFor(require('fs').readFileSync('CHANGELOG.md','utf8'),'$VERSION')?0:1)"; then echo "::error::CHANGELOG.md has no section for $VERSION"; exit 1; fi
+
+      - name: Packages
+        run: npm ci
+
+      - name: Engines and helpers from the last release
+        if: ${{ !inputs.fresh && steps.v.outputs.last }}
+        run: |
+          mkdir -p tmp-last && cd tmp-last
+          gh release download "${{ steps.v.outputs.last }}" -p "Nabbit.Setup.*.exe"
+          7z x -y -osetup Nabbit.Setup.*.exe > /dev/null
+          7z x -y -oapp setup/\$PLUGINSDIR/app-64.7z > /dev/null
+          mkdir -p ../bin ../vendor
+          cp -r app/resources/bin/. ../bin/ && cp -r app/resources/vendor/. ../vendor/
+          cd .. && rm -rf tmp-last && ls -la bin vendor/engines
+
+      - name: Which helpers have changed since then?
+        id: h
+        run: |
+          for d in net-helper vsthost; do
+            exe=$([ $d = net-helper ] && echo bin/nabbit-net.exe || echo bin/nabbit-vsthost.exe)
+            if [ ! -f $exe ] || ! git diff --quiet "${{ steps.v.outputs.last }}" -- $d ':!net-helper/build-log.txt'; then echo "$d=true" >> "$GITHUB_OUTPUT"; echo "$d: built again"; fi
+          done
+
+      - uses: actions/setup-go@v5
+        if: steps.h.outputs.net-helper == 'true'
+        with:
+          go-version-file: net-helper/go.mod
+          cache-dependency-path: net-helper/go.sum
+      - name: Tailscale helper
+        if: steps.h.outputs.net-helper == 'true'
+        working-directory: net-helper
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags "-s -w" -o ../bin/nabbit-net.exe .
+
+      - name: VST3 helper
+        if: steps.h.outputs.vsthost == 'true'
+        working-directory: vsthost
+        run: |
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk
+          cmake -B build -G "Visual Studio 17 2022" -A x64
+          cmake --build build --config Release
+          cp build/Release/nabbit-vsthost.exe ../bin/
+
+      - name: Anything still missing
+        run: npm run setup
+
+      - name: Tests
+        run: npm test
+
+      - name: Extensions
+        run: npm run pack:chrome && npm run pack:ext
+
+      - name: Installer and small update
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npx electron-builder --win --publish never && node scripts/build-update.js
+          ls -la dist
+          echo "Base $(cat dist/win-unpacked/resources/base.txt)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Release
+        if: steps.v.outputs.new == 'true' && github.ref == 'refs/heads/main'
+        run: node scripts/release.js --ci

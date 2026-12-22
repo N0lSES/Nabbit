@@ -1,4 +1,5 @@
 // Posts this version to GitHub Releases (build.bat release, after a build; or: node scripts/release.js).
+// (.github/workflows/release.yml does all this on GitHub instead, when package.json's version changes on main.)
 // No questions asked: it commits and pushes what's changed, then creates release v<version> (or updates
 // it, if it's there already) with the installer, latest.yml (for Nabbit's updater) and both browser
 // extensions, and the notes from CHANGELOG.md's section for this version. Needs Git and the GitHub CLI
@@ -97,10 +98,15 @@ function main() {
   const dist = path.join(ROOT, 'dist');
   const files = assetsFor(fs.existsSync(dist) ? fs.readdirSync(dist).map((f) => path.join(dist, f)) : [], version);
 
-  // The code: committed and pushed, so the release's tag is this code.
-  const branch = syncWithGitHub(version);
-  run('git', ['push', '-u', 'origin', branch], { quiet: true });
-  console.log(`[OK] Pushed ${branch}`);
+  // The code: committed and pushed, so the release's tag is this code. (--ci: built on GitHub from code that's
+  // there already, .github/workflows/release.yml: tagged as it is.)
+  let branch;
+  if (process.argv.includes('--ci')) branch = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+  else {
+    branch = syncWithGitHub(version);
+    run('git', ['push', '-u', 'origin', branch], { quiet: true });
+    console.log(`[OK] Pushed ${branch}`);
+  }
 
   // The notes.
   let notes = '';
