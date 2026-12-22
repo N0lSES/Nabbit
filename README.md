@@ -80,17 +80,23 @@ Nabbit tells you when there's a new version, and one click installs it. After 0.
 
 ## Screenshots
 
-| Video Downloader | Music Downloader |
+Taken with sample data: the films, shows, channels and music are placeholders.
+
+| Video | Movies & TV |
 |---|---|
+| ![Video](docs/screenshots/video.png) | ![Movies & TV](docs/screenshots/movies-tv.png) |
+| **A show's page** | **Library** |
+| ![A show's page](docs/screenshots/movies-tv-show.png) | ![Library](docs/screenshots/library.png) |
+| **Nabbit Holes** | **Light theme** |
+| ![Nabbit Holes](docs/screenshots/nabbit-holes.png) | ![Light theme](docs/screenshots/light.png) |
+| **Video Downloader** | **Music Downloader** |
 | ![Video Downloader](docs/screenshots/downloader.png) | ![Music Downloader](docs/screenshots/music.png) |
-| **Library** | **Nabbit Holes** |
-| ![Library](docs/screenshots/library.png) | ![Nabbit Holes](docs/screenshots/nabbit-holes.png) |
+| **Converter** | **Playlist Converter** |
+| ![Converter](docs/screenshots/converter.png) | ![Playlist Converter](docs/screenshots/playlist-converter.png) |
 | **Trimmer** | **Compressor** |
 | ![Trimmer](docs/screenshots/trimmer.png) | ![Compressor](docs/screenshots/compressor.png) |
-| **Converter** | **Audio Tools** |
-| ![Converter](docs/screenshots/converter.png) | ![Audio Tools](docs/screenshots/audio-tools.png) |
-| **Playlist Converter** | **Light theme** |
-| ![Playlist Converter](docs/screenshots/playlist-converter.png) | ![Light theme](docs/screenshots/light.png) |
+| **Audio Tools** | **Apps** |
+| ![Audio Tools](docs/screenshots/audio-tools.png) | ![Apps](docs/screenshots/apps.png) |
 
 ## Run it from source
 
