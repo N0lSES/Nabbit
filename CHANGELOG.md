@@ -2,6 +2,29 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.9.0
+
+Music videos work again, there's a new Apps page, and the installer is about 100 MB smaller.
+
+### 🧰 Apps
+- **A new page in the Toolbox** for other programs from matt_404, the dev behind Nabbit. Each is a row that opens for what it does and how to use it
+- **Nabbit Streamtap:** a VST3 plug-in that lets Discord and OBS hear your DAW while it uses ASIO. Install, update and remove it from here, see whether it's playing, and pick where it plays to
+- **Poop Deck:** turns your own clips into YouTube Poops. Get it from its itch.io page
+
+### 📦 Smaller downloads
+- **The installer is about 100 MB smaller:** files Windows never used are left out
+- **Small updates, from the next version on:** Nabbit downloads only what changed when it can, and the full installer when it has to. You don't have to pick
+
+### 📋 Playlists
+- **Streamed playlists are ready right away:** songs from YouTube, YouTube Music and SoundCloud keep their own links instead of being searched for. Only songs without one, like Spotify's, are looked up
+
+### 🔧 Fixes
+- **Music videos:** the Video button said "No music video" for every song, even when it had found one (since 0.7.0)
+- A video found for the canvas is no longer forgotten before the Video button uses it
+- The equalizer's preset list, and every other dropdown, opens in front of the window it's in
+- The waveform stays put as the time next to it changes
+- An error that kept repeating on the Video home page
+
 ## 0.8.0
 
 Movies & TV in the Video section, and plug-ins that can do far more.
