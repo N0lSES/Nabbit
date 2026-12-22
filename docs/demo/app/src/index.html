@@ -2,13 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self' blob:; media-src 'self' file: http://127.0.0.1:*; img-src 'self' https: data:" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; connect-src 'self' blob: http://127.0.0.1:*; media-src 'self' file: blob: http://127.0.0.1:*; img-src 'self' https: data: nbcover: nbtheme: http://127.0.0.1:*; font-src 'self' data: nbtheme:" />
   <title>Nabbit</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!-- Title bar drawn by the app (so it fades with the theme); Windows adds the window buttons on the right -->
-  <header class="titlebar"><img src="assets/icon.png" alt="" /><span id="win-title">Nabbit</span><span class="tb-code">// _B42;</span><span class="ticks run tb-ticks" aria-hidden="true"></span>
+  <header class="titlebar"><span id="win-title">Nabbit</span><span class="tb-code">// _B42;</span><span class="ticks run tb-ticks" aria-hidden="true"></span>
+    <label class="gs" title="Search everything (Ctrl+K)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="gs-input" type="text" placeholder="Search songs, albums, artists, or paste a link" spellcheck="false" autocomplete="off" aria-label="Search everything" aria-expanded="false" aria-autocomplete="list" />
+      <kbd>Ctrl K</kbd></label><span class="ticks run tb-ticks" aria-hidden="true"></span>
     <div class="tb-ctrl hidden" id="tb-ctrl">
       <button type="button" id="tb-min" aria-label="Minimize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" stroke-width="1"/></svg></button>
       <button type="button" id="tb-max" aria-label="Maximize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path class="i-max" d="M.5.5h9v9h-9z" fill="none" stroke="currentColor" stroke-width="1"/><path class="i-restore" d="M2.5.5h7v7M.5 2.5h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1"/></svg></button>
@@ -18,24 +21,38 @@
     <div class="brand"><img class="logo pulse" src="assets/icon.png" alt="" />
       <div class="brand-text"><span class="brand-name">Nabbit</span><span class="brand-sub">Media toolbox</span></div>
     </div>
-    <!-- Toolbox / Player: the tools, or a music player for your own files -->
+    <!-- Toolbox / Player / Video: the tools, a music player for your own files, a video player -->
     <div class="mode-switch" id="mode-switch" role="radiogroup" aria-label="Mode">
       <button type="button" data-mode-sw="toolbox" role="radio" aria-checked="true" class="on">Toolbox</button>
       <button type="button" data-mode-sw="player" role="radio" aria-checked="false">Player<span class="mode-eq" id="mode-eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
+      <button type="button" data-mode-sw="video" role="radio" aria-checked="false">Video</button>
     </div>
     <div class="bars run brand-bars" aria-hidden="true"></div>
     <!-- Player mode's sidebar: the library -->
+    <!-- Video mode's sidebar (video-player.js): open a file, what you were watching, your downloads -->
+    <div class="vp-side" id="vp-side">
+      <button type="button" class="primary vp-open-btn" id="vp-pick">Open a video…</button>
+      <input type="text" id="vp-q" class="lib-q" placeholder="Filter videos…" aria-label="Filter videos" spellcheck="false" />
+      <!-- Your shows (show → season → episode) and other videos, from your video folders (video-main.js) -->
+      <div class="lib-label" id="vp-shows-label"><span>Shows</span><button type="button" class="lib-fold-x" id="vp-refresh" title="Look through your video folders again" aria-label="Look through your video folders again">↻</button></div>
+      <div class="vp-list" id="vp-shows"></div>
+      <div class="vp-show hidden" id="vp-show"></div>
+      <div class="lib-label" id="vp-files-label"><span>Videos</span></div>
+      <div class="vp-list vp-files" id="vp-files"></div>
+      <div class="vp-folders" id="vp-folders"></div>
+    </div>
     <div class="lib-side" id="lib-side">
       <input type="text" id="lib-q" class="lib-q" placeholder="Filter library…" aria-label="Filter the library" spellcheck="false" />
-      <div class="lib-label">■ Library</div>
-      <div class="lib-views" id="lib-views" role="listbox" aria-label="Library views"></div>
-      <div class="lib-label">■ Playlists <button type="button" class="lib-mini" id="lib-newpl" title="A new, empty playlist">+ New</button></div>
-      <div class="lib-pls" id="lib-pls" role="listbox" aria-label="Playlists"></div>
-      <div class="lib-label">■ Artists</div>
-      <div class="lib-artists" id="lib-artists" role="listbox" aria-label="Artists"></div>
-      <div class="lib-label">■ Folders <button type="button" class="lib-mini" id="lib-rescan" title="Look for new and changed files">Rescan</button></div>
-      <div class="lib-folders" id="lib-folders"></div>
-      <button type="button" class="lib-mini lib-add" id="lib-add">+ Add folder</button>
+      <!-- Each section folds away (its heading is a toggle; remembered: player-mode.js) -->
+      <div class="lib-label"><button type="button" class="lib-fold" data-fold="views" aria-expanded="true" aria-controls="lib-views">Library</button></div>
+      <div class="lib-views" id="lib-views" role="listbox" aria-label="Library views" data-fold-body="views"></div>
+      <div class="lib-label"><button type="button" class="lib-fold" data-fold="pls" aria-expanded="true" aria-controls="lib-pls">Playlists</button> <button type="button" class="lib-mini" id="lib-pm" title="Playlist manager: your playlists from YouTube Music, SoundCloud, Spotify and your server, to add to Nabbit">Manage</button> <button type="button" class="lib-mini" id="lib-newpl" title="A new, empty playlist">+ New</button></div>
+      <div class="lib-pls" id="lib-pls" role="listbox" aria-label="Playlists" data-fold-body="pls"></div>
+      <div class="lib-label"><button type="button" class="lib-fold" data-fold="artists" aria-expanded="true" aria-controls="lib-artists">Artists</button></div>
+      <div class="lib-artists" id="lib-artists" role="listbox" aria-label="Artists" data-fold-body="artists"></div>
+      <div class="lib-label"><button type="button" class="lib-fold" data-fold="folders" aria-expanded="true" aria-controls="lib-folders">Folders</button> <button type="button" class="lib-mini" id="lib-rescan" title="Look for new and changed files">Rescan</button></div>
+      <div class="lib-folders" id="lib-folders" data-fold-body="folders"></div>
+      <button type="button" class="lib-mini lib-add" id="lib-add" data-fold-body="folders">+ Add folder</button>
     </div>
     <div class="side-label" aria-hidden="true">■ Tools</div>
     <nav>
@@ -45,15 +62,14 @@
       <button class="tab" data-tool="trim"><span class="code" aria-hidden="true">04</span><span class="tab-label">Trimmer</span><span class="arrow" aria-hidden="true">◂</span></button>
       <button class="tab" data-tool="compress"><span class="code" aria-hidden="true">05</span><span class="tab-label">Compressor</span><span class="arrow" aria-hidden="true">◂</span></button>
       <button class="tab" data-tool="editor"><span class="code" aria-hidden="true">06</span><span class="tab-label">Audio Tools</span><span class="arrow" aria-hidden="true">◂</span></button>
+      <button class="tab" data-tool="apps"><span class="code" aria-hidden="true">07</span><span class="tab-label">Apps</span><span class="na-badge hidden" id="na-badge" title="An app has an update"></span><span class="arrow" aria-hidden="true">◂</span></button>
     </nav>
     <div class="side-deco" aria-hidden="true"><img class="hud-ink breathe" src="assets/hud/rings.svg" alt="" /></div>
-    <!-- Shows / hides the Recent downloads box on the right -->
-    <button type="button" class="side-recent" id="recent-toggle" aria-controls="recent" aria-expanded="true" title="Recent downloads and running jobs">
-      <span class="live" aria-hidden="true"></span><span>Recent</span><span id="jobs-count" class="jobs-count hidden"></span>
-    </button>
+    <!-- A new version: one click to update (update-ui.js) -->
+    <button type="button" class="upd-chip hidden" id="upd-chip"></button>
     <div class="side-foot">
       <button type="button" class="tab settings-tab" data-tool="settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M12.78 6.52 L14.70 6.85 L14.70 9.15 L12.78 9.48 L12.42 10.33 L13.55 11.93 L11.93 13.55 L10.33 12.42 L9.48 12.78 L9.15 14.70 L6.85 14.70 L6.52 12.78 L5.67 12.42 L4.07 13.55 L2.45 11.93 L3.58 10.33 L3.22 9.48 L1.30 9.15 L1.30 6.85 L3.22 6.52 L3.58 5.67 L2.45 4.07 L4.07 2.45 L5.67 3.58 L6.52 3.22 L6.85 1.30 L9.15 1.30 L9.48 3.22 L10.33 3.58 L11.93 2.45 L13.55 4.07 L12.42 5.67 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
-      <div class="version" id="app-version">v0.2.0</div>
+      <div class="version" id="app-version">v0.3.8</div>
       <div id="theme-switch" class="theme-switch" role="radiogroup" aria-label="Theme">
         <button type="button" data-theme="system" role="radio" title="System theme" aria-label="System theme">
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 14h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -69,20 +85,30 @@
   </aside>
 
   <main>
+    <!-- Shows / hides the Recent downloads box on the right (top right of the Toolbox) -->
+    <button type="button" class="side-recent" id="recent-toggle" aria-controls="recent" aria-expanded="true" title="Recent downloads and running jobs">
+      <span class="live" aria-hidden="true"></span><span>Recent</span><span id="jobs-count" class="jobs-count hidden"></span>
+    </button>
     <div class="content">
     <!-- Downloader -->
     <section class="panel active" id="download">
             <div class="hud-tag" aria-hidden="true"><span>■ <b class="v-code">01</b><b class="m-code">02</b>* ——— Downloader</span><span class="sys">SYS.READY <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
       <div class="hud-title"><h1 id="dl-heading">Video Downloader</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
-      <p class="hint" id="dl-hint">Paste a link to a video.</p>
+      <p class="hint" id="dl-hint">Paste a link to a video, or search YouTube.</p>
 
       <form id="dl-form" class="searchbar" autocomplete="off">
         <img class="sb-ico hud-ink" src="assets/hud/crosshair.svg" alt="" />
-        <input id="dl-url" type="text" value="https://" placeholder="https://" spellcheck="false" />
+        <input id="dl-url" type="text" value="" placeholder="Paste a link, or search YouTube" spellcheck="false" />
         <button type="button" class="icon-btn" id="dl-clear" title="Clear" aria-label="Clear"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
         <button type="submit" class="search-btn" id="dl-search">Search</button>
       </form>
 
+      <!-- A link copied in another app (Settings → Video Downloader → Links you copy) -->
+      <div class="dl-clip video-only hidden" id="dl-clip" role="status">
+        <span class="dl-clip-lab">Copied link</span><span class="dl-clip-url" id="dl-clip-url"></span>
+        <button type="button" class="ghost" id="dl-clip-go">Look it up</button>
+        <button type="button" class="icon-btn" id="dl-clip-x" title="Not this one" aria-label="Dismiss"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+      </div>
       <!-- Video Downloader: one link, or a batch of links (and playlists) downloaded as a queue -->
       <div class="dl-modes video-only" role="radiogroup" aria-label="Links">
         <button type="button" class="dl-mode on" data-bmode="one" role="radio" aria-checked="true">One link</button>
@@ -148,6 +174,11 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
 
       <div id="dl-state" class="dl-state hidden"></div>
 
+      <!-- Video Downloader: YouTube search results (video-search.js) -->
+      <div id="dl-results" class="vs-grid video-only hidden"></div>
+      <button type="button" id="dl-more" class="ghost vs-more video-only hidden">More results</button>
+      <button type="button" id="dl-back" class="link-btn mu-back video-only hidden">← Back to results</button>
+
       <!-- Music: results on the left, the opened album beside them -->
       <div id="mu-split" class="mu-split">
       <!-- Music search results -->
@@ -167,6 +198,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
             <div class="meta-line uploader" id="mu-artist"></div>
             <div class="meta-line" id="mu-stats"></div>
             <div class="meta-line src-line hidden" id="mu-src"></div>
+            <div class="meta-line src-line ssa-line hidden" id="mu-slsk"></div>
           </div>
         </div>
         <div class="track-head">
@@ -192,6 +224,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           <div id="dl-date" class="meta-line"></div>
           <div id="dl-tech" class="meta-line"></div>
           <div id="dl-src" class="meta-line src-line hidden"></div>
+          <div id="dl-slsk" class="meta-line src-line ssa-line hidden"></div>
           <div id="dl-source" class="meta-line source"></div>
         </div>
       </article>
@@ -228,7 +261,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
     <!-- Converter (built-in engine ported from File Converter) -->
     <section class="panel" id="convert">
       <div class="hud-tag" aria-hidden="true"><span>■ 03* ——— Converter</span><span class="sys">SYS.READY <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
-      <div class="hud-title"><h1>File Converter</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
+      <div class="hud-title"><h1>Converter</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
       <p class="hint" id="cv-hint">Convert video, audio, images, PDFs and Office documents. Add files to see the presets that fit them.</p>
 
       <!-- Files (the converter engine) or Playlists (the Playlist Converter, playlist-convert.js) -->
@@ -264,6 +297,8 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
             <div class="mu-provider pc-targets" id="pc-targets" role="radiogroup" aria-label="Convert to">
               <button type="button" class="seg" data-t="ytmusic" role="radio">YouTube Music</button>
               <button type="button" class="seg" data-t="soundcloud" role="radio">SoundCloud</button>
+              <button type="button" class="seg" data-t="nabbit" role="radio">Nabbit playlist</button>
+              <button type="button" class="seg" data-t="stream" role="radio">Streamed playlist</button>
               <button type="button" class="seg" data-t="library" role="radio">My library</button>
               <button type="button" class="seg" data-t="file" role="radio">File</button>
             </div>
@@ -282,6 +317,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           <ol class="pc-list" id="pc-list"></ol>
           <div class="bq-in-foot pc-foot">
             <span class="bq-note hint small" id="pc-status"></span>
+            <button type="button" class="ghost hidden" id="pc-check">Check these</button>
             <button type="button" class="ghost hidden" id="pc-stop">Stop</button>
             <button type="button" class="ghost" id="pc-find">Find songs</button>
             <button type="button" class="primary" id="pc-make" disabled>Make playlist</button>
@@ -436,6 +472,15 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
 
 
     <!-- Audio Tools: a list of tools that fold down to one row each -->
+    <!-- Nabbit's apps: small programs of its own, installed from here (apps-ui.js) -->
+    <section class="panel" id="apps">
+      <div class="hud-tag" aria-hidden="true"><span>■ 07* ——— Apps</span><span class="sys">SYS.READY <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
+      <div class="hud-title"><h1>Apps</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
+      <p class="hint">Programs from matt_404, the dev behind Nabbit. They all work without Nabbit open.</p>
+      <div id="na-list" class="na-list" aria-live="polite"></div>
+      <div class="na-foot"><button type="button" class="ghost" id="na-check">Check for updates</button></div>
+    </section>
+
     <section class="panel" id="editor">
       <div class="hud-tag" aria-hidden="true"><span>■ 06* ——— Audio tools</span><span class="sys">SYS.STANDBY <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
       <div class="hud-title"><h1>Audio Tools</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
@@ -659,7 +704,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
             <button type="button" class="ghost" id="pt-reset" title="Everything back to the song as recorded">Reset all</button>
             <button type="button" class="primary" id="pt-go" disabled>Export</button>
           </div>
-          <p class="hint small pt-note" id="pt-note">It plays on the play bar below, through the player (its tempo with the pitch kept, and DJ mode's pitch shifter). The export is saved in Music → Nabbit → Pitch and Tempo (or next to the song: Settings → Where results go) as "name (+2 st, 110 %)".</p>
+          <p class="hint small pt-note" id="pt-note">It plays on the play bar below, through the player (its tempo with the pitch kept, and the pitch shifter). The export is saved in Music → Nabbit → Pitch and Tempo (or next to the song: Settings → Where results go) as "name (+2 st, 110 %)".</p>
         </div>
       </details>
       </div>
@@ -671,10 +716,46 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
       <div class="hud-title"><h1>Settings</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
       <p class="hint">Saved as soon as you change them.</p>
 
+      <div class="set-group" id="st-account">
+        <h2>Account</h2>
+        <div class="acct-set"></div>
+      </div>
+
       <div class="set-group win-only">
         <h2>Startup</h2>
         <label class="check"><input id="st-login" type="checkbox" /> Start Nabbit when Windows starts</label>
         <label class="check sub"><input id="st-min" type="checkbox" /> Start minimized in the system tray</label>
+      </div>
+
+      <div class="set-group" id="st-startpage">
+        <h2>Start page</h2>
+        <label>When Nabbit opens, show
+          <select id="st-start"></select>
+        </label>
+        <p class="hint small">“Where I left off” opens Player mode on the tab you were on, or the Toolbox on the tool you used last.</p>
+      </div>
+
+      <div class="set-group" id="st-update">
+        <h2>Updates</h2>
+        <label class="check"><input id="st-updauto" type="checkbox" /> Check for updates (on GitHub, when Nabbit starts and every few hours)</label>
+        <div class="row lf-acts"><button type="button" class="ghost small" id="st-updnow">Check now</button><button type="button" class="ghost small hidden" id="st-updgo">Update</button><span class="hint small" id="st-updnote"></span></div>
+      </div>
+
+      <div class="set-group" id="st-backup">
+        <h2>Backup</h2>
+        <p class="hint small">Everything you've made in Nabbit in one file: settings, playlists (with their covers and notes), your ratings, loves and play counts, listening history, queues, streamed loves, quick picks, dislikes and blocks, lyric timings, converter presets, themes and plug-ins. Not your music files, and not saved passwords or keys (sign in again after restoring on another PC).</p>
+        <div class="row lf-acts"><button type="button" class="ghost small" id="st-bk-make">Back up now…</button><button type="button" class="ghost small" id="st-bk-restore">Restore from a backup…</button><span class="hint small" id="st-bk-note"></span></div>
+        <div class="bk-confirm hidden" id="st-bk-confirm"></div>
+        <label>Automatic backups
+          <select id="st-bk-every">
+            <option value="1">Every day</option>
+            <option value="7">Every week</option>
+            <option value="30">Every month</option>
+            <option value="0">Off</option>
+          </select>
+        </label>
+        <div class="row lf-acts"><span class="hint small bk-dir" id="st-bk-dir"></span><button type="button" class="ghost small" id="st-bk-pick">Change…</button><button type="button" class="ghost small" id="st-bk-open">Open folder</button></div>
+        <p class="hint small" id="st-bk-last"></p>
       </div>
 
       <div class="set-group">
@@ -685,6 +766,16 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <p class="hint small">So a browser tab or another app can't take over play / pause, next and previous. With the player closed they go back to other apps.</p>
       </div>
 
+      <div class="set-group" id="st-gkeys">
+        <h2>Keyboard shortcuts</h2>
+        <label class="check"><input id="st-mdouble" type="checkbox" /> Press play / pause twice quickly to show or hide Nabbit</label>
+        <p class="hint small">The second press puts the music back as it was, so it only brings Nabbit up (or tucks it away).</p>
+        <h3 class="set-sub">Your own shortcuts</h3>
+        <p class="hint small">They work everywhere: in other apps, in games, with Nabbit in the tray. Click a box and press the keys (with Ctrl, Alt or Shift); ✕ clears it. The Player's own keys are under <b>?</b> in the Player.</p>
+        <div id="st-gkeys-rows" class="gk-rows"></div>
+        <p class="hint small" id="st-gkeys-note"></p>
+      </div>
+
       <div class="set-group">
         <h2>Appearance</h2>
         <div class="mu-provider" id="st-theme" role="radiogroup" aria-label="Theme">
@@ -692,18 +783,94 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           <button type="button" class="seg" data-theme="light" role="radio">Light</button>
           <button type="button" class="seg" data-theme="dark" role="radio">Dark</button>
         </div>
+        <div class="st-presets-row"><span class="st-accent-l">Theme preset</span><span class="st-presets" id="st-presets" role="radiogroup" aria-label="Theme preset"></span></div>
         <div class="st-accent">
           <span class="st-accent-l">Accent colour</span>
           <span class="st-swatches" id="st-swatches" role="radiogroup" aria-label="Accent colour"></span>
           <label class="st-pick" title="Any colour"><input type="color" id="st-accent" aria-label="Pick any accent colour" /></label>
           <button type="button" class="ghost small" id="st-accent-reset" title="Back to Nabbit red">Default</button>
         </div>
+        <label class="check" title="While a song plays, the accent takes the most vivid colour of its cover (a grey cover keeps yours). Off: always the colour above"><input id="st-artaccent" type="checkbox" /> Accent follows the album art of the song playing</label>
+        <label title="The colours of the cover, the music video or the canvas spill softly out around it, like a TV's ambient light">Glow around the cover and video
+          <select id="st-glow">
+            <option value="soft">Soft</option>
+            <option value="strong">Strong</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <label class="check"><input id="st-smooth" type="checkbox" /> Smooth scrolling (the mouse wheel glides instead of jumping a step at a time)</label>
+        <label class="check" title="For gaming: no animations or effects, nothing looked up online by itself, Nabbit takes a nap, and the meters and visualizers stop. Your settings stay as they are."><input id="st-perf" type="checkbox" /> Performance mode (for gaming: everything heavy off until you turn it off)</label>
+        <label class="check"><input id="st-perf-auto" type="checkbox" /> Turn Performance mode on by itself while a game runs (Steam, Epic, Riot, Xbox, GOG, EA, Ubisoft and Battle.net games, well-known games, and your game playlists' games)</label>
+        <div class="st-perf-apps" id="st-perf-apps"></div>
+        <p class="hint small" id="st-perf-note"></p>
+        <label class="check"><input id="st-reducefx" type="checkbox" /> Reduce effects (for slower PCs): animations, cursor effects, Nabbit's dust and the dancing logo off</label>
         <label class="check"><input id="st-fx" type="checkbox" /> Cursor effects (tether lines)</label>
+        <label>Cursor
+          <select id="st-cursor">
+            <option value="paw">Nabbit's paw</option>
+            <option value="system">Windows' own</option>
+            <option value="pixel">Pixel (white)</option>
+            <option value="accent">Pixel (accent colour)</option>
+            <option value="carrot">Carrot</option>
+            <option value="crosshair">Crosshair</option>
+          </select>
+        </label>
+        <label>Cursor trail
+          <select id="st-cursor-trail">
+            <option value="off">Off</option>
+            <option value="pixels">Pixels</option>
+            <option value="sparkles">Sparkles</option>
+          </select>
+        </label>
         <label class="check win-only" id="st-blur-row"><input id="st-blur" type="checkbox" /> Window blur (see-through background, Windows 11)</label>
+      </div>
+
+      <div class="set-group" id="st-px">
+        <h2>Plug-ins &amp; themes</h2>
+        <p class="hint small">Themes recolour Nabbit; plug-ins add commands and pages. Each lives in a folder of its own: drop one into the folder, then Reload. Plug-ins run walled off from your files and from Nabbit itself, and only do what you allow when you turn them on.</p>
+        <div class="st-px-pick">
+          <label><span>Theme <span class="st-ai-tag hidden" id="st-px-ai" title="Made with AI (it says so in its theme.json)">✦ AI-made</span></span>
+            <select id="st-px-theme"><option value="">Nabbit (built in)</option></select>
+          </label>
+          <label class="hidden" id="st-px-preset-l" title="This theme's colour presets">Color preset
+            <select id="st-px-preset"></select>
+          </label>
+        </div>
+        <p class="st-ai-note hidden" id="st-px-ai-note"><b>✦ AI-made</b> This theme's art was made with AI.</p>
+        <div class="row st-ext-btns">
+          <button type="button" class="ghost small" id="st-px-edit" title="Change this theme's colours, fonts and background, and see it as you go">Edit</button>
+          <button type="button" class="ghost small" id="st-px-share" title="Save this theme as one file to send to a friend">Share…</button>
+          <button type="button" class="ghost small" id="st-px-import" title="Add a theme someone sent you (.nabbittheme). You can also drop one here.">Add a theme file…</button>
+          <button type="button" class="ghost small" id="st-px-mktheme" title="A new theme of the colours you see now, to change as you like">New theme from these colours</button>
+          <button type="button" class="ghost small" id="st-px-themes">Themes folder</button>
+        </div>
+        <div class="thed hidden" id="st-px-editor"></div>
+        <div class="st-ext-plugins" id="st-px-plugins"></div>
+        <div class="row st-ext-btns">
+          <button type="button" class="ghost small" id="st-px-plugdir">Plug-ins folder</button>
+          <button type="button" class="ghost small" id="st-px-mkplug" title="Writes the Sleep timer example into your plug-ins folder">Add the example plug-in</button>
+          <button type="button" class="ghost small" id="st-px-reload">Reload</button>
+        </div>
       </div>
 
       <div class="set-group" id="st-nabbit">
         <h2>Nabbit</h2>
+        <!-- Level, XP, loot crates and milestones (xp-ui.js) -->
+        <div class="xp-card" id="xp-card">
+          <div class="xp-lv"><span class="xp-lv-k">Level</span><b id="xp-level">1</b></div>
+          <div class="xp-mid">
+            <div class="xp-bar" role="progressbar" aria-label="XP to the next level" id="xp-bar" aria-valuemin="0"><i id="xp-fill"></i></div>
+            <div class="xp-line"><span id="xp-into">0 / 100 XP</span><span id="xp-streak"></span></div>
+            <div class="xp-line dim"><span id="xp-today"></span></div>
+          </div>
+          <div class="xp-crate">
+            <button type="button" class="xp-crate-b" id="xp-crate-b" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l9-4 9 4v9l-9 4-9-4z"/><path d="M3 8l9 4 9-4M12 12v9"/></svg><span id="xp-crates">No crates</span></button>
+          </div>
+        </div>
+        <details class="xp-more"><summary>Milestones and how XP works</summary>
+          <p class="hint">XP comes from listening (a minute of music, a song heard through), the Toolbox (each finished job), coming back each day (a streak) and milestones. Each new level brings a loot crate, which unlocks something you don't have yet from the approved catalog: clothes and pets. Nothing can be bought.</p>
+          <ol class="xp-ms" id="xp-ms"></ol>
+        </details>
         <div class="nb-wrap">
           <div class="nb-stage"><canvas id="nb-preview" width="120" height="120" aria-label="Nabbit, as he'll look"></canvas></div>
           <div class="nb-opts">
@@ -711,6 +878,11 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
               <span class="st-accent-l">Colour</span>
               <span class="st-swatches" id="nb-colours" role="radiogroup" aria-label="Nabbit's colour"></span>
               <label class="st-pick" title="Any colour"><input type="color" id="nb-colour" aria-label="Pick any colour for Nabbit" /></label>
+            </div>
+            <div class="st-accent">
+              <span class="st-accent-l">Fur colour</span>
+              <span class="st-swatches" id="nb-fur-colours" role="radiogroup" aria-label="Fur colour"></span>
+              <label class="st-pick" title="Any colour"><input type="color" id="nb-fur" aria-label="Pick any colour for his fur" /></label>
             </div>
             <div class="st-accent">
               <span class="st-accent-l">Clothes colour</span>
@@ -722,7 +894,13 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
               <label>Glasses <select id="nb-eyes"></select></label>
               <label>Neck <select id="nb-neck"></select></label>
               <label>Outfit <select id="nb-body"></select></label>
+              <label>Pet <select id="nb-pet"></select></label>
             </div>
+            <p class="st-ai-note"><b>✦ AI-made</b> The pets are AI-generated placeholders for now, until they're drawn by hand.</p>
+            <label class="check"><input id="nb-sing" type="checkbox" /> Sings along sometimes (in the song's key, once it's analysed)</label>
+            <label class="check"><input id="nb-talk" type="checkbox" /> Reads out comments now and then (the song's YouTube comments, in a speech bubble)</label>
+            <label class="check"><input id="nb-drop" type="checkbox" /> Gets thrown by the first drop of a song (when the bass comes slamming back in)</label>
+            <label class="check"><input id="nb-voice" type="checkbox" /> His voice (the sounds when he sings, talks or gets thrown; off keeps the singing and the speech bubbles, silent)</label>
             <div class="nb-btns">
               <button type="button" class="ghost small" id="nb-random">Surprise me</button>
               <button type="button" class="ghost small" id="nb-reset">Reset</button>
@@ -736,6 +914,92 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <label class="check"><input id="st-shell" type="checkbox" /> Add Nabbit to the right-click menu in File Explorer (Open In Trimmer, Compress, Convert to)</label>
       </div>
 
+      <div class="set-group" id="st-loud">
+        <h2>Loudness</h2>
+        <label>Even out loudness (ReplayGain)
+          <select id="st-rg">
+            <option value="off">Off</option>
+            <option value="track">Per song: every song as loud as the next</option>
+            <option value="album">Per album: albums even, their songs as mixed</option>
+          </select>
+        </label>
+        <label>Pre-amp
+          <select id="st-rgpre">
+            <option value="-6">−6 dB</option><option value="-3">−3 dB</option><option value="0">0 dB</option><option value="3">+3 dB</option><option value="6">+6 dB</option>
+          </select>
+        </label>
+        <label class="check"><input id="st-rgclip" type="checkbox" /> Never raise a song past its peak (no clipping)</label>
+        <p class="hint small">Uses a song's ReplayGain tags when it has them; otherwise Nabbit measures it (EBU R128) the first time it plays, and remembers. Your files aren't changed.</p>
+      </div>
+
+      <div class="set-group" id="st-cf">
+        <h2>Crossfade</h2>
+        <label>Crossfade between songs
+          <select id="st-cf-len">
+            <option value="0">Off</option>
+            <option value="2">2 seconds</option>
+            <option value="3">3 seconds</option>
+            <option value="5">5 seconds</option>
+            <option value="8">8 seconds</option>
+            <option value="10">10 seconds</option>
+            <option value="12">12 seconds</option>
+          </select>
+        </label>
+        <label>Bring the next song in at
+          <select id="st-cf-entry">
+            <option value="start">Its start</option>
+            <option value="loud">Where it gets loud (skips a quiet intro)</option>
+            <option value="lyrics">Its first lyrics (skips the intro to the singing)</option>
+          </select>
+        </label>
+        <p class="hint small">With “where it gets loud” or “first lyrics”, that moment lands just as the crossfade ends. A song Nabbit can't tell comes in from its start.</p>
+        <label class="check"><input id="st-cf-album" type="checkbox" checked /> Don't crossfade between songs of the same album (they play on as made)</label>
+        <p class="hint small" id="st-cf-note"></p>
+      </div>
+
+      <div class="set-group" id="st-games">
+        <h2>Game playlists</h2>
+        <p class="hint small">When one of these games starts, its playlist plays; when you quit, your music comes back. Steam games are recognised by name.</p>
+        <div id="gm-list"></div>
+        <div class="gm-add">
+          <button type="button" class="ghost small" id="gm-pick">Pick a running game…</button>
+          <button type="button" class="ghost small" id="gm-browse">Browse for its .exe…</button>
+        </div>
+        <div id="gm-picker" class="gm-picker hidden"></div>
+      </div>
+
+      <div class="set-group" id="st-overlay">
+        <h2>In-game overlay</h2>
+        <p class="hint small">A shortcut brings the player up over your game: the song, play / pause, skip, love, the volume and the time, without alt-tabbing out. Esc, the shortcut again or a click back into the game puts it away. Works over games in a window or borderless full screen.</p>
+        <label class="check"><input id="ov-on" type="checkbox" /> In-game overlay</label>
+        <div class="ov-row" id="ov-row">
+          <label>Shortcut <input type="text" id="ov-key" readonly title="Click, then press the keys you want" /></label>
+          <button type="button" class="ghost small" id="ov-reset">Alt+Shift+N</button>
+        </div>
+        <p class="hint small" id="ov-status"></p>
+      </div>
+
+      <div class="set-group" id="st-mini">
+        <h2>Mini player &amp; song popup</h2>
+        <label class="check" title="A small always-on-top player, with Nabbit on it. Also from the play bar's ▣ button and the tray icon"><input id="st-minimin" type="checkbox" /> Open the mini player when I minimize Nabbit</label>
+        <label class="check" title="When a media key (or Windows' media controls) changes the song while Nabbit isn't in front, the song shows in the top-right corner for a few seconds. Not while the mini player is showing"><input id="st-songpop" type="checkbox" /> Show the song when media keys change it</label>
+        <div class="gm-add"><button type="button" class="ghost small" id="st-mini-open">Open the mini player</button></div>
+      </div>
+
+      <div class="set-group" id="st-lights">
+        <h2>Lights &amp; screens</h2>
+        <label class="check" title="Nabbit's effect in SignalRGB lights your whole setup in the playing song's cover colours, pulsing on its beat"><input id="st-lt-signal" type="checkbox" /> SignalRGB: light my setup to the music</label>
+        <div class="gm-add">
+          <button type="button" class="ghost small" id="st-lt-install">Add Nabbit's effect to SignalRGB</button>
+          <button type="button" class="ghost small" id="st-lt-apply" title="Switch SignalRGB to Nabbit's effect">Use it now</button>
+        </div>
+        <p class="hint small" id="st-lt-note">Add the effect once, restart SignalRGB, then pick “Nabbit” in its Lighting Effects. The beat follows the song's tempo once it's been analysed.</p>
+        <label class="check" title="Nabbit lights your devices itself through OpenRGB's SDK server: the playing song's cover colours, pulsing on its beat"><input id="st-lt-orgb" type="checkbox" /> OpenRGB: light my devices to the music</label>
+        <p class="hint small" id="st-lt-orgb-note">In OpenRGB, open SDK Server and click Start Server (or start OpenRGB with --server), then turn this on.</p>
+        <div class="orgb-box hidden" id="st-lt-orgb-box"></div>
+        <label class="check" title="Title, artist and a progress bar on SteelSeries OLED screens (keyboards, mice, the Arctis base station), through SteelSeries GG"><input id="st-lt-gs" type="checkbox" /> SteelSeries: show the song on OLED screens</label>
+      </div>
+
       <div class="set-group">
         <h2>Streaming</h2>
         <label>Quality when playing music
@@ -745,8 +1009,47 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
             <option value="high">High · best available</option>
           </select>
         </label>
-        <label class="check" title="Each song is downloaded whole to a temporary file, then played (deleted when the song changes). Off: it streams straight away"><input id="st-pd" type="checkbox" /> Download each song before it plays</label>
+        <label title="Songs from the Music Downloader later in the queue are downloaded ahead, so they start at once. Each is a whole song (4–10 MB): fewer saves data">Fetch songs ahead
+          <select id="st-ahead">
+            <option value="0">None (each song downloads when it starts)</option>
+            <option value="1">The next song</option>
+            <option value="2">The next 2 songs</option>
+            <option value="3">The next 3 songs</option>
+            <option value="5">The next 5 songs</option>
+            <option value="10">The next 10 songs</option>
+          </select>
+        </label>
+        <label title="Downloads Nabbit makes in the background (songs fetched ahead, the cover loops) are held to this speed, so they never take the whole connection. What you're playing now isn't limited">Background download speed
+          <select id="st-bglimit">
+            <option value="250">250 KB/s (2 Mbit/s)</option>
+            <option value="500">500 KB/s (4 Mbit/s)</option>
+            <option value="1000">1 MB/s (8 Mbit/s)</option>
+            <option value="2000">2 MB/s (16 Mbit/s)</option>
+            <option value="5000">5 MB/s (40 Mbit/s)</option>
+            <option value="0">No limit</option>
+          </select>
+        </label>
+        <label class="check" title="When YouTube stops a song or music video with “Sign in to confirm you’re not a bot” (a VPN, a shared network, too many songs at once), Nabbit tries it once more as you. Needs you signed in to YouTube Music (Music → YouTube Music → Sign in, in Nabbit or in your browser through the extension). Your sign-in is only handed to yt-dlp for that one try, in a file deleted straight after. Heavy use can get the account itself checked too"><input id="st-ytcookies" type="checkbox" /> Use my YouTube sign-in when YouTube asks to check I’m not a bot</label>
+        <label title="The speakers or headphones Nabbit plays through (also: right-click the speaker button on the play bar)">Play through
+          <select id="st-audioout"><option value="">Windows default</option></select>
+        </label>
+        <label title="How big the pieces the sound is worked out in are. Bigger: no crackles or dropouts when your PC is busy (games, downloads), with a little more delay before a change is heard">Audio buffer
+          <select id="st-audiobuf">
+            <option value="small">Small · smoothest visualizers (needs a quick PC)</option>
+            <option value="medium">Medium · balanced</option>
+            <option value="large">Large · most stable when the PC is busy</option>
+          </select>
+        </label>
+        <p class="hint small" id="st-audiobuf-note">Crackles or dropouts when your PC is busy? Pick Large.</p>
+        <label class="check" title="A song that plays from a YouTube music video (not the album's track): the intros, skits and outros the SponsorBlock community marked as not music are skipped (once: going back into one plays it). Only the video's id goes out, hidden among others"><input id="st-sponsor" type="checkbox" /> Skip the non-music parts of music videos (SponsorBlock)</label>
+        <label class="check" title="The songs you can see in a list are looked up one after another (gently: a couple at a time, at most 40 a minute), so the one you pick usually starts at once. Off: only when you point at a song, and the top two search results"><input id="st-autolook" type="checkbox" /> Look up songs on screen ahead (they start at once)</label>
+        <label class="check" title="The short looping clip behind the cover (the song's canvas, from its music video). Off: just the cover, and nothing fetched for it. Music videos still play when you switch to one"><input id="st-loops" type="checkbox" /> Cover loops (the song's moving canvas behind the cover)</label>
+        <label class="check"><input id="st-datasaver" type="checkbox" /> Data saver: nothing is looked up online by itself when the song changes (lyrics, the cover loop, music videos, Related, Comments, other versions, Nabbit reading comments, the Discord cover). Each loads when you ask</label>
+        <label class="check" title="Each song is downloaded to a temporary file (deleted when the song changes) and starts playing as soon as its beginning is here, the rest coming in behind it, much faster than it plays: a hiccup on the line doesn't stop it. Off: it plays straight from the site"><input id="st-pd" type="checkbox" /> Download each song as it plays (starts at once)</label>
         <label class="check" title="A music video (or a fan upload) from YouTube plays as the same song from its album on YouTube Music, when it's there: no intros, skits or different edits"><input id="st-albumtracks" type="checkbox" /> Play album versions, not music videos</label>
+        <div class="st-accent st-takeout"><span class="st-accent-l">Google Takeout</span><button type="button" class="ghost small" id="st-takeout-zip">Import the .zip…</button><button type="button" class="ghost small" id="st-takeout-dir">Import an unpacked folder…</button></div>
+        <p class="hint small" id="st-takeout-note">Bring in your YouTube Music playlists, library and listening history from a Google Takeout export (pick “YouTube and YouTube Music”, and set its history to JSON). They become Nabbit playlists, and your plays count on Nabbit Home.</p>
+        <label class="check" title="A song from YouTube Music, SoundCloud or your server that you have as a file (same title and artist, about the same length) plays from your library: your quality, no download"><input id="st-preferlocal" type="checkbox" /> Play my own copy when I have the song</label>
         <label>Keep up to
           <select id="st-scache">
             <option value="256">256 MB of music cached</option>
@@ -776,18 +1079,36 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         </div>
         <label class="check"><input id="lf-on" type="checkbox" /> Scrobble what I play</label>
         <label class="check"><input id="lf-love" type="checkbox" /> Send ♥ as Last.fm loves</label>
+        <label class="check"><input id="lf-lovesync" type="checkbox" /> Keep loves in step both ways (♥ on Last.fm shows here, ♥ here goes there, every 20 minutes)</label>
+        <div class="row lf-acts"><button type="button" class="ghost small" id="lf-lovesync-now">Sync loves now</button><span class="hint small" id="lf-lovesync-note"></span></div>
+        <p class="hint small">Your plays per song (Local Files → Most played, and under the song playing) come from your Last.fm history: fetch it once in Player → Last.fm stats, and it keeps up from then on.</p>
+      </div>
+
+      <div class="set-group" id="st-net">
+        <h2>Remote access</h2>
+        <p class="hint small">Nabbit's own Tailscale connection: share links (and your other devices) without installing the Tailscale app. Sign in once in your browser with Google, Microsoft, GitHub or Apple; Tailscale's Personal plan is free. Nabbit shows up on your tailnet as its own device.</p>
+        <p class="lf-status" id="net-status">Off</p>
+        <label class="check"><input id="net-on" type="checkbox" /> Connect Nabbit to Tailscale</label>
+        <div class="row lf-acts">
+          <button type="button" class="ghost hidden" id="net-signin">Sign in to Tailscale…</button>
+          <button type="button" class="ghost hidden" id="net-signout">Sign out</button>
+        </div>
+        <p class="hint small hidden" id="net-missing">The helper isn't built yet: install Go (<code>winget install GoLang.Go</code>), then run <code>net-helper\build.bat</code> in Nabbit's folder and restart Nabbit. Share links still work through the Tailscale app meanwhile.</p>
+        <label>Your own control server (Headscale), or empty for Tailscale's
+          <input id="net-control" type="text" placeholder="https://headscale.example.com" spellcheck="false" />
+        </label>
       </div>
 
       <div class="set-group" id="sh-group">
         <h2>Share links</h2>
-        <p class="hint small">Share a video on your PC as a link that plays right in Discord, while Nabbit is open. It goes through Tailscale Funnel (free), so your IP address stays hidden. <button type="button" class="linkish" id="sh-get">Get Tailscale</button> (downloads the installer), sign in, then turn this on. Videos that wouldn't play in Discord get an MP4 copy automatically.</p>
+        <p class="hint small">Share a video on your PC as a link that plays right in Discord, while Nabbit is open. It goes through Tailscale Funnel (free), so your IP address stays hidden: turn on <b>Remote access</b> above (no app needed), or <button type="button" class="linkish" id="sh-get">get the Tailscale app</button> and sign in, then turn this on. Videos that wouldn't play in Discord get an MP4 copy automatically.</p>
         <p class="lf-status" id="sh-status">Off</p>
         <div class="row lf-acts">
           <button type="button" class="ghost hidden" id="sh-enable">Turn on Funnel for your tailnet</button>
           <button type="button" class="ghost hidden" id="sh-retry">Try again</button>
         </div>
         <label class="check"><input id="sh-on" type="checkbox" /> Share links while Nabbit is open</label>
-        <label class="check"><input id="sh-embed" type="checkbox" /> Lighter copy for Discord's player when a video is too big</label>
+        <label class="check"><input id="sh-embed" type="checkbox" /> Copies made for Discord when a video is too big for it</label>
         <p class="hint small" id="sh-embed-info">Discord downloads the whole video within about 10 seconds, so big ones get a smaller copy (for Discord only; the link's page keeps the original).</p>
         <label>Copy links as
           <select id="sh-style">
@@ -807,6 +1128,33 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <div class="row"><button type="button" class="ghost" id="sh-pick">Share a video…</button><p class="hint small">or drop one here, or right-click a video in Recent or in Explorer (Nabbit ▸ Share link).</p></div>
         <ul class="sh-list" id="sh-list"></ul>
         <p class="hint small">Embed not showing in Discord? <button type="button" class="linkish" id="sh-log">See what was asked for</button> (the request log).</p>
+      </div>
+
+      <div class="set-group" id="st-dbot">
+        <h2>Discord bot</h2>
+        <p class="hint small">Your own Nabbit bot, in the Nabbit server with everyone else's: it shows what you're playing, and you use its slash commands anywhere in Discord. It runs on this PC while Nabbit is open, with no server needed. Making the bot is a minute in Discord's developer portal; Nabbit does the rest.</p>
+        <div class="db-steps" id="st-dbot-steps"></div>
+        <div class="row lf-acts" id="st-dbot-acts"></div>
+        <label class="check"><input id="st-dbot-on" type="checkbox" /> Keep my bot online while Nabbit runs</label>
+        <label class="check"><input id="st-dbot-share" type="checkbox" /> Show what I'm listening to (the same switch as your Discord status: Settings → Discord)</label>
+        <label class="check"><input id="st-dbot-sotd" type="checkbox" /> Song of the day on my card (yesterday's most played)</label>
+        <label class="check"><input id="st-dbot-recap" type="checkbox" /> Post my week in music in #now-playing every week</label>
+        <label>Friends' Nabbits listening along (/join) <select id="st-dbot-join"><option value="ask">Ask me first</option><option value="anyone">Let anyone in</option><option value="off">Off</option></select></label>
+        <fieldset class="st-fs" id="st-dbot-friends">
+          <legend>Friends can see and do (the Friends button by the logo)</legend>
+          <label class="check"><input type="checkbox" data-fs="playing" /> What I'm playing (also needs Show what I'm listening to)</label>
+          <label class="check"><input type="checkbox" data-fs="stats" /> My stats (albums, songs, library size, time listened)</label>
+          <label class="check"><input type="checkbox" data-fs="top" /> My top artists this week</label>
+          <label class="check"><input type="checkbox" data-fs="playlists" /> My playlists (untick any to keep it to yourself):</label>
+          <div class="st-fs-pls" id="st-dbot-fpls"></div>
+          <label class="check"><input type="checkbox" data-fs="room" /> My Nabbit's room (they can visit it)</label>
+          <label class="check"><input type="checkbox" data-fs="join" /> Join (listen along)</label>
+          <label class="check"><input type="checkbox" data-fs="request" /> Request songs</label>
+        </fieldset>
+        <div class="st-row" id="st-dbot-blocked-row" hidden><span id="st-dbot-blocked"></span> <button type="button" class="ghost small" id="st-dbot-unblock">Unblock all</button></div>
+        <label>Song requests (the 🙋 button on your card) <select id="st-dbot-req"><option value="ask">Ask me first</option><option value="auto">Add them to the queue</option><option value="off">Off</option></select></label>
+        <label>Or paste the token <input id="st-dbot-token" type="password" autocomplete="off" spellcheck="false" placeholder="Bot → Reset Token → Copy, then paste here" /></label>
+        <p class="hint small" id="st-dbot-note"></p>
       </div>
 
       <div class="set-group" id="dc-group">
@@ -837,26 +1185,163 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         </div>
       </div>
 
+      <div class="set-group" id="obs-group">
+        <h2>Stream widget</h2>
+        <p class="hint small">Your Nabbit for your stream: add it in OBS (or Streamlabs) as a Browser source. He dances to what you play in time with the beat, in his genre's dance, falls asleep when you pause, and wears what he wears here, pet included. On this PC only; nothing goes online.</p>
+        <label class="check"><input id="obs-on" type="checkbox" /> Stream widget</label>
+        <div class="obs-row" id="obs-row">
+          <input type="text" id="obs-url" readonly aria-label="The widget's address" />
+          <button type="button" class="ghost small" id="obs-copy">Copy</button>
+          <button type="button" class="ghost small" id="obs-open">Open</button>
+        </div>
+        <div class="obs-opts" id="obs-opts">
+          <label class="check"><input id="obs-song" type="checkbox" checked /> Song name beside him</label>
+          <label class="check"><input id="obs-pet" type="checkbox" checked /> His pet</label>
+          <label>Size <select id="obs-size"><option value="3">Small</option><option value="5" selected>Medium</option><option value="8">Large</option></select></label>
+          <label>Port <input type="number" id="obs-port" min="1024" max="65535" step="1" /></label>
+        </div>
+        <p class="hint small" id="obs-status"></p>
+      </div>
+
       <div class="set-group" id="st-where">
         <h2>Where results go</h2>
         <div class="mu-provider st-layout" id="st-layout" role="radiogroup" aria-label="Where results go">
           <button type="button" class="seg" data-layout="nabbit" role="radio">Nabbit folders</button>
+          <button type="button" class="seg" data-layout="folder" role="radio">One Nabbit folder</button>
           <button type="button" class="seg" data-layout="beside" role="radio">Next to the original</button>
         </div>
         <p class="hint small" id="st-layout-hint"></p>
+        <div class="folder-pick hidden" id="st-root-row">
+          <input id="st-root" type="text" readonly placeholder="Choose a folder" />
+          <button type="button" class="ghost" id="st-root-pick">Browse</button>
+        </div>
         <div class="st-folders" id="st-folders"></div>
+      </div>
+
+      <div class="set-group" id="vds">
+        <h2>Video Downloader</h2>
+        <label class="check"><input id="vds-prefer" type="checkbox" /> A link to a video in a playlist gets the video, not the whole playlist</label>
+        <label class="check"><input id="vds-chap" type="checkbox" /> Put the video's chapters in the file</label>
+        <label class="check"><input id="vds-subs" type="checkbox" /> Put the video's subtitles in the file</label>
+        <div id="vds-subs-more" class="vds-sub">
+          <label>Languages <input id="vds-subs-langs" type="text" spellcheck="false" placeholder="en, es" maxlength="60" /></label>
+          <label class="check"><input id="vds-subs-auto" type="checkbox" /> YouTube's automatic captions when it has none in those</label>
+        </div>
+        <label>Links you copy
+          <select id="vds-clip">
+            <option value="off">Leave them</option>
+            <option value="suggest">Offer them when you come back to Nabbit</option>
+            <option value="paste">Paste them in and look them up</option>
+          </select>
+        </label>
+        <h3 class="set-sub">SponsorBlock</h3>
+        <p class="hint small">Sponsor reads, intros, reminders to subscribe and more, as marked by <a href="https://sponsor.ajay.app/" target="_blank" rel="noopener">SponsorBlock</a>'s users. YouTube videos only.</p>
+        <label class="check"><input id="vds-sb" type="checkbox" /> Use SponsorBlock</label>
+        <div class="vds-sub" id="vds-sb-more">
+          <div class="vds-nums vds-two">
+            <label>What to do with them
+              <select id="vds-sbmode"><option value="remove">Cut them out</option><option value="mark">Mark them as chapters</option></select>
+            </label>
+            <label>Which parts
+              <select id="vds-sbset"><option value="default">Default</option><option value="all">All of them</option><option value="custom">Let me choose</option></select>
+            </label>
+          </div>
+          <div class="vds-chips" id="vds-cats"></div>
+        </div>
+        <h3 class="set-sub">Pauses between downloads</h3>
+        <p class="hint small">A wait before each download, so a long batch doesn't get you rate-limited or blocked for a while.</p>
+        <label class="check"><input id="vds-delay" type="checkbox" /> Pause between downloads</label>
+        <div class="vds-sub" id="vds-delay-more">
+          <label class="check"><input id="vds-delay-batch" type="checkbox" /> Only in batches and playlists (single videos start right away)</label>
+          <div class="vds-nums">
+            <label>At least (s) <input id="vds-min" type="number" min="1" max="3600" /></label>
+            <label>At most (s) <input id="vds-max" type="number" min="1" max="3600" /></label>
+            <label>Per request (s) <input id="vds-req" type="number" min="0" max="60" /></label>
+          </div>
+          <p class="hint small">Default: 10 to 20 seconds, and 1 second between requests.</p>
+        </div>
+        <h3 class="set-sub">Your own yt-dlp and FFmpeg</h3>
+        <p class="hint small">Use a copy you keep yourself instead of Nabbit's (which updates itself). For downloads only.</p>
+        <div class="vds-tool"><span class="vds-tool-name">yt-dlp</span><span class="hint small" id="vds-ytdlp">Nabbit's own</span><button type="button" class="ghost" id="vds-ytdlp-pick">Choose…</button><button type="button" class="ghost hidden" id="vds-ytdlp-reset">Use Nabbit's</button></div>
+        <div class="vds-tool"><span class="vds-tool-name">FFmpeg</span><span class="hint small" id="vds-ffmpeg">Nabbit's own</span><button type="button" class="ghost" id="vds-ffmpeg-pick">Choose…</button><button type="button" class="ghost hidden" id="vds-ffmpeg-reset">Use Nabbit's</button></div>
+        <p class="hint small vds-err" id="vds-tool-err" role="status"></p>
+      </div>
+
+      <div class="set-group" id="st-lyrtr">
+        <h2>Lyrics translation</h2>
+        <p class="hint small">For the Lyrics panel's <b>文A</b> button. Google Translate is free and needs nothing; your own DeepL key usually translates song lyrics better (DeepL's free plan gives 500,000 characters a month). Romanization (Japanese, Korean, Russian … in Latin letters) always comes from Google.</p>
+        <label>Translate with
+          <select id="st-lyrtr-svc">
+            <option value="google">Google Translate (free, no key)</option>
+            <option value="deepl">DeepL (your own key)</option>
+            <option value="libre">LibreTranslate (your own server)</option>
+          </select>
+        </label>
+        <label id="st-lyrtr-keyrow" class="hidden">Key <input id="st-lyrtr-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" /></label>
+        <label id="st-lyrtr-urlrow" class="hidden">Server address <input id="st-lyrtr-url" type="text" spellcheck="false" placeholder="https://translate.example.com" /></label>
+        <label>Into
+          <select id="st-lyrtr-to"></select>
+        </label>
+        <p class="hint small" id="st-lyrtr-note"></p>
+      </div>
+
+      <div class="set-group" id="st-sid">
+        <h2>Song identification</h2>
+        <p class="hint small">The <b>What's this song?</b> button in the search bar listens to <b>this PC</b> (whatever's playing in any app) or your <b>microphone</b> for a few seconds and asks a recognition service. It uses your own key; the clip goes only to that service.</p>
+        <label>Recognize with
+          <select id="st-sid-svc">
+            <option value="audiotag">AudioTag (free monthly allowance)</option>
+            <option value="audd">AudD</option>
+            <option value="acr">ACRCloud</option>
+          </select>
+        </label>
+        <label>Key <input id="st-sid-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" /></label>
+        <div id="st-sid-acr" class="hidden">
+          <label>Host <input id="st-sid-host" type="text" spellcheck="false" placeholder="identify-eu-west-1.acrcloud.com" /></label>
+          <label>Secret <input id="st-sid-secret" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your access secret" /></label>
+        </div>
+        <label>Listen for
+          <select id="st-sid-secs">
+            <option value="8">8 seconds</option>
+            <option value="12">12 seconds</option>
+            <option value="15">15 seconds</option>
+            <option value="20">20 seconds</option>
+          </select>
+        </label>
+        <div class="row"><button type="button" class="ghost" id="st-sid-try">Try it</button></div>
+        <p class="hint small" id="st-sid-note"></p>
+      </div>
+
+      <div class="set-group" id="st-ai">
+        <h2>AI music blocker</h2>
+        <p class="hint small">Songs by artists on <b>Zoundhub</b>'s public list of artists with signs of AI-made music get a small <span class="ai-tag">AI</span> tag (their artists too). It's a list of signals, not proof, and it can be wrong: right-click a tagged song → <b>Not AI</b> takes the tag off that artist for you.</p>
+        <label>AI-tagged music
+          <select id="st-ai-mode">
+            <option value="tag">Tag it</option>
+            <option value="skip">Tag it, and skip it when it comes up</option>
+            <option value="hide">Tag it, skip it, and hide it from search and recommendations</option>
+            <option value="off">Don't tag it</option>
+          </select>
+        </label>
+        <div class="row"><button type="button" class="ghost" id="st-ai-upd">Update the list now</button><span class="hint small" id="st-ai-stat"></span></div>
+        <div class="ai-nots" id="st-ai-not"></div>
+      </div>
+
+      <div class="set-group" id="st-blocks-group">
+        <h2>Disliked &amp; blocked</h2>
+        <p class="hint small">Disliked songs are skipped when they come up and never picked for you (radio, DJ mode). A blocked artist's songs are skipped and hidden from search, Nabbit Home, Related and Nabbit Holes. Kept on this PC.</p>
+        <div id="st-blocks"></div>
       </div>
 
       <div class="set-group">
         <h2>Downloads</h2>
-        <label>Save downloads to</label>
-        <div class="folder-pick">
-          <input id="st-dir" type="text" readonly />
-          <button type="button" class="ghost" id="st-dir-pick">Browse</button>
-          <button type="button" class="ghost" id="st-dir-reset" title="Back to Nabbit's folders: Videos\Nabbit\Videos and Music\Nabbit\Music">Reset</button>
-        </div>
+        <label class="check" title="Songs, albums and playlists you start wait their turn and download one after the other, in the order you started them: line up as many as you like and leave it"><input id="st-dl-one" type="checkbox" /> One download at a time (the rest wait in line)</label>
         <label class="check"><input id="st-ytm" type="checkbox" /> Check YouTube Music for a higher-quality copy of SoundCloud songs and albums</label>
         <p class="hint small">When you open a SoundCloud song or album, Nabbit looks for the same release on YouTube Music and tells you if its audio is better.</p>
+        <h3 class="set-sub">Your music folder</h3>
+        <label class="check"><input id="st-mlayout" type="checkbox" /> Put downloaded songs in Artist\Album folders</label>
+        <p class="hint small">Music\Nabbit\Music\<i>Artist</i>\<i>Album (Year)</i>\, from each song's tags; a song that isn't on an album goes straight in its artist's folder. Downloaded playlists are also listed in Music\Nabbit\Music\Playlists (.m3u8).</p>
+        <div class="row"><button type="button" class="ghost" id="st-tidy">Tidy up the music folder…</button><span class="hint small">Files what's already there the same way: you see the list first.</span></div>
       </div>
 
       <div class="set-group">
@@ -912,11 +1397,26 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
             <option value="amf">AMD (AMF)</option>
           </select>
         </label>
+        <label>Conversions at once
+          <select id="st-conv-n">
+            <option value="0">Automatic</option>
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+            <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+          </select>
+        </label>
+        <label class="check"><input id="st-conv-win" type="checkbox" /> Show conversions in their own window (each file's progress and time left)</label>
+        <label class="check"><input id="st-conv-clip" type="checkbox" /> Copy the converted files to the clipboard when they're done (paste them in File Explorer)</label>
+        <label class="check"><input id="st-cd-look" type="checkbox" /> Name and tag audio CD tracks from MusicBrainz (title, artist, album, cover)</label>
+        <p class="hint small">To rip a CD, add its tracks (Track01.cda…) from the CD drive in File Explorer, or right-click them there, and pick an "Extract CDA" preset (any audio preset works).</p>
+        <h3 class="set-sub">ImageMagick</h3>
+        <p class="hint small">Pictures are converted with ImageMagick, like in File Converter. It also reads camera RAW photos, SVG, GIMP (XCF), HEIC and JPEG XL. Nabbit fetches the official portable build from ImageMagick's GitHub the first time you convert a picture, and checks for a newer one once a week.</p>
+        <div class="row"><p class="hint small" id="st-magick">Checking…</p><button type="button" class="ghost" id="st-magick-get">Get it now</button><button type="button" class="ghost hidden" id="st-magick-rm">Remove</button></div>
       </div>
 
       <div class="set-group">
         <h2>Browser extension</h2>
         <p class="hint small" id="st-ext">No browsers connected.</p>
+        <div class="st-ext-upd hidden" id="st-ext-upd"><span id="st-ext-upd-t"></span><button type="button" class="primary" id="st-ext-upd-go">Update extension</button></div>
         <button type="button" class="ghost" id="st-ext-forget">Disconnect all browsers</button>
         <div id="st-ext-promo"></div>
       </div>
@@ -932,11 +1432,12 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
             <span class="lp-title lp-ptitle" id="lp-ptitle"></span>
             <span class="lp-stats" id="lp-stats"></span>
             <span class="lp-stats lp-pstats" id="lp-pstats"></span>
-            <span class="lp-sp"></span>
-            <span class="lp-scan hidden" id="lp-scan"></span>
             <button type="button" class="lp-hbtn" id="lp-playall" aria-label="Play all" title="Play all"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M7 4.5v15l12-7.5z"/></svg></button>
             <button type="button" class="lp-hbtn" id="lp-shuffleall" aria-label="Shuffle all" title="Shuffle all"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3c5 0 5 10 10 10h3M17 14l3 3-3 3M4 17h3c1.5 0 2.5-.9 3.3-2M13.7 9c.8-1.1 1.8-2 3.3-2h3M17 4l3 3-3 3"/></svg></button>
             <button type="button" class="lp-hbtn" id="lp-sort" aria-label="Sort: Album" title="Sorted by album: click to follow your folders"></button>
+            <button type="button" class="lp-hbtn" id="lp-layout" aria-label="Show as a grid" title="Show albums as a grid of covers" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-grid" d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/><path class="i-list" d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+            <span class="lp-scan hidden" id="lp-scan"></span>
+            <span class="lp-sp"></span>
             <span class="tm-seg lp-prov" id="lp-prov" role="tablist" aria-label="Music from"></span>
           </div>
           <div class="lp-cols" aria-hidden="true"><span>Artwork</span><span>Album</span><span>#</span><span>Title</span><span>Artist</span><span>Rating</span><span>Time</span></div>
@@ -958,22 +1459,42 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
               <video id="lp-video" class="lp-video lp-media" playsinline></video>
               <video id="lp-video-b" class="lp-video lp-media" playsinline></video>
               <video id="lp-ytv" class="lp-video lp-ytv" playsinline muted></video>
-              <div class="lp-ytinfo hidden" id="lp-ytinfo"><span id="lp-yt-t"></span><span class="lp-yt-aud" role="radiogroup" aria-label="Audio"><button type="button" data-ytaud="local" role="radio" title="Your file plays; the video follows it, muted">Local</button><button type="button" data-ytaud="youtube" role="radio" title="The video plays with its own sound">YouTube</button></span><button type="button" id="lp-yt-next" title="Wrong video: try the next YouTube result">Not this one</button></div>
+              <div class="lp-ytinfo hidden" id="lp-ytinfo"><span id="lp-yt-t"></span><span class="lp-yt-aud" role="radiogroup" aria-label="Audio"><button type="button" data-ytaud="local" role="radio" title="Your file plays; the video follows it, muted">Local</button><button type="button" data-ytaud="youtube" role="radio" title="The video plays with its own sound">YouTube</button></span><button type="button" id="lp-yt-next" title="Wrong video: try the next YouTube result">Not this one</button><button type="button" id="lp-yt-pick" title="Pick the video yourself from a YouTube search">Pick…</button><button type="button" id="lp-yt-watch" title="Watch it in the Video section (your file keeps playing, the video follows it). Or double-click the video">⛶ Watch in player</button></div>
+              <div class="lp-swapinfo hidden" id="lp-swapinfo"><span id="lp-swap-t"></span><button type="button" id="lp-swap-not" title="Choose another copy of this song">Not this?</button></div>
+              <div class="lp-swaplist hidden" id="lp-swaplist" role="dialog" aria-label="Choose the right song"></div>
               <button type="button" class="lp-vtoggle hidden" id="lp-vtoggle" aria-pressed="false" title="Show the music video instead of the cover">Switch to video</button>
             </div>
             <div class="lp-np-head"><div class="lp-np-thumb" id="lp-np-thumb" aria-hidden="true"></div><div class="lp-np-tt">
               <div class="lp-np-title" id="lp-np-title">Nothing playing</div>
               <div class="lp-np-artist" id="lp-np-artist">Double-click a song to play it.</div>
             </div></div>
-            <div class="lp-np-rate"><button type="button" class="lp-heart" id="lp-np-heart" aria-label="Love this song" aria-pressed="false">♥</button><span class="lp-stars" id="lp-np-stars"></span></div>
+            <div class="lp-np-rate"><button type="button" class="lp-heart" id="lp-np-heart" aria-label="Love this song" aria-pressed="false">♥</button><button type="button" class="lp-dislike" id="lp-np-dis" aria-label="Dislike this song" aria-pressed="false" title="Dislike: skipped from now on, and never picked for you"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 15.5V19a2 2 0 0 0 2 2l3.4-7.6V4H8.2a2 2 0 0 0-2 1.7l-1.1 7.1A2 2 0 0 0 7.1 15.5zM15.4 4h2.8A1.8 1.8 0 0 1 20 5.8v5.8a1.8 1.8 0 0 1-1.8 1.8h-2.8"/></svg></button><span class="lp-stars" id="lp-np-stars"></span></div>
             <div class="lp-np-fmt" id="lp-np-fmt"></div>
-            <div class="lp-np-dj hidden" id="lp-np-dj"></div>
-            <div class="lp-lyr-head"><span>Lyrics</span><span id="lp-lyr-src"></span></div>
-            <div class="lp-lyrics" id="lp-lyrics"></div>
+            <div class="lp-np-plays" id="lp-np-plays"></div>
+            <div class="lp-np-djrow"><div class="lp-np-dj hidden" id="lp-np-dj"></div><span class="lp-np-vers"><button type="button" class="lp-np-alt lp-np-orig hidden" id="lp-np-orig">Original<span class="lp-v"> version</span></button><button type="button" class="lp-np-alt hidden" id="lp-np-alt" aria-haspopup="menu" aria-expanded="false"></button></span></div>
+            <!-- Lyrics, Related (related-ui.js), Samples (samples-ui.js) and Comments (comments-ui.js): drop-downs, as in Audio Tools -->
+            <div class="lp-secs" id="lp-secs">
+              <details class="ed-tool lp-sec" id="lp-sec-lyrics" open>
+                <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Lyrics</span><span class="ak-sub" id="lp-lyr-src"></span></summary>
+                <div class="lp-lyrics" id="lp-lyrics"></div>
+              </details>
+              <details class="ed-tool lp-sec" id="lp-sec-related">
+                <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Related</span><span class="ak-sub" id="lp-rel-sub">From YouTube Music</span></summary>
+                <div class="lp-related" id="lp-related"></div>
+              </details>
+              <details class="ed-tool lp-sec" id="lp-sec-samples">
+                <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Samples</span><span class="ak-sub" id="lp-smp-sub">From MusicBrainz</span></summary>
+                <div class="lp-samples" id="lp-samples"></div>
+              </details>
+              <details class="ed-tool lp-sec" id="lp-sec-comments">
+                <summary class="ak-head"><span class="ed-tool-name"><i class="ed-chev" aria-hidden="true"></i>Comments</span><span class="ak-sub" id="lp-com-sub">SoundCloud · YouTube</span></summary>
+                <div class="lp-comments" id="lp-comments"></div>
+              </details>
+            </div>
           </div>
           <!-- Up next: a bar at the bottom of the panel; click it for the whole queue in a pop-up -->
           <div class="lp-un" id="lp-un">
-            <div class="lp-un-pop hidden" id="lp-un-pop" role="dialog" aria-label="Up next"><div class="lp-un-head"><b>Up next</b><span id="lp-un-count"></span><button type="button" class="lib-mini" id="lp-un-save" title="Your own songs in the queue, as a new playlist">Save as playlist</button></div><ol class="lp-upnext" id="lp-upnext"></ol></div>
+            <div class="lp-un-pop hidden" id="lp-un-pop" role="dialog" aria-label="Up next"><div class="lp-un-head"><b>Up next</b><span id="lp-un-count"></span><button type="button" class="lib-mini" id="lp-un-save" title="Your own songs in the queue, as a new playlist">Save as playlist</button></div><div class="lp-qtabs" id="lp-qtabs" role="tablist" aria-label="Queues"></div><div class="lp-un-opts"><button type="button" class="lib-mini lp-un-opt" id="lp-un-end"></button><button type="button" class="lib-mini lp-un-opt" id="lp-un-stop"></button></div><ol class="lp-upnext" id="lp-upnext"></ol></div>
             <button type="button" class="lp-un-btn" id="lp-un-btn" aria-expanded="false" aria-controls="lp-un-pop" title="The queue"><span class="k">Next</span><span class="t" id="lp-un-next">—</span><span class="c" id="lp-un-n"></span><span class="chev" aria-hidden="true">▴</span></button>
           </div>
         </aside>
@@ -989,7 +1510,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           <span class="hint small">from <button type="button" class="link-btn" id="mu-lrclib">LRCLIB</button></span></label>
       </div>
       <div class="bar-inner">
-        <!-- Album / playlist options (Get album asks where to save) -->
+        <!-- Album / playlist options (Get album saves to your music folder) -->
         <div id="mu-aopts" class="bar-opts hidden">
           <span class="bar-label">Format</span>
           <select id="mu-afmt" title="Format for every track"></select>
@@ -1002,20 +1523,62 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           <span class="opt-size" id="mu-asize" title="Estimated size"></span>
         </div>
         <div class="folder-pick" title="Save to">
-          <input id="dl-out" type="text" readonly />
+          <input id="dl-out" type="text" readonly aria-label="Save to folder" />
           <button type="button" class="ghost" data-folder="dl-out">Browse</button>
         </div>
         <button type="button" class="ghost pl-start hidden" id="dl-play" title="Play without downloading (cached as it plays)">▶ Play</button>
         <button class="primary" id="dl-go">Download</button>
       </div>
     </div>
+    <!-- Video mode (video-player.js): the player -->
+    <div class="vp home" id="vp" aria-label="Video player">
+      <!-- Home: what you're watching, your shows and videos, with pictures; a show's own page (src/video-player.js) -->
+      <div class="vp-home" id="vp-home"></div>
+      <canvas class="vp-glow" id="vp-glow" width="64" height="36" aria-hidden="true"></canvas>
+      <div class="vp-stage" id="vp-stage" tabindex="0" aria-label="Video. Space: play or pause, arrows: seek and volume, ? for all keys">
+        <video id="vp-video" preload="auto" playsinline></video>
+        <canvas class="vp-fx" id="vp-fx" aria-hidden="true"></canvas>
+        <div class="vp-subs" id="vp-subs" aria-live="off"></div>
+        <div class="vp-osd" id="vp-osd" role="status" aria-live="polite"></div>
+        <div class="vp-busy hidden" id="vp-busy"><span class="vp-spin" aria-hidden="true"></span><span id="vp-busy-text"></span></div>
+        <div class="vp-empty" id="vp-empty">
+          <b>Drop a video here</b>
+          <p>or pick one from your shows and videos on the left, or open one from anywhere on your computer. MP4, MKV, WebM, AVI, MOV and more: what the player can't play as it is, Nabbit converts as it plays.</p>
+          <button type="button" class="ghost" id="vp-pick2">Open a video…</button>
+        </div>
+        <div class="vp-keys hidden" id="vp-keys" role="dialog" aria-label="Keyboard shortcuts"></div>
+        <button type="button" class="vp-skip hidden" id="vp-skip">Skip intro ⏭</button>
+        <div class="vp-upnext hidden" id="vp-upnext" role="status" aria-live="polite"></div>
+        <div class="vp-ctrl" id="vp-ctrl">
+          <div class="vp-seek" id="vp-seek" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0">
+            <div class="vp-rail"><i class="vp-buf" id="vp-buf"></i><i class="vp-ab hidden" id="vp-ab"></i><i class="vp-fill" id="vp-fill"></i><span class="vp-marks" id="vp-marks"></span></div>
+            <i class="vp-knob" id="vp-knob"></i>
+            <div class="vp-tip hidden" id="vp-tip"><img id="vp-tip-img" alt="" /><span id="vp-tip-t"></span></div>
+          </div>
+          <div class="vp-row">
+            <button type="button" class="vp-b hidden" id="vp-prev" aria-label="Previous video" title="Previous (P)">⏮</button>
+            <button type="button" class="vp-b" id="vp-play" aria-label="Play">▶</button>
+            <button type="button" class="vp-b hidden" id="vp-next" aria-label="Next video" title="Next (N)">⏭</button>
+            <span class="vp-vol"><button type="button" class="vp-b" id="vp-mute" aria-label="Mute">🔉</button><input type="range" id="vp-volume" min="0" max="1" step="0.01" value="1" aria-label="Volume" /></span>
+            <span class="vp-time" id="vp-time">0:00 / 0:00</span>
+            <span class="vp-gap"></span>
+            <button type="button" class="vp-b vp-gear" id="vp-gear" title="Settings" aria-label="Settings" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M12.78 6.52 L14.70 6.85 L14.70 9.15 L12.78 9.48 L12.42 10.33 L13.55 11.93 L11.93 13.55 L10.33 12.42 L9.48 12.78 L9.15 14.70 L6.85 14.70 L6.52 12.78 L5.67 12.42 L4.07 13.55 L2.45 11.93 L3.58 10.33 L3.22 9.48 L1.30 9.15 L1.30 6.85 L3.22 6.52 L3.58 5.67 L2.45 4.07 L4.07 2.45 L5.67 3.58 L6.52 3.22 L6.85 1.30 L9.15 1.30 L9.48 3.22 L10.33 3.58 L11.93 2.45 L13.55 4.07 L12.42 5.67 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+            <button type="button" class="vp-b" id="vp-pip" title="Mini player (I)" aria-label="Mini player">⧉</button>
+            <button type="button" class="vp-b" id="vp-full" title="Full screen (F)" aria-label="Full screen">⛶</button>
+          </div>
+        </div>
+      </div>
+      <div class="vp-under"><button type="button" class="vp-homebtn" id="vp-home-btn" title="Home: your shows and videos (the video waits, paused)">⌂ Home</button><div class="vp-meta" id="vp-meta"></div></div>
+      <!-- Continue watching: what you're in the middle of, under the player (src/video-player.js) -->
+      <div class="vp-going-row hidden" id="vp-going-row"><span class="vp-going-h">Continue watching</span><div class="vp-going" id="vp-going"></div></div>
+    </div>
   </main>
 
   <!-- The play bar (player-mode.js): one player for your library and for songs played from the Music Downloader -->
   <div class="lp-bar hidden" id="lp-bar">
     <div class="lp-bar-art" id="lp-bar-art"></div>
-    <div class="lp-bar-meta"><b id="lp-bar-title">—</b><span id="lp-bar-artist"></span><span class="lp-np-rate"><button type="button" class="lp-heart" id="lp-bar-heart" aria-label="Love this song" aria-pressed="false">♥</button><span class="lp-stars" id="lp-bar-stars"></span></span><span class="lp-bar-state" id="lp-bar-state"></span></div>
-    <canvas class="lp-osc" id="lp-osc" aria-hidden="true" title="Oscilloscope: what you're hearing"></canvas>
+    <div class="lp-bar-meta"><b id="lp-bar-title">—</b><span id="lp-bar-artist"></span><span class="lp-np-rate"><button type="button" class="lp-heart" id="lp-bar-heart" aria-label="Love this song" aria-pressed="false">♥</button><button type="button" class="lp-dislike" id="lp-bar-dis" aria-label="Dislike this song" aria-pressed="false" title="Dislike: skipped from now on, and never picked for you"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 15.5V19a2 2 0 0 0 2 2l3.4-7.6V4H8.2a2 2 0 0 0-2 1.7l-1.1 7.1A2 2 0 0 0 7.1 15.5zM15.4 4h2.8A1.8 1.8 0 0 1 20 5.8v5.8a1.8 1.8 0 0 1-1.8 1.8h-2.8"/></svg></button><span class="lp-stars" id="lp-bar-stars"></span></span><span class="lp-bar-state" id="lp-bar-state"></span></div>
+    <canvas class="lp-osc" id="lp-osc" aria-label="Oscilloscope" title="Oscilloscope: the last 30 ms of what you hear, left and right channels in one. Mono is a thin line; where the sides differ (stereo, inverted bass) it opens up. Locked to C: a C stands still, other notes drift left or right."></canvas>
     <div class="lp-bar-mid">
       <div class="lp-transport">
         <button type="button" class="lp-ico" id="lp-repeat" aria-label="Repeat: off" aria-pressed="false" title="Repeat: off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4"/><path class="i-one" d="M11.2 10.2l1.3-.9v5.4"/></svg></button>
@@ -1027,12 +1590,31 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
       <div class="lp-time"><span id="lp-t0">0:00</span><span class="lp-wave"><canvas id="lp-wave" aria-hidden="true"></canvas><input type="range" id="lp-seek" min="0" max="1000" value="0" aria-label="Position" /></span><span id="lp-t1">0:00</span></div>
     </div>
     <div class="lp-bar-right">
-      <button type="button" class="lp-ico lp-dj" id="lp-dj" aria-label="DJ mode" aria-pressed="false" aria-expanded="false" title="DJ mode (D): long crossfades in time and in key"><span aria-hidden="true">DJ</span></button>
-      <button type="button" class="lp-ico" id="lp-fx" aria-label="Effects" title="Effects" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16"/><path d="M3 15h4M10 8h4M17 12h4"/></svg></button>
-      <button type="button" class="lp-ico" id="lp-mute" aria-label="Mute" title="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="i-wave" d="M16 9a4 4 0 0 1 0 6"/><path class="i-x" d="M16 10l4 4M20 10l-4 4"/></svg></button>
+      <div class="lp-bar-sec" id="lp-bar-sec">
+        <button type="button" class="lp-ico" id="lp-vis" aria-label="Visualizer" aria-pressed="false" title="Visualizer (V)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z"/><path d="M6 16v-3M9 16V9M12 16v-5M15 16V7M18 16v-4"/></svg></button>
+        <button type="button" class="lp-ico lp-dj" id="lp-dj" aria-label="DJ mode" aria-pressed="false" aria-expanded="false" title="DJ mode (D), under construction: long crossfades, the beats held together. It may change, or not always mix well yet"><span aria-hidden="true">DJ</span></button>
+        <button type="button" class="lp-ico hidden" id="lp-plug" aria-label="Plug-ins" title="Plug-ins" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></svg></button>
+        <button type="button" class="lp-ico" id="lp-minilib" aria-label="Mini library" aria-expanded="false" title="Mini library (L): your songs, pulled up from here"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 10h16M4 15h9M4 20h9M15 14l3-3 3 3M18 11v9"/></svg></button>
+        <button type="button" class="lp-ico" id="lp-lyr" aria-label="Full-screen lyrics" title="Full-screen lyrics (F)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 10h16M4 14h9M4 18h13"/></svg></button>
+        <button type="button" class="lp-ico" id="lp-mini" aria-label="Mini player" title="Mini player (a small always-on-top player)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z"/><path d="M12 12h7v5h-7z"/></svg></button>
+        <button type="button" class="lp-ico" id="lp-fx" aria-label="Effects" title="Effects" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16"/><path d="M3 15h4M10 8h4M17 12h4"/></svg></button>
+      </div>
+      <button type="button" class="lp-ico lp-more" id="lp-more" aria-label="More controls" aria-expanded="false" aria-haspopup="menu" title="More controls"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg></button>
+      <button type="button" class="lp-ico" id="lp-mute" aria-label="Mute" title="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l6 5V4L7 9z"/><path class="i-wave" d="M16.5 8.5a5 5 0 0 1 0 7"/><path class="i-x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
       <span class="lp-volwrap" title="Volume · the bars show the output level, left and right (red: clipping)"><canvas id="lp-vmeter" aria-hidden="true"></canvas><input type="range" id="lp-vol" min="0" max="100" value="80" aria-label="Volume" /></span>
       <button type="button" class="lp-ico lp-close" id="lp-close" aria-label="Stop and close" title="Stop and close the player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
+  </div>
+  <!-- The status bar, under the play bar (Player mode): what just changed in your library on the left,
+       what you're looking at (albums, songs, size, length) on the right; back and forward at the ends -->
+  <div class="lp-status" id="lp-status" role="status">
+    <button type="button" class="lp-st-nav lp-fold" id="lp-fold-l" title="Hide the sidebar (Ctrl+[)" aria-label="Hide the sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14"/><path d="M9 5v14"/><path class="fill" d="M4 6h4.5v12H4z"/></svg></button>
+    <button type="button" class="lp-st-nav" id="lp-st-back" title="Back (Alt+←)" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M19 12H9M13 8l-4 4 4 4"/></svg></button>
+    <button type="button" class="lp-st-perf hidden" id="lp-st-perf">⚡ Performance mode</button>
+    <span class="lp-st-l" id="lp-st-l"></span>
+    <span class="lp-st-r" id="lp-st-r"></span>
+    <button type="button" class="lp-st-nav" id="lp-st-fwd" title="Forward (Alt+→)" aria-label="Forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M5 12h10M11 8l4 4-4 4"/></svg></button>
+    <button type="button" class="lp-st-nav lp-fold" id="lp-fold-r" title="Hide Now playing (Ctrl+])" aria-label="Hide Now playing"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14"/><path d="M15 5v14"/><path class="fill" d="M15.5 6H20v12h-4.5z"/></svg></button>
   </div>
 
   <!-- Recent downloads: what's running now, and the files made lately (drag one out of the window) -->
@@ -1046,20 +1628,42 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   </aside>
   <div class="rc-menu hidden" id="rc-menu" role="menu"></div>
 
+  <script src="start-page.js"></script>
+  <script src="lite.js"></script>
+  <script src="audio-out.js"></script>
+  <script src="lazy-list.js"></script>
+  <script src="marquee.js"></script>
   <script src="nav-history.js"></script>
+  <script src="smooth-scroll.js"></script>
+  <script src="cursors.js"></script>
+  <script src="themes.js"></script>
+  <script src="panels.js"></script>
+  <script src="perf.js"></script>
   <script src="ranges.js"></script>
   <script src="../downloader/formats.js"></script>
   <script src="../compressor.js"></script>
   <canvas id="fx" aria-hidden="true"></canvas>
   <div id="gbar" aria-hidden="true"></div>
   <script src="addon-promo.js"></script>
+  <script src="loves.js"></script>
+  <script src="blocks.js"></script>
+  <script src="ai-tags.js"></script>
+  <script src="row-edges.js"></script>
+  <script src="global-keys-ui.js"></script>
+  <script src="sc-sync.js"></script>
   <script src="stream-menu.js"></script>
+  <script src="song-links.js"></script>
   <script src="playlist-convert.js"></script>
+  <script src="account-ui.js"></script>
   <script src="../slsk-search.js"></script>
 <script src="../slsk-inputs.js"></script>
 <script src="demo-data.js"></script>
+<script src="demo-video.js"></script>
+<script src="demo-people.js"></script>
 <script src="demo.js"></script>
 <script src="renderer.js"></script>
+  <script src="update-ui.js"></script>
+  <script src="settings-nav.js"></script>
   <script src="fx.js"></script>
   <script src="tips.js"></script>
   <script src="scrub.js"></script>
@@ -1068,18 +1672,74 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="editor.js"></script>
   <script src="../mastering.js"></script>
   <script src="../player-core.js"></script>
+  <script src="../av-align.js"></script>
   <script src="eq-editor.js"></script>
+  <script src="eq-presets.js"></script>
   <script src="visualizers.js"></script>
   <script src="master.js"></script>
   <script src="recent.js"></script>
   <script src="batch.js"></script>
   <script src="../library.js"></script>
+  <script src="lyrics-karaoke.js"></script>
   <script src="player-mode.js"></script>
   <script src="discovery-ui.js"></script>
+  <script src="genre-mix.js"></script>
+  <script src="upcoming-ui.js"></script>
   <script src="nabbit-home.js"></script>
+  <script src="hopped-ui.js"></script>
+  <script src="charts-ui.js"></script>
+  <script src="lastfm-stats-ui.js"></script>
+  <script src="cleanup-ui.js"></script>
+  <script src="artist-panel.js"></script>
+  <script src="song-info.js"></script>
+  <script src="vinyl.js"></script>
+  <script src="apps-ui.js"></script>
+  <script src="plugin-host.js"></script>
+  <script src="extensions-ui.js"></script>
+  <script src="theme-editor.js"></script>
+  <script src="slsk-auto.js"></script>
+  <script src="oneko.js"></script>
+  <script src="lyrics-full.js"></script>
+  <script src="lyrics-extra.js"></script>
+  <script src="related-ui.js"></script>
+  <script src="samples-ui.js"></script>
+  <script src="cover-finder.js"></script>
+  <script src="alt-versions.js"></script>
+  <script src="comments-ui.js"></script>
+  <script src="nabbit-talk.js"></script>
+  <script src="game-playlists.js"></script>
+  <script src="lights-sync.js"></script>
+  <script src="now-share.js"></script>
   <script src="home-ui.js"></script>
+  <script src="../dance-style.js"></script>
   <script src="nabbit-pet.js"></script>
+  <script src="pets-data.js"></script>
+  <script src="nabbit-buddy.js"></script>
+  <script src="bot-look.js"></script>
+  <script src="bot-actions.js"></script>
+  <script src="bot-crew.js"></script>
+  <script src="badge-dance.js"></script>
+  <script src="nabbit-badge.js"></script>
+  <script src="xp-ui.js"></script>
+  <script src="nabbit-menu.js"></script>
+  <script src="friends.js"></script>
+  <script src="video-fx.js"></script>
+  <script src="reshade-fx-core.js"></script>
+  <script src="reshade-fx.js"></script>
+  <script src="movies-tv.js"></script>
+  <script src="video-player.js"></script>
+  <script src="room-data.js"></script>
+  <script src="nabbit-room.js"></script>
+  <script src="limiter-dsp.js"></script>
   <script src="player-fx.js"></script>
+  <script src="visualizer-core.js"></script>
+  <script src="visualizer.js"></script>
+  <!-- The visualizers (each registers itself with window.Visualizer) -->
+  <script src="person-mask.js"></script>
+  <script src="visualizers/milkdrop.js"></script>
+  <script src="visualizers/nation.js"></script>
+  <script src="../drop-detect.js"></script>
+  <script src="drop-throw.js"></script>
   <script src="lastfm-ui.js"></script>
   <script src="share-ui.js"></script>
   <script src="compress.js"></script>
@@ -1089,5 +1749,21 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="shaper-ui.js"></script>
   <script src="pitchtempo-ui.js"></script>
   <script src="selects.js"></script>
+  <script src="popout.js"></script>
+  <script src="minilib.js"></script>
+  <script src="stream-badges.js"></script>
+  <script src="art-accent.js"></script>
+  <script src="takeout-ui.js"></script>
+  <script src="whats-new.js"></script>
+  <script src="preset-editor.js"></script>
+  <script src="video-settings.js"></script>
+  <script src="video-search.js"></script>
+  <script src="music-tidy.js"></script>
+  <script src="global-search.js"></script>
+  <script src="song-id.js"></script>
+  <script src="backup-ui.js"></script>
+  <script src="discord-bot-ui.js"></script>
+  <script src="glow.js"></script>
+  <script src="now-tabs.js"></script>
 </body>
 </html>

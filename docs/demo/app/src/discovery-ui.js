@@ -46,7 +46,7 @@
     const v = (n, d) => (cs.getPropertyValue(n) || d).trim() || d;
     return { text: v('--text', '#e9e9e6'), muted: v('--muted', '#9c9c98'), red: v('--red', '#ff2a1f'), line: v('--line', '#3a3a38'), bg: v('--panel', '#151514') };
   };
-  let C = colors();
+  let C = colors(), colorAt = 0;
 
   // ---------- The graph ----------
   function addNode(key, props) {
@@ -88,7 +88,7 @@
       from.url = from.url || a.url; from.thumbnail = from.thumbnail || a.thumbnail; from.info = a;
       for (const r of (a.related || []).slice(0, RELATED)) {
         const k = norm(r.name);
-        if (!k) continue;
+        if (!k || (window.Blocks && window.Blocks.artistBlocked(r.name))) continue; // (blocked: blocks.js)
         const known = mine.has(k);
         const fresh = !byKey.has(k);
         const n = addNode(k, { name: r.name, url: r.url || undefined, thumbnail: r.thumbnail || undefined, kind: fresh ? (known ? 'known' : 'new') : undefined });
@@ -148,7 +148,7 @@
       all.set(k, cur);
     }
     mine = new Set(all.keys());
-    const top = [...all.values()].sort((a, b) => b.weight - a.weight).slice(0, SEEDS);
+    const top = [...all.values()].filter((s) => !(window.Blocks && window.Blocks.artistBlocked(s.name))).sort((a, b) => b.weight - a.weight).slice(0, SEEDS);
     for (const s of top) {
       const n = addNode(norm(s.name), { name: s.name, url: s.url || null, kind: 'seed', weight: s.weight, sources: s.from, plays: s.plays || 0 });
       link(you, n, 'you');
@@ -507,6 +507,8 @@
 
   function draw(t) {
     const g = ctx;
+    // Light / dark (or the accent) switched while the map is open: its colours follow, checked twice a second.
+    if (!(t - colorAt < 500)) { colorAt = t; C = colors(); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.globalAlpha = 1;
     g.clearRect(0, 0, W, H);
@@ -624,6 +626,17 @@
   async function select(n) {
     selected = n;
     if (!n) { ui.panel.classList.add('hidden'); return; }
+    // Back / forward: each artist you've looked at in here.
+    if (window.Nav && n.key) {
+      const key = n.key;
+      window.Nav.record(`holes:${key}`, () => {
+        if (window.Player && window.Player.toPlayer) window.Player.toPlayer();
+        if (window.Sources && window.Sources.get() !== 'discover') window.Sources.set('discover');
+        let tries = 0;
+        const again = () => { const m = byKey.get(key); if (m) { select(m); view.x = -m.x; view.y = -m.y; } else if (++tries < 20) setTimeout(again, 150); };
+        again();
+      }, { leave: () => { if (selected && selected.key === key) { selected = null; ui.panel.classList.add('hidden'); } } });
+    }
     paintPanel(n);
     if (!n.info) {
       try { n.info = await window.api.discArtist({ name: n.name, url: n.url || null }); } catch { n.info = null; }
@@ -685,7 +698,31 @@
     makeNeurons();
   }
   const ro = new ResizeObserver(() => resize());
+  // Go deeper (Nabbit Home's Quick picks): an artist on the map, picked out (added if they aren't on it).
+  let goWant = null;
+  async function goToNow(a) {
+    const k = norm(a.name);
+    const n = byKey.get(k);
+    if (n) {
+      if (style !== 'tree') { view.x = -n.x - (W > 700 ? 175 / view.k : 0); view.y = -n.y; }
+      select(n);
+      grow(n);
+    } else await addArtist({ name: a.name, url: a.url || null, thumbnail: a.thumbnail || null });
+  }
   window.Discovery = {
+    /** Shows Nabbit Holes (the Player's tab) with this artist picked out: { name, url?, thumbnail? }. */
+    goTo(a) {
+      if (!a || !a.name) return;
+      goWant = a;
+      if (window.Sources && window.Sources.set) window.Sources.set('discover');
+      const t0 = Date.now();
+      const tick = () => {
+        if (goWant !== a) return;
+        if (built && root && root.isConnected && (nodes.length > 1 || Date.now() - t0 > 5000)) { goWant = null; goToNow(a).catch(() => {}); return; }
+        if (Date.now() - t0 < 20000) setTimeout(tick, 250);
+      };
+      setTimeout(tick, 250);
+    },
     show(container) {
       C = colors();
       container.textContent = '';

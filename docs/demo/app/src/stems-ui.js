@@ -227,7 +227,8 @@
     const short = (p) => (p.length > 42 ? `…${p.slice(-40)}` : p);
     // Not set: where results go (Settings): Music\Nabbit\Stems, or next to each song.
     const beside = window.nabbitSaveLayout === 'beside';
-    $('sp-out').textContent = set.outDir ? short(set.outDir) : beside ? 'Next to each song' : 'Music\\Nabbit\\Stems';
+    const root = window.nabbitSaveRoot ? `${window.nabbitSaveRoot.replace(/[\\/]+$/, '')}\\Nabbit\\Music\\Stems` : '';
+    $('sp-out').textContent = set.outDir ? short(set.outDir) : beside ? 'Next to each song' : root ? short(root) : 'Music\\Nabbit\\Stems';
     $('sp-out').title = set.outDir ? `${set.outDir}\nClick to choose another folder (each song gets its own folder in it)` : 'Click to choose a folder for the stems instead';
     $('sp-out-reset').classList.toggle('hidden', !set.outDir);
     $('sp-out-eg').textContent = `${set.outDir || !beside ? '' : 'song folder\\'}name - stems\\name (Vocals).${set.format}`;

@@ -63,6 +63,8 @@ function trackFromProbe(file, json, stat = {}) {
     channels: Number(a.channels) || 0,
     hasCover: streams.some((s) => s.codec_type === 'video' && ((s.disposition && s.disposition.attached_pic) || /mjpeg|png/.test(s.codec_name || ''))),
     hasLyrics: !!lyrics,
+    // Explicit: iTunes' advisory tag (1 = explicit; 2 = clean), an EXPLICIT tag, or "(Explicit)" in the title.
+    explicit: (() => { const adv = get('itunesadvisory', 'itunes_advisory', 'rtng', 'contentrating', 'explicit'); return adv === '1' || adv === '4' || /^(yes|true|explicit)$/i.test(adv) || /[([]\s*explicit\s*[)\]]/i.test(get('title')); })(),
     // A real picture track (a music video), not just embedded cover art.
     hasVideo: streams.some((s) => s.codec_type === 'video' && !(s.disposition && s.disposition.attached_pic) && !/^(mjpeg|png|bmp|gif)$/.test(s.codec_name || '')),
     playable: PLAYABLE.includes(ext),
@@ -104,6 +106,9 @@ function albumArtistOf(tracks, folder, roots = []) {
 // Tracks → albums: [{ key, album, artist, year, tracks, duration, codec }], sorted by artist, year,
 // album; tracks by disc, number, title. Songs group by album name within their album folder (so a
 // song "feat." someone else stays with its album); files without an album tag group by their folder.
+// (one collator for every sort: localeCompare with options builds a new one each call, which was most
+// of the time it took to show a big library)
+const SORT = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 function groupAlbums(tracks, roots = []) {
   const by = new Map();
   for (const t of tracks) {
@@ -114,7 +119,7 @@ function groupAlbums(tracks, roots = []) {
     g.tracks.push(t);
     if (t.year && (!g.year || t.year < g.year)) g.year = t.year;
   }
-  const cmp = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  const cmp = SORT.compare;
   const albums = [...by.values()];
   for (const g of albums) {
     g.tracks.sort((a, b) => (a.disc - b.disc) || ((a.track || 999) - (b.track || 999)) || cmp(a.title, b.title));
@@ -132,7 +137,7 @@ function groupAlbums(tracks, roots = []) {
 // list them), tracks by file name. The header is the album's name (else the folder's); `path` is the
 // folder's path under its library folder.
 function groupFolders(tracks, roots = []) {
-  const cmp = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  const cmp = SORT.compare;
   const by = new Map();
   for (const t of tracks) {
     const folder = String(t.path).replace(/[\\/][^\\/]*$/, '');
@@ -167,18 +172,31 @@ function groupFolders(tracks, roots = []) {
 // Video)", then "(Music Video)", then "(Video)" come first; the artist's own channel wins; lyric / live / cover / remix uploads lose (unless the song is one);
 // the closer the length, the better. → { pick, synced } (synced: within 10 s, so your file's audio
 // can play under the picture) or null.
-function pickMusicVideo(entries, { title, artist, duration }, skip = []) {
+function pickMusicVideo(entries, { title, artist, duration, titles = [] }, skip = []) {
   const norm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const T = norm(String(title || '').replace(/\s*[([].*?[)\]]\s*/g, ' ')), A = norm(splitArtists(artist)[0] || '');
+  const bare = (s) => norm(String(s || '').replace(/\s*[([].*?[)\]]\s*/g, ' '));
+  const T = bare(title), A = norm(splitArtists(artist)[0] || '');
   if (!T) return null;
+  // The same song's name in other writings (YouTube Music's, in another language): any of them counts.
+  const names = [...new Set([T, ...titles.map(bare)].filter((x) => x && x.length >= 2))];
+  const latin = (s) => !/[^\p{Script=Latin}\p{N}\s]/u.test(s);
   const BAD = /\b(lyrics?|lyric video|live|cover|reaction|karaoke|instrumental|8d|slowed|sped up|nightcore|remix|bass boosted|1 hour|loop|tutorial|piano|guitar)\b/;
   const own = norm(title);
   let best = null;
   for (const e of entries || []) {
     if (!e || !e.id || skip.includes(e.id)) continue;
     const name = norm(e.title), ch = norm(e.channel || e.uploader);
-    if (!name.includes(T)) continue;
     let score = 0;
+    if (!names.some((n) => name.includes(n))) {
+      // Not by name: a title in another writing ("うっせぇわ" tagged, "Usseewa" on YouTube, or the
+      // other way round) still counts when it's the artist's own official music video, the same
+      // length to within 3 seconds. Never for two titles in the same writing (another song).
+      const otherScript = names.every((n) => latin(n) !== latin(name));
+      const artistOwn = A && (name.includes(A) || ch.includes(A) || ch.replace(/ /g, '').includes(A.replace(/ /g, '')));
+      const sameLen = duration && e.duration && Math.abs(e.duration - duration) <= 3;
+      if (!(otherScript && artistOwn && sameLen && /\b(official music video|music video|official video|mv)\b/.test(name))) continue;
+      score -= 4;
+    }
     // The video's own label, best first: (Official Music Video), then (Music Video) / (Official Video),
     // then (Video): worth more than the channel and the length together, so they come first.
     const notMv = /\b(lyrics?|audio|visuali[sz]er|live|dance|reaction|behind the scenes|teaser|trailer|performance)\b/.test(name);
@@ -200,14 +218,37 @@ function pickMusicVideo(entries, { title, artist, duration }, skip = []) {
   return { pick: { id: best.e.id, title: best.e.title || '', channel: best.e.channel || best.e.uploader || '', duration: best.e.duration || 0 }, synced: best.diff <= 10 };
 }
 
-// Synced lyrics ("[mm:ss.xx] line") → [{ t, text }]; plain lyrics → null.
+// Synced lyrics ("[mm:ss.xx] line") → [{ t, text }]; plain lyrics → null. Word-timed lines (enhanced
+// LRC: "[00:12.00] <00:12.00>Hello <00:12.48>world <00:13.10>") also get words: [{ t, text }] (each
+// word from its time; a time with no word after it is when the line ends: end).
+const STAMP = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>/;
+const secs = (m) => Number(m[1]) * 60 + Number(m[2]) + (m[3] ? Number(`0.${m[3]}`) : 0);
 function parseLrc(text) {
   const out = [];
   for (const line of String(text || '').split(/\r?\n/)) {
     const stamps = [...line.matchAll(/\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
     if (!stamps.length) continue;
-    const words = line.replace(/\[[^\]]*\]/g, '').trim();
-    for (const m of stamps) out.push({ t: Number(m[1]) * 60 + Number(m[2]) + (m[3] ? Number(`0.${m[3]}`) : 0), text: words });
+    const rest = line.replace(/\[[^\]]*\]/g, '');
+    const words = rest.replace(new RegExp(STAMP.source, 'g'), '').replace(/\s+/g, ' ').trim();
+    let timed = null, end = null;
+    if (STAMP.test(rest)) {
+      timed = [];
+      let at = null;
+      for (const part of rest.split(new RegExp(`(${STAMP.source.replace(/\((?!\?)/g, '(?:')})`))) {
+        const m = STAMP.exec(part);
+        if (m && part === m[0]) { at = secs(m); continue; }
+        if (at == null || !part.trim()) continue;
+        timed.push({ t: at, text: part.replace(/\s+/g, ' ') });
+        at = null;
+      }
+      if (at != null) end = at;
+      if (!timed.length) { timed = null; end = null; }
+    }
+    for (const m of stamps) {
+      const o = { t: secs(m), text: words };
+      if (timed) { o.words = timed; if (end != null) o.end = end; }
+      out.push(o);
+    }
   }
   return out.length >= 2 ? out.sort((a, b) => a.t - b.t) : null;
 }

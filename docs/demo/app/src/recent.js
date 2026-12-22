@@ -56,6 +56,9 @@
   function render() {
     const q = $('rc-filter').value.trim().toLowerCase();
     const shown = items.filter((r) => !q || r.name.toLowerCase().includes(q) || String(r.title || '').toLowerCase().includes(q));
+    // Redrawn (each minute, or when a download finishes) where you were scrolled to, not the top.
+    const box = list.closest('.recent') || list, top = list.scrollTop, boxTop = box.scrollTop;
+    requestAnimationFrame(() => { list.scrollTop = top; box.scrollTop = boxTop; });
     list.textContent = '';
     if (!shown.length) {
       list.append(Object.assign(document.createElement('li'), { className: 'empty', textContent: items.length ? 'Nothing matches.' : 'Files you download or make show up here.' }));

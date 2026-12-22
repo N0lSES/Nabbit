@@ -25,6 +25,8 @@
     if (m === 'batch') $('bq-links').focus();
   }
   for (const b of document.querySelectorAll('.dl-mode')) b.addEventListener('click', () => setMode(b.dataset.bmode));
+  // (video-settings.js: a link to a video in a playlist, when you'd rather have the whole playlist.)
+  window.BatchQueue = { add(urls) { setMode('batch'); $('bq-links').value = urls.join('\n'); countIn(); $('bq-add').click(); } };
 
   // ---------- Format for the whole batch ----------
   const qualities = [['best', 'Best quality'], ...[2160, 1440, 1080, 720, 480, 360].map((h) => [String(h), `${h}p`])];
@@ -87,7 +89,7 @@
     const options = audio ? { format: row.fmt.container === 'mp3' ? 'convert:mp3' : 'orig:m4a', kbps: 320 } : { quality: row.fmt.quality, container: row.fmt.container };
     const title = `Batch · ${row.title}`;
     try {
-      const { id } = await window.api.runJob('quick', { url: row.url, mode: audio ? 'music' : 'video', options, outDir: $('dl-out').value }, title);
+      const { id } = await window.api.runJob('quick', { url: row.url, mode: audio ? 'music' : 'video', options, outDir: $('dl-out').value, batch: true }, title);
       row.jobId = id;
       byJob.set(id, row);
       if (typeof addJob === 'function') addJob(id, title);

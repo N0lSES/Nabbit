@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+  <title>Nabbit</title>
+  <style>
+    @font-face { font-family: 'Space Mono'; src: local('Space Mono'), url('assets/fonts/SpaceMono-Regular.ttf') format('truetype'); font-weight: 400; }
+    @font-face { font-family: 'Space Mono'; src: local('Space Mono Bold'), url('assets/fonts/SpaceMono-Bold.ttf') format('truetype'); font-weight: 700; }
+    @font-face { font-family: 'Michroma'; src: local('Michroma'), url('assets/fonts/Michroma-Regular.ttf') format('truetype'); }
+    @font-face { font-family: 'Silkscreen'; src: local('Silkscreen'), url('assets/fonts/Silkscreen-Regular.ttf') format('truetype'); }
+
+    :root {
+      color-scheme: dark;
+      --bg: #0c0c0c; --panel: #151514; --panel-2: #1b1b1a; --line: #3a3a38; --line-strong: #6a6a66;
+      --text: #e9e9e6; --muted: #9c9c98; --hover: #20201f; --active: #2a2a28;
+      --accent: #e9e9e6; --on-accent: #0c0c0c; --err: #ff5a4f; --red: #ff2a1f; --ink-filter: invert(1);
+      --mono: 'Space Mono', Consolas, 'Cascadia Mono', ui-monospace, monospace;
+      --display: Michroma, Bahnschrift, 'Segoe UI', sans-serif;
+      --pixel: Silkscreen, 'Space Mono', Consolas, monospace;
+      --ease: cubic-bezier(.2, .8, .2, 1);
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --bg: #e8e8e5; --panel: #f3f3f1; --panel-2: #ededea; --line: #b9b9b6; --line-strong: #6a6a66;
+        --text: #0e0e0e; --muted: #5e5e5e; --hover: #dcdcd9; --active: #d2d2cf;
+        --accent: #0e0e0e; --on-accent: #f3f3f1; --err: #c62828; --ink-filter: none;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; background: var(--bg); color: var(--text);
+      font: 12px/1.5 var(--mono); overflow: hidden; user-select: none;
+    }
+    body {
+      position: relative; display: flex; flex-direction: column;
+      border: 1px solid var(--text);
+    }
+    img { -webkit-user-drag: none; }
+    .hud-ink { filter: var(--ink-filter); }
+
+    /* Top HUD titlebar (matches main app .titlebar) */
+    .titlebar {
+      position: relative; z-index: 1;
+      flex: none; height: 32px; display: flex; align-items: center; gap: 8px;
+      padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--text);
+      color: var(--text); font-size: 11px; letter-spacing: .12em; text-transform: uppercase;
+      -webkit-app-region: drag;
+    }
+    .tb-code { color: var(--muted); }
+    .ticks { display: block; background: linear-gradient(90deg, var(--text) 0 1px, transparent 1px) 0 0 / 8px 100% repeat-x; }
+    .ticks.run { position: relative; overflow: hidden; background: none; }
+    .ticks.run::before {
+      content: ''; position: absolute; top: 0; bottom: 0; left: 0; right: -64px;
+      background: linear-gradient(90deg, var(--text) 0 1px, transparent 1px) 0 0 / 8px 100% repeat-x;
+      animation: hud-tick-x 1.6s linear infinite; will-change: transform;
+    }
+    .tb-ticks { flex: 1; height: 8px; margin: 0 8px; opacity: .3; }
+    .tb-ver { color: var(--muted); font-size: 10px; letter-spacing: .14em; }
+
+    /* Stage (bottom-left aligned) */
+    .stage {
+      position: relative; z-index: 1;
+      flex: 1; min-height: 0; display: flex; flex-direction: column;
+      align-items: flex-start; justify-content: flex-end; padding: 32px;
+    }
+    .stage > * { position: relative; z-index: 1; }
+
+    /* Enlarged Nabbit logo centered behind every element */
+    .bg-logo {
+      position: fixed; top: 50%; left: 50%; z-index: 0;
+      width: 440px; height: 440px; object-fit: contain;
+      transform: translate(-50%, -50%);
+      opacity: .22; pointer-events: none;
+      animation: bg-pulse 3.2s ease-in-out infinite;
+    }
+
+    /* Title & version */
+    .brand-title {
+      margin: 0; font-family: var(--display); font-size: 28px; font-weight: 400;
+      letter-spacing: .16em; text-transform: uppercase; text-align: left;
+    }
+    .ver-line {
+      margin-top: 6px; display: flex; align-items: center; gap: 10px;
+      font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted);
+    }
+    .ver-pill {
+      padding: 1px 7px; border: 1px solid var(--line-strong); color: var(--text);
+    }
+    .bars {
+      width: 220px; height: 8px; margin: 18px 0 26px; opacity: .75;
+      background: linear-gradient(90deg, var(--text) 0 3px, transparent 3px 5px, var(--text) 5px 6px, transparent 6px 9px, var(--text) 9px 13px, transparent 13px) 0 0 / 15px 100% repeat-x;
+      animation: hud-bars 4s linear infinite;
+    }
+
+    /* Progress panel */
+    .prog-box {
+      width: 100%; max-width: 440px; padding: 16px 18px;
+      background: var(--panel); border: 1px solid var(--line-strong);
+      animation: hud-rise .55s var(--ease) both;
+    }
+    .hud-tag {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 10px; letter-spacing: .16em; text-transform: uppercase;
+      color: var(--muted); margin-bottom: 10px;
+    }
+    .hud-tag .mode { color: var(--text); display: flex; align-items: center; gap: 6px; }
+    .hud-tag .mode i {
+      display: inline-block; width: 6px; height: 6px; background: var(--red);
+      animation: ping 1.6s ease-out infinite;
+    }
+    .hud-tag .sys { display: flex; align-items: center; gap: 5px; }
+    .hud-tag .dia { font-style: normal; animation: hud-diamond 1.8s ease-in-out infinite; }
+    .hud-tag .dia:nth-child(2) { animation-delay: .3s; }
+    .hud-tag .dia:nth-child(3) { animation-delay: .6s; }
+
+    .msg {
+      font-size: 13px; font-weight: 700; color: var(--text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .sub {
+      margin-top: 2px; font-size: 11px; color: var(--muted); min-height: 16px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    /* Segmented HUD progress bar (matches jobs.html / convwin.html) */
+    .bar {
+      height: 12px; border: 1px solid var(--text); padding: 1px; margin: 12px 0 8px;
+      background: var(--bg);
+    }
+    .bar > div {
+      position: relative; overflow: hidden; height: 100%; width: 0%;
+      background: linear-gradient(90deg, var(--text) 0 6px, transparent 6px) 0 0 / 8px 100% repeat-x;
+      transition: width .35s var(--ease);
+    }
+    body:not(.error) .bar > div::after {
+      content: ''; position: absolute; inset: 0; opacity: .65;
+      background: linear-gradient(90deg, transparent, var(--red), transparent) no-repeat;
+      background-size: 48px 100%; animation: shimmer 1.4s linear infinite;
+    }
+    body.updating .hud-tag .mode { color: var(--red); }
+    body.error .bar { border-color: var(--err); }
+    body.error .msg { color: var(--err); }
+
+    .prog-foot {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted);
+    }
+    .pct { font-family: var(--pixel); font-size: 11px; color: var(--text); }
+
+    /* Bottom HUD footer */
+    .foot {
+      position: relative; z-index: 1;
+      flex: none; height: 28px; display: flex; align-items: center; gap: 10px;
+      padding: 0 12px; background: var(--panel); border-top: 1px solid var(--line);
+      font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted);
+    }
+    .foot .ticks { flex: 1; height: 6px; opacity: .25; }
+
+    @keyframes hud-tick-x { to { transform: translateX(-64px); } }
+    @keyframes hud-bars { to { background-position: -150px 0; } }
+    @keyframes hud-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    @keyframes bg-pulse { 0%, 100% { transform: translate(-50%, -50%) scale(1); } 50% { transform: translate(-50%, -50%) scale(1.03); } }
+    @keyframes hud-diamond { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+    @keyframes ping { 0% { opacity: 1; } 70% { opacity: .35; } 100% { opacity: 1; } }
+    @keyframes shimmer { from { background-position: -48px 0; } to { background-position: calc(100% + 48px) 0; } }
+  </style>
+</head>
+<body>
+  <img class="bg-logo" src="assets/icon.png" alt="" aria-hidden="true" />
+  <header class="titlebar">
+    <span>Nabbit</span>
+    <span class="tb-code" id="sp-code">// _BOOT;</span>
+    <span class="ticks run tb-ticks" aria-hidden="true"></span>
+    <span class="tb-ver" id="sp-hb-ver">v0.5.0</span>
+  </header>
+
+  <main class="stage">
+    <h1 class="brand-title">Nabbit</h1>
+    <div class="ver-line">
+      <span>Media Toolbox</span>
+      <span class="ver-pill" id="sp-ver">v0.5.0</span>
+    </div>
+    <div class="bars" aria-hidden="true"></div>
+
+    <section class="prog-box" aria-live="polite">
+      <div class="hud-tag">
+        <span class="mode"><i></i><span id="sp-mode">LOADING</span></span>
+        <span class="sys"><span id="sp-sys">SYS.INIT</span> <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span>
+      </div>
+      <div class="msg" id="sp-msg">Starting Nabbit…</div>
+      <div class="sub" id="sp-sub">Preparing workspace…</div>
+      <div class="bar"><div id="sp-fill"></div></div>
+      <div class="prog-foot">
+        <span id="sp-stage">INITIALIZING</span>
+        <span class="pct" id="sp-pct">0%</span>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>Nabbit Media Toolbox</span>
+    <span class="ticks" aria-hidden="true"></span>
+    <span id="sp-foot-tag">SYS.READY</span>
+  </footer>
+
+  <script src="splash.js"></script>
+</body>
+</html>

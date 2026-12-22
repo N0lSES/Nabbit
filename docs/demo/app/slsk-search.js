@@ -254,6 +254,47 @@
     return out;
   }
 
+  /**
+   * What a found song / album is on offer as, best first, for "Soulseek · lossless FLAC" in the Music
+   * Downloader: [{ text: 'FLAC · 24-bit · 96 kHz', lossless, users }] (at most `n`).
+   */
+  const isLossless = (s) => (s.lossless != null ? s.lossless : LOSSLESS.has(String(s.ext || '').toLowerCase()));
+  /** One source's quality as offers() writes it: "FLAC · 24-bit · 96 kHz", "MP3 · 320 kbps". */
+  function offerText(s) {
+    const ext = (s.formats ? s.formats.join('/') : s.ext || '').toUpperCase();
+    const parts = [ext || '?'];
+    if (isLossless(s)) {
+      if (s.bitDepth) parts.push(`${s.bitDepth}-bit`);
+      if (s.sampleRate) parts.push(`${+(s.sampleRate / 1000).toFixed(1)} kHz`);
+      if (!s.bitDepth && !s.sampleRate) parts.push('lossless');
+    } else if (s.bitrate) parts.push(`${s.bitrate} kbps`);
+    return parts.join(' · ');
+  }
+  function offers(g, n = 4) {
+    const by = new Map();
+    for (const s of (g && g.sources) || []) {
+      const lossless = isLossless(s);
+      const text = offerText(s);
+      const o = by.get(text) || { text, lossless, bits: s.bitDepth || 0, rate: s.sampleRate || 0, kbps: s.bitrate || 0, users: new Set() };
+      o.users.add(s.user);
+      by.set(text, o);
+    }
+    return [...by.values()]
+      .sort((a, b) => (b.lossless - a.lossless) || (b.bits - a.bits) || (b.rate - a.rate) || (b.kbps - a.kbps) || (b.users.size - a.users.size))
+      .slice(0, n).map((o) => ({ text: o.text, lossless: o.lossless, rate: o.rate, users: o.users.size }));
+  }
+  /** An album folder's files for some of its tracks (by title, else by position when the counts agree). */
+  function pickTracks(files, titles, positions, total) {
+    const out = [];
+    for (const [i, t] of titles.entries()) {
+      const want = norm(removeFeat(t || ''));
+      let f = want ? files.find((x) => { const n = norm(trackName(x.name)); return n === want || n.endsWith(` ${want}`); }) : null;
+      if (!f && files.length === total) f = files[positions[i] - 1];
+      if (f && !out.includes(f)) out.push(f);
+    }
+    return out;
+  }
+
   return { AUDIO, LOSSLESS, DEFAULT_PREFS, norm, removeFeat, removeBrackets, searchWords, splitArtists, parseQuery, buildQueries,
-    trackName, has, hasWords, fileOk, qualityPoints, userPoints, albumView, songView, albumKeyName, qualityLabel, qualitySummary, RateLimiter, matchRemaining };
+    trackName, has, hasWords, fileOk, qualityPoints, userPoints, albumView, songView, albumKeyName, qualityLabel, qualitySummary, RateLimiter, matchRemaining, offers, offerText, pickTracks };
 });

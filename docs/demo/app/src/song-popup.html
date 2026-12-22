@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http: nbcover:" />
+  <title>Nabbit</title>
+  <style>
+    @font-face { font-family: 'Space Mono'; src: local('Space Mono'), url('assets/fonts/SpaceMono-Regular.ttf') format('truetype'); font-weight: 400; }
+    @font-face { font-family: 'Space Mono'; src: local('Space Mono Bold'), url('assets/fonts/SpaceMono-Bold.ttf') format('truetype'); font-weight: 700; }
+    @font-face { font-family: 'Silkscreen'; src: local('Silkscreen'), url('assets/fonts/Silkscreen-Regular.ttf') format('truetype'); }
+    :root { color-scheme: dark; --bg: #0c0c0c; --panel: #151514; --line: #3a3a38; --text: #e9e9e6; --muted: #9c9c98; --red: #ff2a1f; --shadow: rgba(0,0,0,.5);
+      --mono: 'Space Mono', Consolas, ui-monospace, monospace; --pixel: Silkscreen, 'Space Mono', Consolas, monospace; }
+    @media (prefers-color-scheme: light) { :root { color-scheme: light; --bg: #e8e8e5; --panel: #f3f3f1; --line: #b9b9b6; --text: #0e0e0e; --muted: #5e5e5e; --shadow: rgba(0,0,0,.18); } }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: transparent; color: var(--text); font: 12px/1.35 var(--mono); overflow: hidden; user-select: none; }
+    .card { position: absolute; inset: 0 22px 6px 30px; /* room on the left for the bounce */ display: grid; grid-template-columns: 70px 1fr; gap: 10px; align-items: center; padding: 7px 44px 7px 7px;
+      background: var(--bg); border: 1px solid var(--text); box-shadow: 5px 5px 0 var(--shadow); transform: translateX(calc(100% + 40px)); }
+    .card.in { animation: slide .38s cubic-bezier(.2,.9,.25,1.15) forwards; }
+    .card.out { animation: away .36s cubic-bezier(.5,0,.75,0) forwards; }
+    .cover { width: 70px; height: 70px; background: var(--panel) center / cover no-repeat; border: 1px solid var(--line); position: relative; }
+    .cover.none::after { content: '♪'; position: absolute; inset: 0; display: grid; place-items: center; font-size: 24px; color: var(--muted); }
+    .info { min-width: 0; }
+    .kicker { display: flex; align-items: center; gap: 6px; font: 9px var(--pixel); letter-spacing: .12em; color: var(--red); text-transform: uppercase; }
+    .kicker i { width: 6px; height: 6px; background: var(--red); animation: ping 1.2s ease-out infinite; }
+    .title { margin-top: 4px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .artist { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pet { position: absolute; right: 2px; bottom: 4px; width: 40px; height: 40px; image-rendering: pixelated; }
+    .pet.hop { animation: hop .5s .15s cubic-bezier(.3,1.6,.5,1) both; }
+    /* In from past the screen's edge, and all the way back out of it. */
+    @keyframes slide { from { transform: translateX(calc(100% + 40px)); } to { transform: none; } }
+    @keyframes away { from { transform: none; } to { transform: translateX(calc(100% + 40px)); } }
+    @keyframes hop { 0% { transform: translateY(0); } 40% { transform: translateY(-9px); } 100% { transform: none; } }
+    @keyframes ping { 0% { box-shadow: 0 0 0 0 var(--red); } 100% { box-shadow: 0 0 0 5px transparent; } }
+    @media (prefers-reduced-motion: reduce) { .card.in { animation: none; transform: none; } .card.out { animation: none; transform: translateX(calc(100% + 40px)); } .pet.hop, .kicker i { animation: none; } }
+  </style>
+</head>
+<body>
+  <div class="card" id="card" role="status" aria-live="polite">
+    <div class="cover none" id="cover"></div>
+    <div class="info">
+      <div class="kicker"><i></i><span id="kick">Now playing</span></div>
+      <div class="title" id="title"></div>
+      <div class="artist" id="artist"></div>
+    </div>
+    <img class="pet" id="pet" alt="" />
+  </div>
+  <script src="song-popup.js"></script>
+</body>
+</html>

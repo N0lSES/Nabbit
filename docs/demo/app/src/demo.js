@@ -5,7 +5,7 @@
   const on = {}; // event name → listeners
   const listen = (name) => (cb) => { (on[name] ||= []).push(cb); };
   const emit = (name, data) => (on[name] || []).forEach((cb) => { try { cb(data); } catch (e) { console.error(e); } });
-  let st = { slskUser: 'nabbit_demo', slskHasPassword: true, slskPort: 2234, slskOnline: true, isWindows: true, version: '0.2.0', startWithWindows: true, startMinimized: false, closeToTray: true, shellMenu: true,
+  let st = { slskUser: 'nabbit_demo', slskHasPassword: true, slskPort: 2234, slskOnline: true, isWindows: true, version: window.DEMO_VERSION || '', startWithWindows: true, startMinimized: false, closeToTray: true, shellMenu: true,
     downloadDir: 'C:\\Users\\you\\Videos\\Nabbit\\Videos', saveLayout: 'nabbit', discordMode: 'songs', discordPicture: 'mine', discordAppId: '', discordAlbum: true, discordTime: true, discordPlay: true, discordHasApp: true, discordConnected: true, discordExact: true, hwAccel: 'cuda', theme: 'dark', blurNow: true, extClients: [{ name: 'Firefox' }] };
   try { const t = localStorage.getItem('nabbit-demo-theme'); if (t) st.theme = t; } catch {}
   // Nabbit Home: some songs already played (Listen again, On repeat), the first time the demo opens.
@@ -57,7 +57,7 @@
     const view = sess.mode === 'songs' ? S.songView(sess.answers, slskPrefs, sess.target) : S.albumView(sess.answers, slskPrefs, sess.target);
     emit('slsk-view', { id: sess.id, mode: sess.mode, items: view, total: view.length, users: sess.answers.length, status: sess.done ? '' : `Searching “${S.buildQueries(sess.target, sess.mode)[0]}”…`, done: sess.done });
   }
-  const covers = (i) => `demo/cover${i % 6}.jpg`;
+  const covers = (i) => `demo/cover${i % 6}.png`;
   const songs = ['Intro (Headlights)', 'Night Drive', 'Overpass', 'Neon Static', 'Exit 47', 'Afterglow'];
   const audioFormats = () => Formats.parseFormats({ duration: 271, formats: [
     { format_id: '140', ext: 'm4a', acodec: 'mp4a.40.2', vcodec: 'none', abr: 129, asr: 44100, filesize: 4380000 },
@@ -71,6 +71,10 @@
     { id: 'mdx-kara-2', name: 'UVR-MDX-NET Karaoke 2', kind: 'mdx', size: 50.3e6, installed: false, stems: ['Instrumental', 'Vocals'], note: 'Takes the lead vocal out and keeps the backing vocals. Best run on a vocals stem.' },
   ];
   const api = {
+    // ----- Video, Movies & TV, Apps (demo-video.js) -----
+    ...window.DemoVideo({ wait, emit, listen }),
+    // ----- Friends, Hopped, Charts (demo-people.js) -----
+    ...window.DemoPeople({ wait, listen }),
     // ----- app / window -----
     settingsGet: async () => st,
     settingsSet: async (p) => { st = { ...st, ...p }; emit('settings', st); return st; },
@@ -140,7 +144,7 @@
       const tracks = [];
       let k = 0;
       for (const [artist, album, year, titles] of A) titles.forEach((title, i) => tracks.push({
-        path: `C:\\Users\\you\\Music\\${artist}\\${album}\\${String(i + 1).padStart(2, '0')} ${title}.flac`, ext: 'flac', title, artist: title === 'Exit Signs' ? 'Studio B;Glass Harbor;Hollow Arcade' : artist, albumArtist: artist, album, track: i + 1, disc: 1, year,
+        path: `C:\\Users\\you\\Music\\${artist}\\${album}\\${String(i + 1).padStart(2, '0')} ${title}.flac`, ext: 'flac', title, artist: title === 'Exit Signs' ? 'Studio B;Glass Harbor' : artist, albumArtist: artist, album, track: i + 1, disc: 1, year,
         duration: 150 + ((k++ * 37) % 150), codec: 'FLAC', rate: album === 'Night Drive' ? 48000 : 44100, bits: 16, kbps: 900 + (k * 13) % 200, channels: 2,
         hasCover: true, hasLyrics: title === 'Static Bloom', playable: true, size: 3e7, mtime: Date.now() - k * 86400000 * 3,
         rating: title === 'Static Bloom' ? 5 : title === 'Afterglow' ? 4 : 0, loved: title === 'Static Bloom',
@@ -161,18 +165,18 @@
     scAccount: async () => ({ signedIn: true, name: 'you' }),
     scHome: async () => ({ account: { signedIn: true, name: 'you' }, sections: [
       { title: 'Made for you', kind: 'tiles', items: ['Weekly Wave', 'Daily Drops', 'Your Mix 1', 'Your Mix 2', 'Discover Station'].map((t, i) => ({ type: 'playlists', kind: 'Mix', title: t, artist: 'SoundCloud', url: `https://soundcloud.com/discover/sets/${i}` })) },
-      { title: 'From your feed', kind: 'songs', items: Array.from({ length: 12 }, (_, i) => ({ type: 'songs', title: `Feed song ${i + 1}`, artist: `Artist ${i + 1}`, url: `https://soundcloud.com/a/s${i}`, duration: 150 + i * 7 })) },
-      { title: 'Your likes', kind: 'songs', items: Array.from({ length: 5 }, (_, i) => ({ type: 'songs', title: `Liked ${i + 1}`, artist: 'Someone', url: `https://soundcloud.com/b/l${i}`, duration: 200 })) },
+      { title: 'From your feed', kind: 'songs', items: Array.from({ length: 12 }, (_, i) => ({ type: 'songs', title: ['Parallel', 'Soft Machine', 'Long Weekend', 'Daybreak', 'Undertow', 'Satellite', 'Porch Light', 'Fever Coast', 'Side B', 'Blue Hour', 'Tin Roof', 'Halfway'][i], artist: ['Marble Youth', 'Kite Season', 'Lowlight Club', 'Ada Fern', 'North Arcade', 'Pale Motel', 'Juno Weir', 'Static Garden', 'The Overnights', 'Coral Drive', 'Hazel & Rye', 'Tape Deck Moon'][i], url: `https://soundcloud.com/a/s${i}`, duration: 150 + i * 7 })) },
+      { title: 'Your likes', kind: 'songs', items: Array.from({ length: 5 }, (_, i) => ({ type: 'songs', title: ['Paper Trail', 'Slow Signal', 'Harbor Lights', 'Second Summer', 'No Vacancy'][i], artist: 'Cold Spring', url: `https://soundcloud.com/b/l${i}`, duration: 200 })) },
     ] }),
-    scSetTracks: async () => [{ url: 'https://soundcloud.com/a/s1', title: 'Feed song 2', artist: 'Artist 2', duration: 157 }],
+    scSetTracks: async () => [{ url: 'https://soundcloud.com/a/s1', title: 'Soft Machine', artist: 'Kite Season', duration: 157 }],
     scSignIn: async () => ({ signedIn: true, name: 'you' }), scSignOut: async () => ({ signedIn: false }),
     ytmAccount: async () => ({ signedIn: false }), ytmSignIn: async () => null, ytmSignOut: async () => ({ signedIn: false }),
     ytmHome: async () => { throw new Error('signed-out'); }, ytmSetTracks: async () => [],
     discLastfm: async (period) => ({ on: true, period, user: 'you', scrobbles: 48213, since: 1546300800, artists: 2310, top: [{ name: 'Neon Tide', plays: 812 }, { name: 'Glass Harbor', plays: 403 }, { name: 'Moth Radio', plays: 120 }] }),
     discSeeds: async () => [{ name: 'Glass Harbor', weight: 20 }, { name: 'Hollow Arcade', weight: 30 }, { name: 'Studio B', weight: 8 }],
     discArtist: async ({ name }) => { await new Promise((r) => setTimeout(r, 200)); const pool = ['Neon Tide', 'Paper Lanterns', 'Night Ferry', 'Low Orbit', 'Velvet Static', 'Cold Spring', 'Moth Radio', 'Silver Coast', 'Dune Club', 'Echo Park', 'Slow Fauna', 'Tin Garden'];
-      let x = [...name].reduce((a, c) => a + c.charCodeAt(0), 0); const rel = []; for (let i = 0; i < 7; i++) { x = (x * 31 + 7) % 997; rel.push({ name: pool[x % pool.length], url: null, thumbnail: `https://picsum.photos/seed/${encodeURIComponent(pool[x % pool.length])}/120` }); }
-      return { name, url: null, thumbnail: null, subs: '1.2M monthly audience', stats: { yourPlays: 342, listeners: 1203400, plays: 22000000, tags: ['hip-hop', 'underground', 'cloud rap'] }, related: [...new Map(rel.map((r) => [r.name, r])).values()], songs: [1, 2, 3].map((i) => ({ title: `${name} song ${i}`, url: `https://music.youtube.com/watch?v=${String(i).padStart(11, 'a')}`, duration: 180 + i })) }; },
+      let x = [...name].reduce((a, c) => a + c.charCodeAt(0), 0); const rel = []; for (let i = 0; i < 7; i++) { x = (x * 31 + 7) % 997; rel.push({ name: pool[x % pool.length], url: null, thumbnail: `demo/cover${x % 6}.png` }); }
+      return { name, url: null, thumbnail: null, subs: '1.2M monthly audience', stats: { yourPlays: 342, listeners: 1203400, plays: 22000000, tags: ['hip-hop', 'underground', 'cloud rap'] }, related: [...new Map(rel.map((r) => [r.name, r])).values()], songs: [1, 2, 3].map((i) => ({ title: [['Slow Signal', 'Harbor Lights', 'Second Summer'], ['Paper Moon', 'Low Season', 'Kerosene'], ['Afterimage', 'Long Way Down', 'Velvet Hour'], ['Tidal', 'Cassette Heart', 'No Vacancy'], ['Glasshouse', 'Ember Days', 'Cloudbreak']][(name.length * 7) % 5][i - 1], thumbnail: `demo/cover${(name.length + i) % 6}.png`, url: `https://music.youtube.com/watch?v=${String(i).padStart(11, 'a')}`, duration: 180 + i })) }; },
     ptMarkers: async () => [],
     // Live slicing: the demo track decoded here, cut every half beat at 120 BPM.
     ptSlices: async (_p, o = {}) => {
@@ -200,7 +204,7 @@
       const songs = [['Neon Static', 'Studio B', 273], ['Static Bloom', 'Hollow Arcade', 187], ['Lighthouse Keeper', 'Glass Harbor', 288], ['Low Orbit', 'Hollow Arcade', 294],
         ['Overpass', 'Studio B', 242], ['Afterglow', 'Hollow Arcade', 224], ['High Tide', 'Glass Harbor', 251], ['Night Drive', 'Studio B', 211], ['Paper Planes', 'Hollow Arcade', 183],
         ['Signal Fire', 'Hollow Arcade', 179], ['Unreleased Demo 4', 'Studio B', 140], ['Exit 47', 'Studio B', 304]];
-      return { title: 'Late Night Drive', from: /^https?:/.test(input.text || '') ? 'Spotify' : 'your list', thumbnail: 'demo/cover3.jpg',
+      return { title: 'Late Night Drive', from: /^https?:/.test(input.text || '') ? 'Spotify' : 'your list', thumbnail: 'demo/cover3.png',
         tracks: songs.map(([title, artist, duration]) => ({ title, artist, album: '', duration })) };
     },
     plcFind: async (target, t) => {
@@ -306,7 +310,7 @@
     convEngine: async () => ({ ffmpeg: 'ffmpeg 7.1 (NVENC, AMF, SVT-AV1)', ghostscript: true }),
 
     // ----- trimmer -----
-    trimProbe: async () => ({ duration: 12, size: 2.35e6, fps: 30, width: 640, height: 360, hasVideo: true, format: 'mp4', tracks: [
+    trimProbe: async () => ({ duration: 12, size: 213676, fps: 30, width: 960, height: 540, hasVideo: true, format: 'mp4', tracks: [
       { index: 0, type: 'video', codec: 'H.264', label: 'V · H.264 360p', on: true }, { index: 1, type: 'audio', label: 'A1 · AAC stereo', on: true },
       { index: 2, type: 'subtitle', label: 'S1 · MOV_TEXT en', on: true }] }),
     trimKeyframes: async () => [0, 2, 4, 6, 8, 10],

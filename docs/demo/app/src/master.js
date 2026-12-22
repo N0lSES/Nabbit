@@ -305,19 +305,25 @@
   $('ms-reset').addEventListener('click', () => {
     settings = M.normalize(null);
     for (const c of controls) c.refresh();
-    renderOn(); apply(); eqEd.select(-1);
+    renderOn(); apply(); eqEd.select(-1); if (eqPick) eqPick.refresh();
   });
+  // Flat: the Flat preset (every band back where it starts, at 0 dB, the cuts off).
+  $('ms-eq-flat').title = 'The Flat preset: every band back to its place at 0 dB';
   $('ms-eq-flat').addEventListener('click', () => {
-    for (const b of settings.eq.bands) if (b.type !== 'hp' && b.type !== 'lp') b.gain = 0;
-    apply(); eqEd.dirty(); eqEd.read();
+    if (window.EqPresets) window.EqPresets.apply(settings.eq.bands, window.EqPresets.BUILT_IN[0]);
+    else for (const b of settings.eq.bands) if (b.type !== 'hp' && b.type !== 'lp') b.gain = 0;
+    apply(); eqEd.dirty(); eqEd.read(); if (eqPick) eqPick.refresh();
   });
+  // EQ presets (eq-presets.js), beside Flat.
+  const eqPick = window.EqPresets ? window.EqPresets.mount(document.querySelector('#tool-master .ms-eq-tools'), { bands: () => settings.eq.bands, changed: () => { apply(); eqEd.dirty(); eqEd.read(); } }) : null;
+  if (eqPick) document.querySelector('#tool-master .ms-eq-tools').prepend(document.querySelector('#tool-master .ms-eq-tools .eqp'));
   try { $('ms-format').value = localStorage.getItem('nabbit.masterFormat') || 'auto'; } catch { /* default */ }
   $('ms-format').addEventListener('change', () => { try { localStorage.setItem('nabbit.masterFormat', $('ms-format').value); } catch { /* none */ } });
 
   // ---------- EQ: the response curve with a point per band, over the live spectrum (eq-editor.js) ----------
   const eqEd = window.NabbitEqEditor($('ms-eq'), {
     bands: () => settings.eq.bands, on: () => settings.on.eq, sampleRate: () => (ctx ? ctx.sampleRate : 48000),
-    spectrum: () => (playing ? viz.spectrum : null), changed: apply, readout: $('ms-eq-read'), height: 190,
+    spectrum: () => (playing ? viz.spectrum : null), changed: () => { apply(); if (eqPick) eqPick.refresh(); }, readout: $('ms-eq-read'), height: 190,
   });
   tool.addEventListener('toggle', () => { if (tool.open) { eqEd.dirty(); requestAnimationFrame(eqEd.draw); } });
 

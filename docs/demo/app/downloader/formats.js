@@ -109,7 +109,7 @@
   const MERGE_AUDIO = { mp4: (a) => a.ext === 'm4a' || a.ext === 'mp4', mov: (a) => a.ext === 'm4a' || a.ext === 'mp4', webm: (a) => a.ext === 'webm', mkv: () => true };
 
   const parseChoice = (value) => {
-    const m = /^(remux|convert|best):([a-z0-9]+)$/.exec(value || '');
+    const m = /^(remux|convert|best|slsk):([a-z0-9]+)$/.exec(value || '');
     return m ? { kind: m[1], ext: m[2] } : { kind: 'original', key: value };
   };
   const target = (list, ext) => list.find((t) => t.ext === ext);
@@ -145,6 +145,13 @@
     { value: 'best:flac', label: 'Highest quality · FLAC (up to 48 kHz)' },
     { value: 'best:mp3', label: 'Highest quality · MP3 320 (up to 48 kHz)' },
   ];
+  // Music Downloader: from Soulseek (main.js slsk-auto), the site's original file when Soulseek can't
+  // deliver: these choices download that stream as it is (no re-encoding).
+  const SLSK_ITEMS = [
+    { value: 'slsk:flac', label: 'Soulseek · lossless FLAC' },
+    { value: 'slsk:mp3', label: 'Soulseek · MP3 320 kbps' },
+  ];
+  const originalSource = (p) => p.audio.find((f) => f.original) || p.audio.slice().sort((a, b) => (b.kbps || 0) - (a.kbps || 0))[0] || null;
   function bestSource(p) {
     const sorted = p.audio.slice().sort((a, b) => (b.kbps || 0) - (a.kbps || 0));
     return sorted.find((f) => f.codec === 'Opus') || sorted.find((f) => f.codec === 'Vorbis') || sorted[0] || null;
@@ -165,6 +172,7 @@
   function audioPool(p, value, videoValue) {
     const c = parseChoice(value);
     if (c.kind === 'best') { const b = bestSource(p); return b ? [b] : []; }
+    if (c.kind === 'slsk') { const o = originalSource(p); return o ? [o] : []; }
     let list = c.kind === 'original' ? p.audio.filter((f) => f.key === c.key)
       : c.kind === 'remux' ? p.audio.filter(target(AUDIO_TARGETS, c.ext).fits) : p.audio;
     const v = parseChoice(videoValue);
@@ -302,6 +310,8 @@
     },
     sizeOf,
     bestSource,
+    originalSource,
+    SLSK_ITEMS,
     bestOutcome,
     BEST_ITEMS,
     videoKeys: (p) => keysOf(p.video, videoRank),

@@ -1,6 +1,7 @@
 // Player effects (the Effects button on the play bar): a chain of Stereo, EQ (the graphic one from
 // Mastering), the Mastering preset and VST3 plugins, each on or off and in any order, applied live to
-// what the player plays. Then the play bar's volume, last of all.
+// what the player plays. Then the output limiter (limiter-dsp.js; always last, so nothing passes its
+// ceiling), then the play bar's volume, last of all.
 // Uses the DSP in mastering.js (window.Mastering) and the EQ editor in eq-editor.js. Plugins run in a
 // separate program (vsthost/ → bin\nabbit-vsthost.exe): blocks of audio go there and come back two
 // blocks later. Nothing is routed through Web Audio until an effect is first turned on, and the audio
@@ -26,7 +27,7 @@
   const KEY = 'nabbit.lpFx';
   function fresh() {
     const d = M.normalize(null);
-    return { order: ['stereo', 'eq', 'master', 'vst'], on: { stereo: false, eq: false, master: false, vst: false }, stereo: d.stereo, eq: d.eq, plugins: [], open: null };
+    return { order: ['stereo', 'eq', 'master', 'vst'], on: { stereo: false, eq: false, master: false, vst: false }, stereo: d.stereo, eq: d.eq, plugins: [], open: null, limit: { on: false, ceiling: -1, release: 80 } };
   }
   let fx = fresh();
   try {
@@ -39,16 +40,26 @@
       for (const k of Object.keys(NAMES)) on[k] = !!(s.on && s.on[k]);
       const plugins = (Array.isArray(s.plugins) ? s.plugins : []).filter((p) => p && typeof p.path === 'string')
         .map((p, i) => ({ id: Number(p.id) || i + 1, path: p.path, name: String(p.name || p.path), on: p.on !== false, comp: p.comp || '', ctrl: p.ctrl || '' }));
-      fx = { order, on, stereo: n.stereo, eq: n.eq, plugins, open: s.open || null };
+      const lm = s.limit || {};
+      const limit = { on: !!lm.on, ceiling: Math.min(0, Math.max(-12, Number(lm.ceiling) || -1)), release: Math.min(1000, Math.max(10, Number(lm.release) || 80)) };
+      fx = { order, on, stereo: n.stereo, eq: n.eq, plugins, open: s.open || null, limit };
     }
   } catch { /* defaults */ }
   let saveTimer = 0;
   const saveNow = () => { clearTimeout(saveTimer); saveTimer = 0; try { localStorage.setItem(KEY, JSON.stringify(fx, (k, v) => (k === 'proc' || k === 'error' ? undefined : v))); } catch { /* none */ } };
-  const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250); };
+  // A playlist's own effects (while one of its songs plays): yours are kept aside, and come back after.
+  // Changes made meanwhile are that playlist's (overlayEdit), not yours.
+  let mine = null, overlayEdit = null, overlayT = 0, presetName = '';
+  const pick = (f) => JSON.parse(JSON.stringify({ order: f.order, on: f.on, stereo: f.stereo, eq: f.eq, limit: f.limit }));
+  const save = () => {
+    if (mine) { clearTimeout(overlayT); overlayT = setTimeout(() => { if (mine && overlayEdit) overlayEdit(pick(fx)); }, 400); return; }
+    clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250);
+  };
   // Closing Nabbit doesn't lose the last few changes.
-  window.addEventListener('beforeunload', () => { if (saveTimer) saveNow(); });
+  window.addEventListener('beforeunload', () => { if (mine) Object.assign(fx, mine); if (saveTimer || mine) saveNow(); });
   const pluginsOn = () => fx.plugins.filter((p) => p.on);
-  const anyOn = () => ['stereo', 'eq', 'master'].some((k) => fx.on[k]) || (fx.on.vst && pluginsOn().length > 0);
+  const chainOn = () => ['stereo', 'eq', 'master'].some((k) => fx.on[k]) || (fx.on.vst && pluginsOn().length > 0);
+  const anyOn = () => chainOn() || fx.limit.on;
 
   // ---------- Audio ----------
   // The player's element → the chain (an AudioWorklet: mastering.js's stages, in order, on the audio
@@ -58,9 +69,11 @@
   // Samples per block sent to the plugin host: small, so plugins (and their analysers) get audio ~94 times
   // a second at 48 kHz rather than in big lumps.
   const BLOCK = 512;
-  let ctx = null, src = null, node = null, out = null, analyser = null, starting = null, failed = '';
+  let ctx = null, src = null, node = null, out = null, analyser = null, starting = null, failed = '', limNode = null;
   let beatAn = null, beatBuf = null, beatPrev = null; // the low end, unsmoothed, for Nabbit's dancing
-  let meterL = null, meterR = null;
+  let meterL = null, meterR = null, scopeL = null, scopeR = null;
+  let visTap = null; // the sound before the volume, for the visualizers (src/visualizer.js)
+  const SCOPE_N = 8192;
   let volume = (Number(($('lp-vol') || {}).value || 80) / 100) ** 2; // the play bar's volume (0 … 1, already curved)
   const stats = { sent: 0, back: 0, late: 0, peak: 0 }; // what's going through the plugins (shown in their section)
   const PROC = `
@@ -114,6 +127,27 @@ class NabbitFx extends AudioWorkletProcessor {
   }
 }
 registerProcessor('nabbit-fx', NabbitFx);
+// The output limiter (limiter-dsp.js), after the chain: off, the sound passes straight through.
+${window.NabbitLimiter ? window.NabbitLimiter.makeLimiter.toString() : 'function makeLimiter() { return { latency: 0, set() {}, reset() {}, reduction() { return 0; }, process() {} }; }'}
+class NabbitLimitNode extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.lim = makeLimiter(sampleRate);
+    this.at = 0;
+    this.port.onmessage = (e) => { if (e.data && e.data.limit) { this.lim.set(e.data.limit); this.on = !!e.data.limit.on; } };
+  }
+  process(inputs, outputs) {
+    const L = outputs[0][0], R = outputs[0][1] || outputs[0][0];
+    const inp = inputs[0];
+    if (!inp || !inp.length) { L.fill(0); R.fill(0); return true; }
+    L.set(inp[0]); R.set(inp[1] || inp[0]);
+    this.lim.process(L, R, L.length);
+    // How much it's holding the sound down, about 12 times a second (for the panel's meter).
+    if (this.on && currentTime - this.at > 0.08) { this.at = currentTime; this.port.postMessage({ gr: this.lim.reduction() }); }
+    return true;
+  }
+}
+registerProcessor('nabbit-limit', NabbitLimitNode);
 // DJ mode's pitch shifter, one per player (pitch.js): off, the sound passes straight through.
 class NabbitPitchNode extends AudioWorkletProcessor {
   static get parameterDescriptors() { return [{ name: 'ratio', defaultValue: 1, minValue: 0.25, maxValue: 4, automationRate: 'k-rate' }]; }
@@ -198,12 +232,17 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     starting = (async () => {
       try {
         const code = await window.api.fxSource();
-        const c = new AudioContext({ latencyHint: 'playback' });
+        // Settings → Streaming → Audio buffer (lite.js): small pieces (visualizers move every frame) to
+        // big ones (no crackles when the PC is busy).
+        const c = new AudioContext({ latencyHint: window.NabbitLite ? window.NabbitLite.latencyHint : 'balanced' });
         const url = URL.createObjectURL(new Blob([`globalThis.self = globalThis;\n${code}\n${PROC}`], { type: 'text/javascript' }));
         await c.audioWorklet.addModule(url);
         URL.revokeObjectURL(url);
         node = new AudioWorkletNode(c, 'nabbit-fx', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
         node.port.onmessage = onWorklet;
+        limNode = new AudioWorkletNode(c, 'nabbit-limit', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+        limNode.port.onmessage = (e) => { if (e.data && typeof e.data.gr === 'number') showGr(e.data.gr); };
+        limNode.port.postMessage({ limit: fx.limit });
         // Both players feed the chain (only the one playing makes a sound).
         src = c.createGain();
         // Each with its own level, for DJ mode's crossfades.
@@ -219,17 +258,24 @@ registerProcessor('nabbit-time', NabbitTimeNode);
           if (tn) { elTime.set(m, { node: tn, on: false }); s0.connect(tn); }
           const head = tn || s0;
           if (ps) { head.connect(ps); ps.connect(g); elPitch.set(m, { node: ps, on: false, algo: pitchAlgo, own: null }); ps.port.postMessage({ algo: pitchAlgo, extra: pitchExtra }); } else head.connect(g);
-          g.connect(src);
+          // … → its ReplayGain level (Settings → Player: Even out loudness) → the chain.
+          const rg = c.createGain();
+          rg.gain.value = 10 ** ((rgWant.get(m) || 0) / 20);
+          g.connect(rg);
+          rg.connect(src);
+          elRg.set(m, rg);
           elGain.set(m, g);
         }
         out = c.createGain();
         out.gain.value = volume;
+        limNode.connect(out); // the chain → the limiter → the volume
         analyser = c.createAnalyser();
         analyser.fftSize = 8192;
         analyser.smoothingTimeConstant = 0.75;
         beatAn = c.createAnalyser();
         beatAn.fftSize = 2048;
         beatAn.smoothingTimeConstant = 0;
+        visTap = c.createGain();
         out.connect(c.destination);
         // The output, after the volume, left and right: the volume meter and the oscilloscope.
         const split = c.createChannelSplitter(2);
@@ -238,6 +284,12 @@ registerProcessor('nabbit-time', NabbitTimeNode);
         meterL.fftSize = meterR.fftSize = 2048;
         split.connect(meterL, 0);
         split.connect(meterR, 1);
+        // The oscilloscope's own (longer: room for a whole bass cycle and then some).
+        scopeL = c.createAnalyser(); scopeR = c.createAnalyser();
+        scopeL.fftSize = scopeR.fftSize = SCOPE_N;
+        split.connect(scopeL, 0);
+        split.connect(scopeR, 1);
+
         ctx = c;
         c.addEventListener('statechange', () => { if (c.state === 'running') drawOutput(); });
         for (const m of mediaEls) m.volume = 1; // the volume now comes last, after the effects
@@ -256,6 +308,8 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     return starting;
   }
   const elGain = new Map(); // player → its level (DJ mode's crossfades)
+  const elRg = new Map(); // player → its ReplayGain level
+  const rgWant = new Map(); // player → the ReplayGain wanted (dB), kept until the sound graph is up
   const elPitch = new Map(); // player → { node, on } (DJ mode's key shifts)
   const elTime = new Map(); // player → { node, on } (the time shaper)
   // The time shaper follows the song: its time, the audio clock's frame then, and the playback rate.
@@ -289,34 +343,171 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   let routed = null;
   function route() {
     if (!ctx) return;
-    const on = anyOn();
+    vidRoute();
+    const on = chainOn();
     if (on === routed) return;
     routed = on;
     try { src.disconnect(); } catch { /* not connected */ }
     try { node.disconnect(); } catch { /* not connected */ }
-    const last = on ? node : src;
-    if (on) src.connect(node);
-    last.connect(out);
+    const last = chainOn() ? node : src;
+    if (last === node) src.connect(node);
+    last.connect(limNode || out);
     last.connect(analyser);
     if (beatAn) last.connect(beatAn);
+    if (visTap) last.connect(visTap);
   }
   // The settings, to the worklet.
   function tell() {
+    if (limNode) limNode.port.postMessage({ limit: fx.limit });
+    vidTell();
     if (!node) return;
-    node.port.postMessage({ fx: { order: fx.order, on: fx.on, stereo: fx.stereo, eq: fx.eq }, vst: host.state === 'on' && loaded.size > 0 && fx.on.vst });
+    node.port.postMessage({ fx: { order: fx.order, on: fx.on, stereo: fx.stereo, eq: fx.eq }, vst: vstLive() && !vstOwner });
   }
   // The play bar's volume (player-mode.js calls this): true when it's applied here, after the effects.
   window.PlayerFx = {
+    // A video element's sound through the effects: → { on(bool), volume(0 … 1), get on, summary() },
+    // or null when Web Audio can't start. The element's own volume is left at 1 (its volume is here).
+    async video(el) {
+      if (vids.has(el)) return vids.get(el).api;
+      await ensureAudio();
+      if (!ctx) return null;
+      if (vids.has(el)) return vids.get(el).api;
+      const opts = { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' };
+      const v = { src: ctx.createMediaElementSource(el), node: new AudioWorkletNode(ctx, 'nabbit-fx', opts), lim: new AudioWorkletNode(ctx, 'nabbit-limit', opts), out: ctx.createGain(), on: false, routedAs: null, el, fns: new Set(), pdelay: 0 };
+      v.out.connect(ctx.destination);
+      v.notify = () => { for (const f of v.fns) { try { f(); } catch { /* theirs */ } } };
+      v.node.port.onmessage = (e) => {
+        const m = e.data;
+        if (m.stats) {
+          if (vstOwner !== v) return;
+          Object.assign(stats, m.stats);
+          // (the plugins' delay grew: the picture can wait for it)
+          if (Math.abs((m.stats.delay || 0) - v.pdelay) > 0.005) { v.pdelay = m.stats.delay || 0; v.notify(); }
+          return;
+        }
+        toHost(m, v.node);
+      };
+      v.api = {
+        on(b) { v.on = !!b; vidRoute(); sync(); v.notify(); },
+        get isOn() { return v.on; },
+        volume(g) { v.out.gain.setTargetAtTime(Math.max(0, Math.min(1, g)), ctx.currentTime, 0.015); }, // (as the element's own volume would)
+        summary: vidSummary,
+        // How late the effects make the sound (s), for the picture to wait for it: the Mastering preset
+        // (2048 samples) and the plugins, when this video has them, or will once it plays (the music
+        // isn't playing).
+        delay() {
+          if (!v.on) return 0;
+          let d = fx.on.master ? 2048 / ctx.sampleRate : 0;
+          if (vstLive() && (vstOwner === v || (!vstOwner && !playingNow()))) d += v.pdelay || (6 * BLOCK) / ctx.sampleRate;
+          return d;
+        },
+        /** fn() when delay() or the summary may have changed. → a function that stops it. */
+        onChange(fn) { v.fns.add(fn); return () => v.fns.delete(fn); },
+      };
+      vids.set(el, v);
+      for (const ev of ['play', 'playing', 'pause', 'ended']) el.addEventListener(ev, sync);
+      vidTell();
+      vidRoute();
+      sync();
+      return v.api;
+    },
+    /** The effects panel, opened by something else (the video player's settings): beside anchor; onClose after. */
+    openPanel(anchor, onClose = null) {
+      panelAnchor = anchor || null;
+      onPanelClose = onClose;
+      // (in full screen only what's inside the full-screen element shows)
+      const host = document.fullscreenElement || document.body;
+      if (pop.parentNode !== host) host.append(pop);
+      toggle(true);
+    },
+    /** The effects as they are (for a playlist to keep: its own). */
+    snapshot: () => pick(fx),
+    /** A playlist's effects on (onEdit(snapshot): changed meanwhile), or yours back (null). */
+    usePreset(snap, onEdit = null, name = '') {
+      if (snap) {
+        if (!mine) mine = pick(fx);
+        const n = M.normalize({ stereo: snap.stereo, eq: snap.eq });
+        const order = Array.isArray(snap.order) ? snap.order.filter((k) => k in NAMES) : fx.order;
+        for (const k of Object.keys(NAMES)) if (!order.includes(k)) order.push(k);
+        const on = {};
+        for (const k of Object.keys(NAMES)) on[k] = !!(snap.on && snap.on[k]);
+        const lm = snap.limit || {};
+        Object.assign(fx, { order, on, stereo: n.stereo, eq: n.eq, limit: { on: !!lm.on, ceiling: Math.min(0, Math.max(-12, Number(lm.ceiling) || -1)), release: Math.min(1000, Math.max(10, Number(lm.release) || 80)) } });
+        overlayEdit = onEdit; presetName = name;
+      } else {
+        if (!mine) return;
+        Object.assign(fx, mine);
+        mine = null; overlayEdit = null;
+      }
+      changed();
+      if (!pop.classList.contains('hidden')) paint();
+      btn.classList.toggle('preset', !!mine);
+    },
+    /** Whether a playlist's effects are on now. */
+    get usingPreset() { return !!mine; },
     // How much the low end (the kick, ~40–160 Hz) rose since last asked: ≥ 0, about 0..1 for a hit;
     // null with no sound graph or nothing playing. Before the volume, so it doesn't follow the bar.
     pulse() {
-      if (!beatAn || media.paused || ctx.state !== 'running') return null;
+      if (!beatAn || !playingNow() || ctx.state !== 'running') return null;
       if (!beatBuf) { beatBuf = new Uint8Array(beatAn.frequencyBinCount); beatPrev = new Float32Array(16); }
       beatAn.getByteFrequencyData(beatBuf);
       const hz = ctx.sampleRate / beatAn.fftSize, a = Math.max(1, Math.floor(40 / hz)), b = Math.min(15, Math.ceil(160 / hz));
       let f = 0;
       for (let k = a; k <= b; k++) { const v = beatBuf[k] / 255; f += Math.max(0, v - beatPrev[k]); beatPrev[k] = v; }
       return f / (b - a + 1);
+    },
+    // How full the sound is right now, 0 … 1 (the spectrum's average up to ~8 kHz, before the volume);
+    // null with no sound graph or nothing playing. Doesn't disturb pulse() (Nabbit's dancing).
+    energy() {
+      if (!beatAn || !playingNow() || ctx.state !== 'running') return null;
+      if (!this._eBuf) this._eBuf = new Uint8Array(beatAn.frequencyBinCount);
+      beatAn.getByteFrequencyData(this._eBuf);
+      const top = Math.min(this._eBuf.length, Math.ceil(8000 / (ctx.sampleRate / beatAn.fftSize)));
+      let sum = 0;
+      for (let k = 1; k < top; k++) sum += this._eBuf[k];
+      return sum / (top - 1) / 255;
+    },
+    /** How loud the song is right now (RMS, 0 … ~0.7: linear, before the volume), or null when nothing plays. */
+    rms() {
+      if (!beatAn || !playingNow() || ctx.state !== 'running') return null;
+      if (!this._rBuf) this._rBuf = new Float32Array(beatAn.fftSize);
+      beatAn.getFloatTimeDomainData(this._rBuf);
+      let e = 0;
+      for (let i = 0; i < this._rBuf.length; i++) e += this._rBuf[i] * this._rBuf[i];
+      return Math.sqrt(e / this._rBuf.length);
+    },
+    /** The sound as it leaves the effects, before the volume (for the visualizers to listen to): { ctx, node }, or null. */
+    get tap() { return ctx && visTap ? { ctx, node: visTap } : null; },
+    /** Whether a song is playing now. */
+    get playing() { return playingNow(); },
+    /** The chain's way in, for another sound to play through it (effects, volume, meters): { ctx, node }, or null. */
+    get input() { return ctx && src ? { ctx, node: src } : null; },
+    /** Another sound (the vinyl) starting (true) or stopping (false) through the chain. */
+    external(on) { ext = Math.max(0, ext + (on ? 1 : -1)); sync(); if (on) drawOutput(); },
+    // The spectrum in 16 bands, low to high (40 Hz – 16 kHz, log-spaced), 0 … 1 each; null with no
+    // sound graph or nothing playing. For OpenRGB's Spectrum effect (lights-sync.js).
+    bands() {
+      if (!beatAn || !playingNow() || ctx.state !== 'running') return null;
+      if (!this._bBuf) this._bBuf = new Uint8Array(beatAn.frequencyBinCount);
+      beatAn.getByteFrequencyData(this._bBuf);
+      const hz = ctx.sampleRate / beatAn.fftSize, out = new Array(16);
+      for (let i = 0; i < 16; i++) {
+        const f0 = 40 * 400 ** (i / 16), f1 = 40 * 400 ** ((i + 1) / 16);
+        const a = Math.max(1, Math.floor(f0 / hz)), b = Math.max(a, Math.min(this._bBuf.length - 1, Math.floor(f1 / hz)));
+        let m = 0;
+        for (let k = a; k <= b; k++) if (this._bBuf[k] > m) m = this._bBuf[k];
+        out[i] = Math.max(0, (m / 255 - 0.25) / 0.75); // the floor's hiss left out
+      }
+      return out;
+    },
+    // ReplayGain: a player's gain in dB (null or 0: none). Starts the sound graph when needed (a song
+    // raised needs more than the player's own volume can do); glides there in a moment.
+    replayGain(el, dB) {
+      const v = Number.isFinite(dB) ? dB : 0;
+      rgWant.set(el, v);
+      const g = elRg.get(el);
+      if (!g) { if (v !== 0) ensureAudio(); return; }
+      g.gain.setTargetAtTime(10 ** (v / 20), ctx.currentTime, 0.08);
     },
     output(g) {
       volume = g;
@@ -469,16 +660,93 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       let d = ctx.baseLatency || 0;
       const on = (k) => fx.on[k];
       if (on('master')) d += 2048 / ctx.sampleRate;
-      if (on('vst') && host.state === 'on' && loaded.size && pluginsOn().length) d += stats.delay || (6 * BLOCK) / ctx.sampleRate;
+      if (on('vst') && vstLive() && !vstOwner) d += stats.delay || (6 * BLOCK) / ctx.sampleRate;
       return d;
     },
   };
+  // Something else playing through the chain (the vinyl's scratch sound: vinyl.js) counts as playing:
+  // the clock runs, and the meters, scope and visualizers keep moving.
+  let ext = 0;
+  function playingNow() { return !media.paused || ext > 0; }
   // The clock only runs while something plays.
   function sync() {
     if (!ctx) return;
-    if (!media.paused && ctx.state === 'suspended') ctx.resume().catch(() => {});
-    else if (media.paused && ctx.state === 'running') ctx.suspend().catch(() => {});
+    const live = playingNow() || vidPlaying();
+    pickOwner();
+    if (live && ctx.state === 'suspended') ctx.resume().catch(() => {});
+    else if (!live && ctx.state === 'running') ctx.suspend().catch(() => {});
   }
+
+  // ---------- The video player's sound (video-player.js) ----------
+  // Through the same effects, with the same settings, in a chain of its own (its own volume, and the
+  // music's meters and visualizers left to the music): video → the chain (when an effect is on) → the
+  // limiter (when on) → its volume → speakers. VST3 plugins stay with the music (they're one program,
+  // fed by one chain). Once a video element goes through Web Audio it always does (that can't be undone),
+  // so with the effects off it goes straight to its volume.
+  const vids = new Map(); // element → { src, node, lim, out, on, routedAs }
+  // (any video going through here counts, effects on or off: its sound needs the audio clock running)
+  const vidPlaying = () => { for (const m of vids.keys()) if (!m.paused && !m.ended) return true; return false; };
+  // The VST3 plugins are one program fed by one chain at a time: the music's, or a video's while it plays
+  // and the music doesn't (vstOwner: that video, or null for the music). On a change their leftover
+  // sound (a reverb's tail…) is flushed out with a second of silence, so none of it carries across.
+  let vstOwner = null, flushSeq = 0;
+  const vstLive = () => host.state === 'on' && loaded.size > 0 && fx.on.vst && pluginsOn().length > 0;
+  const sentBy = new Map(); // a block's number → the chain it came from (the answer goes back there)
+  function pickOwner() {
+    let o = null;
+    if (!playingNow()) for (const [m, v] of vids) if (v.on && !m.paused && !m.ended) { o = v; break; }
+    if (o === vstOwner) return;
+    vstOwner = o;
+    sentBy.clear();
+    if (vstLive()) {
+      for (let i = 0; i < Math.ceil((ctx ? ctx.sampleRate : 48000) / BLOCK); i++) {
+        const buf = new ArrayBuffer(8 + 8 * BLOCK), dv = new DataView(buf);
+        dv.setUint32(0, 0xF0000000 + (flushSeq++ % 0x0FFFFFFF), true); dv.setUint32(4, BLOCK, true);
+        window.api.vstAudio(new Uint8Array(buf));
+      }
+    }
+    tell();
+    route();
+    for (const v of vids.values()) v.notify();
+  }
+  // A block from a chain to the plugins (only from the chain that has them).
+  function toHost(m, from) {
+    if (m.seq == null || host.state !== 'on') return;
+    if ((from === node ? null : [...vids.values()].find((v) => v.node === from)) !== vstOwner) return;
+    if (sentBy.size > 4096) sentBy.clear();
+    sentBy.set(m.seq, from);
+    const n = m.L.length;
+    const buf = new ArrayBuffer(8 + 8 * n);
+    const dv = new DataView(buf);
+    dv.setUint32(0, m.seq, true); dv.setUint32(4, n, true);
+    new Float32Array(buf, 8, n).set(m.L);
+    new Float32Array(buf, 8 + 4 * n, n).set(m.R);
+    window.api.vstAudio(new Uint8Array(buf));
+  }
+  function vidTell() {
+    for (const v of vids.values()) {
+      v.lim.port.postMessage({ limit: fx.limit });
+      v.node.port.postMessage({ fx: { order: fx.order, on: fx.on, stereo: fx.stereo, eq: fx.eq }, vst: vstLive() && vstOwner === v });
+    }
+  }
+  function vidRoute() {
+    for (const v of vids.values()) {
+      const chain = ['stereo', 'eq', 'master'].some((k) => fx.on[k]) || (fx.on.vst && pluginsOn().length > 0 && vstOwner === v);
+      const way = !v.on ? 'none' : `${chain ? 'c' : ''}${fx.limit.on ? 'l' : ''}`;
+      if (way === v.routedAs) continue;
+      v.routedAs = way;
+      for (const n of [v.src, v.node, v.lim]) { try { n.disconnect(); } catch { /* not connected */ } }
+      let at = v.src;
+      if (way.includes('c')) { at.connect(v.node); at = v.node; }
+      if (way.includes('l')) { at.connect(v.lim); at = v.lim; }
+      at.connect(v.out);
+    }
+  }
+  // (what the video panel's "Sound effects" row shows)
+  const vidSummary = () => {
+    const names = [...fx.order.filter((k) => fx.on[k] && (k !== 'vst' || pluginsOn().length)).map((k) => NAMES[k]), ...(fx.limit.on ? ['Output limiter'] : [])];
+    return names.length ? names.join(' → ') : 'none turned on';
+  };
   for (const m of mediaEls) for (const ev of ['play', 'playing', 'pause', 'ended']) m.addEventListener(ev, () => { if (m === media) sync(); });
   // Set up straight away (suspended until something plays): the volume meter and oscilloscope need it,
   // and your files then play through the stream server from the first song.
@@ -507,29 +775,6 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     return { g, w, h };
   };
   const bufL = new Float32Array(2048), bufR = new Float32Array(2048), mono = new Float32Array(2048);
-  // The note's period, by autocorrelation over 40 Hz – 1 kHz (every 2nd sample), refined between samples.
-  let period = 0;
-  function findPeriod(sr) {
-    const N = 2048, minLag = Math.floor(sr / 1000 / 2), maxLag = Math.min(N / 4, Math.ceil(sr / 40 / 2));
-    const n = N / 2 - maxLag;
-    let e0 = 0;
-    for (let i = 0; i < n; i++) e0 += mono[i * 2] * mono[i * 2];
-    if (e0 < 1e-6) return 0;
-    const r = new Float32Array(maxLag + 2);
-    for (let lag = minLag; lag <= maxLag + 1; lag++) {
-      let s = 0;
-      for (let i = 0; i < n; i++) s += mono[i * 2] * mono[(i + lag) * 2];
-      r[lag] = s / e0;
-    }
-    let lag = minLag;
-    while (lag < maxLag && r[lag] > 0.3) lag++;
-    let best = -1;
-    for (; lag < maxLag; lag++) if (r[lag] > 0.5 && r[lag] >= r[lag - 1] && r[lag] >= r[lag + 1]) { best = lag; break; }
-    if (best < 0) return 0;
-    const a = r[best - 1], b = r[best], c = r[best + 1];
-    const off = (a - c) / (2 * (a - 2 * b + c)) || 0;
-    return (best + Math.max(-0.5, Math.min(0.5, off))) * 2;
-  }
   const lvl = { L: 0, R: 0, holdL: 0, holdR: 0, holdLAt: 0, holdRAt: 0, clipL: 0, clipR: 0 };
   let drawing = false, lastT = 0;
   const DB_MIN = -48;
@@ -564,44 +809,207 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     });
     if (t - Math.max(lvl.clipL, lvl.clipR) < 1500) vm.parentElement.classList.add('clip'); else vm.parentElement.classList.remove('clip');
   }
+  // The oscilloscope: left and right merged into one, like FL Studio's waveforms. Each column is drawn
+  // from the left channel's value to the right one's: where they're the same (mono) it's a thin line,
+  // where they differ it opens up, and where they're opposite (inverted bass, wide stereo) it's a full
+  // shape. It shows one cycle of the lowest C (C1, 32.7 Hz, about 30 ms): room for a whole bass note.
+  // Locked to C, like a strobe tuner: each frame starts where a whole number of C3 cycles has gone by,
+  // so a C (C3 and up) stands still and other notes drift left or right, faster the further they are
+  // from C.
+  const OSC_TIP = 'Oscilloscope: the last 30 ms of what you hear, left and right channels in one. Mono is a thin line; where the sides differ (stereo, inverted bass) it opens up. Locked to C: a C stands still, other notes drift left or right.';
+  if (osc) { osc.removeAttribute('aria-hidden'); osc.setAttribute('aria-label', 'Oscilloscope, spectrum or loudness meters (click to switch)'); }
+  const scL = new Float32Array(SCOPE_N), scR = new Float32Array(SCOPE_N);
+  // ---------- The sidebar's three views (a click goes to the next; remembered) ----------
+  // Oscilloscope → spectrum → loudness meters → oscilloscope.
+  const VIEWS = ['scope', 'spectrum', 'loudness'];
+  const VIEW_TIP = {
+    scope: OSC_TIP,
+    spectrum: 'Spectrum: how loud each frequency is, 20 Hz (left) to 20 kHz (right), on a log scale. Click for the loudness meters.',
+    loudness: 'Loudness: VU meters, left and right. The needles show how loud it sounds (the average level, not the peaks); 0 VU is −14 dBFS, about where streaming services set songs, and red past it is loud. Click for the oscilloscope.',
+  };
+  let view = 'scope';
+  try { const v0 = localStorage.getItem('nabbit.vizView'); if (VIEWS.includes(v0)) view = v0; } catch { /* default */ }
+  const viewTip = () => { if (osc) osc.title = view === 'scope' ? `${OSC_TIP} Click for the spectrum.` : VIEW_TIP[view]; };
+  if (osc) {
+    viewTip();
+    osc.style.cursor = 'pointer';
+    osc.addEventListener('click', () => {
+      view = VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length];
+      try { localStorage.setItem('nabbit.vizView', view); } catch { /* not kept */ }
+      viewTip();
+      const v = fit(osc);
+      if (v) { v.g.globalAlpha = 1; v.g.fillStyle = css('--panel'); v.g.fillRect(0, 0, v.w, v.h); }
+      if (!drawing) drawOutput(); // shown even when paused (the last picture)
+    });
+  }
   function drawOsc(dt, live) {
+    if (view === 'spectrum') return drawSpectrum(dt, live);
+    if (view === 'loudness') return drawLoudness(dt, live);
+    return drawScope(dt, live);
+  }
+  // The spectrum: 20 Hz – 20 kHz (log), −90 – 0 dB; it rises at once and falls back 60 dB a second.
+  let specCols = null, specRaw = null;
+  const SPEC_LO = -90;
+  function drawSpectrum(dt, live) {
     const v = fit(osc);
     if (!v) return;
     const { g, w, h } = v;
-    // Afterglow: what was there fades towards the panel colour.
-    g.globalCompositeOperation = 'source-over';
-    g.globalAlpha = Math.min(1, 0.5 * dt * 60);
-    g.fillStyle = css('--panel'); g.fillRect(0, 0, w, h);
-    g.globalAlpha = 0.5; g.strokeStyle = css('--line'); g.lineWidth = 1;
-    g.beginPath(); g.moveTo(0, h / 2 + 0.5); g.lineTo(w, h / 2 + 0.5); g.stroke();
-    g.globalAlpha = 1;
-    if (!live || !meterL) return;
-    meterL.getFloatTimeDomainData(bufL); meterR.getFloatTimeDomainData(bufR);
-    for (let i = 0; i < 2048; i++) mono[i] = (bufL[i] + bufR[i]) * 0.5;
-    // Follows the pitch: 2 to 4 cycles of the note being played, ending on a rising zero crossing, so the
-    // wave stands still; with no clear pitch, the last 20 ms as they come.
-    const sr = ctx ? ctx.sampleRate : 48000;
-    const p = findPeriod(sr);
-    period = p ? (period && Math.abs(p - period) / period < 0.1 ? period * 0.7 + p * 0.3 : p) : 0;
-    const span = Math.round(period ? Math.min(1800, Math.max(period * 2, Math.min(period * 4, sr * 0.03))) : Math.min(1800, sr * 0.02));
-    let end = 2047;
-    if (period) for (let i = 2046; i > 2046 - period * 1.5 && i > span; i--) if (mono[i] <= 0 && mono[i + 1] > 0) { end = i; break; }
-    const s0 = Math.max(0, end - span);
-    let pk = 0.02;
-    for (let i = s0; i <= end; i++) pk = Math.max(pk, Math.abs(mono[i]));
-    const gain = (h / 2 - 4) / Math.max(pk, 0.15);
-    g.beginPath();
-    for (let x = 0; x <= w; x++) {
-      const j = s0 + (x / w) * (end - s0), i = Math.floor(j), f = j - i;
-      const y = mono[i] + (mono[Math.min(2047, i + 1)] - mono[i]) * f;
-      if (x) g.lineTo(x, h / 2 - y * gain); else g.moveTo(x, h / 2 - y * gain);
+    const n = Math.max(2, Math.floor(w));
+    if (!specCols || specCols.length !== n) specCols = new Float32Array(n).fill(SPEC_LO);
+    if (live && analyser) {
+      if (!specRaw) specRaw = new Float32Array(analyser.frequencyBinCount);
+      analyser.getFloatFrequencyData(specRaw);
     }
+    const hz = ctx ? ctx.sampleRate / analyser.fftSize : 48000 / 8192;
+    const fall = 60 * dt;
+    for (let x = 0; x < n; x++) {
+      let m = SPEC_LO;
+      if (live && specRaw) {
+        const f0 = 20 * 1000 ** (x / n), f1 = 20 * 1000 ** ((x + 1) / n);
+        const a = Math.floor(f0 / hz), b = Math.max(a, Math.floor(f1 / hz));
+        for (let k = a; k <= b && k < specRaw.length; k++) if (specRaw[k] > m) m = specRaw[k];
+        m += 6;
+      }
+      specCols[x] = Math.max(m, specCols[x] - fall, SPEC_LO);
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.fillStyle = css('--panel'); g.fillRect(0, 0, w, h);
+    // 100 Hz, 1 kHz and 10 kHz.
+    g.fillStyle = css('--line');
+    for (const f of [100, 1000, 10000]) g.fillRect(Math.round((Math.log10(f / 20) / 3) * n), 0, 1, h);
+    const yOf = (db) => h - 1 - Math.max(0, Math.min(1, (db - SPEC_LO) / -SPEC_LO)) * (h - 3);
+    g.fillStyle = css('--text');
+    g.globalAlpha = 0.28;
+    g.beginPath(); g.moveTo(0, h);
+    for (let x = 0; x < n; x++) g.lineTo(x, yOf(specCols[x]));
+    g.lineTo(n, h); g.closePath(); g.fill();
+    g.globalAlpha = 0.95;
+    g.strokeStyle = css('--text'); g.lineWidth = 1;
+    g.beginPath();
+    for (let x = 0; x < n; x++) { const y = yOf(specCols[x]); if (x) g.lineTo(x + 0.5, y); else g.moveTo(0.5, y); }
+    g.stroke();
+    g.globalAlpha = 1;
+  }
+  // Loudness: two VU meters, left and right, with needles. A VU meter shows the average level (RMS)
+  // with a needle that takes about 300 ms to get there, so it reads how loud it sounds rather than its
+  // peaks. 0 VU is −14 dBFS RMS (about where streaming services set songs); the scale runs −20 to +3,
+  // red from 0 up.
+  const vu = { L: 0.0, R: 0.0, vL: 0, vR: 0 };
+  const VU_REF = -14, VU_LO = -20, VU_HI = 3;
+  // A VU scale is even in voltage, not in dB: where a level sits along it (0 … 1).
+  const lin = (db) => 10 ** (db / 20);
+  const vuPos = (db) => Math.max(0, Math.min(1, (lin(db) - lin(VU_LO)) / (lin(VU_HI) - lin(VU_LO))));
+  function vuFeed(dt, live) {
+    for (const [ch, an, buf] of [['L', meterL, bufL], ['R', meterR, bufR]]) {
+      let target = 0;
+      if (live && an) {
+        an.getFloatTimeDomainData(buf);
+        let e = 0;
+        for (let i = 0; i < buf.length; i++) e += buf[i] * buf[i];
+        const rms = Math.sqrt(e / buf.length);
+        target = rms > 1e-6 ? vuPos(20 * Math.log10(rms) - VU_REF) : 0;
+      }
+      // The needle: a little mass on a spring, damped (gets there in about 300 ms, overshoots a hair).
+      const k = 180, c = 22;
+      let x = vu[ch], v = vu[`v${ch}`];
+      const steps = Math.max(1, Math.ceil(dt / 0.004)), h = dt / steps;
+      for (let i = 0; i < steps; i++) { v += (k * (target - x) - c * v) * h; x += v * h; }
+      vu[ch] = Math.max(-0.02, Math.min(1.04, x)); vu[`v${ch}`] = v;
+    }
+  }
+  function drawLoudness(dt, live) {
+    const v = fit(osc);
+    if (!v) return;
+    const { g, w, h } = v;
+    vuFeed(dt, live);
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.fillStyle = css('--panel'); g.fillRect(0, 0, w, h);
+    const text = css('--text'), muted = css('--muted'), red = css('--red');
+    const font = css('--mono') || 'monospace';
+    const A0 = (-140 * Math.PI) / 180, A1 = (-40 * Math.PI) / 180; // the arc, from upper left to upper right
+    const angle = (p) => A0 + (A1 - A0) * p;
+    const half = w / 2;
+    for (const [ch, i] of [['L', 0], ['R', 1]]) {
+      const cx = half * i + half * 0.5, cy = h - 6;
+      const r = Math.min(half * 0.6, h - 17);
+      // The scale: an arc, ticks, red from 0 VU up.
+      g.lineWidth = 1;
+      g.strokeStyle = muted; g.globalAlpha = 0.7;
+      g.beginPath(); g.arc(cx, cy, r, A0, angle(vuPos(0)));
+      g.stroke();
+      g.strokeStyle = red; g.globalAlpha = 0.9;
+      g.beginPath(); g.arc(cx, cy, r, angle(vuPos(0)), A1); g.stroke();
+      for (const db of [-20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3]) {
+        const a = angle(vuPos(db)), big = db === -20 || db === -10 || db === 0 || db === 3;
+        const r0 = r + 1, r1 = r + (big ? 5 : 3.5);
+        g.strokeStyle = db > 0 ? red : muted; g.globalAlpha = db > 0 ? 0.95 : 0.8;
+        g.beginPath(); g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); g.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); g.stroke();
+      }
+      g.globalAlpha = 0.85;
+      g.font = `7px ${font}`;
+      g.fillStyle = muted;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      for (const [db, lab] of [[-20, '−20'], [0, '0']]) {
+        const a = angle(vuPos(db));
+        g.fillText(lab, cx + Math.cos(a) * (r + 10), cy + Math.sin(a) * (r + 9));
+      }
+      // The needle.
+      const a = angle(Math.max(0, Math.min(1, vu[ch])));
+      g.globalAlpha = 1;
+      g.strokeStyle = red; g.lineWidth = 1.6; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * (r + 2), cy + Math.sin(a) * (r + 2)); g.stroke();
+      g.lineCap = 'butt';
+      g.fillStyle = text;
+      g.font = `8px ${font}`;
+      g.fillText(ch, cx, cy - 1);
+    }
+    g.globalAlpha = 1;
+    g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  }
+  function drawScope(dt, live) {
+    const v = fit(osc);
+    if (!v) return;
+    const { g, w, h } = v;
+    // Cleared each frame (no afterglow: only what's playing now).
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.fillStyle = css('--panel'); g.fillRect(0, 0, w, h);
+    g.globalAlpha = 0.5; g.fillStyle = css('--line'); g.fillRect(0, Math.round(h / 2), w, 1);
+    g.globalAlpha = 1;
+    if (!live || !scopeL) return;
+    scopeL.getFloatTimeDomainData(scL); scopeR.getFloatTimeDomainData(scR);
+    const N = SCOPE_N, last = N - 1;
+    const sr = ctx ? ctx.sampleRate : 48000;
+    const span = sr / 32.70320; // one C1 cycle shown (about 30 ms)
+    // Starts on a C3 cycle (7.6 ms): new every frame (a C1-sized step would only change every other
+    // frame, ~30 fps), and C3 and up still stand still.
+    const Q = sr / 130.8128;
+    const absEnd = (ctx ? ctx.currentTime : 0) * sr; // the newest sample, counted from the start
+    const A = Math.floor((absEnd - span - 1) / Q) * Q; // the latest C-aligned start with the whole span after it
+    const s0 = Math.max(0, A - (absEnd - last)), end = Math.min(last, s0 + span);
+    let pk = 0.02;
+    for (let i = Math.floor(s0); i <= end; i++) pk = Math.max(pk, Math.abs(scL[i]), Math.abs(scR[i]));
+    const mid = h / 2, gain = (mid - 5) / Math.max(pk, 0.15); // (room for the thick trace at the peaks)
+    g.fillStyle = css('--text');
     const light = matchMedia('(prefers-color-scheme: light)').matches && !document.documentElement.classList.contains('dark');
     g.globalCompositeOperation = light ? 'source-over' : 'lighter';
-    g.strokeStyle = css('--text');
-    g.globalAlpha = 0.12; g.lineWidth = 5; g.stroke();
-    g.globalAlpha = 0.3; g.lineWidth = 2.2; g.stroke();
-    g.globalAlpha = 0.95; g.lineWidth = 1; g.stroke();
+    const per = (end - s0) / w, TH = 4.5;
+    for (let x = 0; x < w; x++) {
+      const j0 = s0 + x * per, j1 = j0 + Math.max(1, per);
+      let top = -Infinity, bot = Infinity;
+      for (let j = j0; j <= j1 && j <= end; j += Math.max(0.5, per / 4)) {
+        const i = Math.floor(j), f = j - i;
+        const l = scL[i] + (scL[Math.min(last, i + 1)] - scL[i]) * f;
+        const r = scR[i] + (scR[Math.min(last, i + 1)] - scR[i]) * f;
+        top = Math.max(top, l, r); bot = Math.min(bot, l, r);
+      }
+      if (top === -Infinity) continue;
+      const y0 = mid - top * gain, y1 = mid - bot * gain;
+      // A thick trace (4.5 px), like a scope's beam: the stereo shape as it is, the line bolder.
+      g.globalAlpha = 0.95; g.fillRect(x, y0 - TH / 2, 1, Math.max(TH, y1 - y0 + TH));
+    }
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
   }
   // Every screen frame while something plays and the play bar shows; a second more after it stops,
@@ -615,20 +1023,24 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     const step = (t) => {
       const dt = Math.min(0.1, (t - lastT) / 1000);
       lastT = t;
-      const live = !media.paused && !!ctx && ctx.state === 'running';
+      const live = playingNow() && !!ctx && ctx.state === 'running';
       if (live) stopAt = 0; else if (!stopAt) stopAt = t;
+      // (Performance mode: the meters and scope stop; they start again when it's over.)
+      if (window.NabbitLite && window.NabbitLite.perf) { drawing = false; return; }
       const barShown = !$('lp-bar').classList.contains('hidden') && !document.hidden;
       if (barShown) { drawMeter(t, dt, live); drawOsc(dt, live); }
       // Keeps going while the song is meant to play (the clock resuming), else stops a moment after.
-      if (!live && media.paused && t - stopAt > 1500) { drawing = false; return; }
+      if (!live && !playingNow() && t - stopAt > 1500) { drawing = false; return; }
       requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
   }
+  // Performance mode over: the meters start again (if something's playing).
+  if (window.NabbitLite && window.NabbitLite.onChange) window.NabbitLite.onChange(() => { if (!window.NabbitLite.perf && playingNow()) drawOutput(); });
   // The EQ's spectrum: what's heard, in 300 columns from 20 Hz to 20 kHz on a log scale (dB).
   let specBuf = null;
   const spectrum = () => {
-    if (!analyser || media.paused) return null;
+    if (!analyser || !playingNow()) return null;
     if (!specBuf) specBuf = new Float32Array(analyser.frequencyBinCount);
     analyser.getFloatFrequencyData(specBuf);
     const cols = new Float32Array(300), hz = ctx.sampleRate / analyser.fftSize;
@@ -648,15 +1060,8 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   let procAt = 0, procOrder = 0; // the host's last report (time) and how many plugins it's running
   function onWorklet(e) {
     const m = e.data;
-    if (m.stats) { Object.assign(stats, m.stats); return; }
-    if (m.seq == null || host.state !== 'on') return;
-    const n = m.L.length;
-    const buf = new ArrayBuffer(8 + 8 * n);
-    const dv = new DataView(buf);
-    dv.setUint32(0, m.seq, true); dv.setUint32(4, n, true);
-    new Float32Array(buf, 8, n).set(m.L);
-    new Float32Array(buf, 8 + 4 * n, n).set(m.R);
-    window.api.vstAudio(new Uint8Array(buf));
+    if (m.stats) { if (!vstOwner) Object.assign(stats, m.stats); return; }
+    toHost(m, node);
   }
   if (window.api.onVstAudio) {
     window.api.onVstAudio((u8) => {
@@ -666,7 +1071,11 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       const dv = new DataView(ab);
       const seq = dv.getUint32(0, true), n = dv.getUint32(4, true);
       if (ab.byteLength < 8 + 8 * n) return;
-      node.port.postMessage({ back: true, seq, L: new Float32Array(ab.slice(8, 8 + 4 * n)), R: new Float32Array(ab.slice(8 + 4 * n, 8 + 8 * n)) });
+      // (to the chain that sent it; the silence that flushed the plugins goes nowhere)
+      const to = sentBy.get(seq);
+      if (!to) return;
+      sentBy.delete(seq);
+      to.port.postMessage({ back: true, seq, L: new Float32Array(ab.slice(8, 8 + 4 * n)), R: new Float32Array(ab.slice(8 + 4 * n, 8 + 8 * n)) });
     });
     window.api.onVstEvent((m) => {
       if (m.ev === 'proc') {
@@ -696,6 +1105,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     host = { state: 'on', error: '' };
     for (const p of fx.plugins) await loadPlugin(p);
     sendOrder();
+    for (const v of vids.values()) v.notify();
     paintIfOpen();
   }
   async function loadPlugin(p) {
@@ -711,7 +1121,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   }
   // Settings are saved from the plugin when its window closes, and every half minute while it plays.
   setInterval(async () => {
-    if (host.state !== 'on' || media.paused) return;
+    if (host.state !== 'on' || (media.paused && !vidPlaying())) return;
     for (const p of fx.plugins) {
       if (!loaded.has(p.id)) continue;
       const r = await window.api.vstState(p.id).catch(() => null);
@@ -726,8 +1136,9 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     if (ctx && fx.on.vst && pluginsOn().length && (host.state === 'off')) startHost();
     sendOrder();
     btn.classList.toggle('on', anyOn());
-    btn.title = anyOn() ? `Effects: ${fx.order.filter((k) => fx.on[k] && (k !== 'vst' || pluginsOn().length)).map((k) => NAMES[k]).join(' → ')}` : 'Effects';
+    btn.title = anyOn() ? `Effects: ${[...fx.order.filter((k) => fx.on[k] && (k !== 'vst' || pluginsOn().length)).map((k) => NAMES[k]), ...(fx.limit.on ? ['Output limiter'] : [])].join(' → ')}` : 'Effects';
     save();
+    for (const v of vids.values()) v.notify();
   }
 
   // ---------- Panel ----------
@@ -765,12 +1176,19 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     const tools = el('div', 'lp-fx-cuts');
     const flat = el('button', 'lp-fx-chip', 'Flat');
     flat.type = 'button';
-    flat.title = 'Every band back to 0 dB';
-    flat.addEventListener('click', () => { for (const b of fx.eq.bands) if (b.type !== 'hp' && b.type !== 'lp') b.gain = 0; changed(); if (eqEd) { eqEd.dirty(); eqEd.draw(); eqEd.read(); } });
+    // Flat: the Flat preset (every band back where it starts, at 0 dB, the cuts off).
+    flat.title = 'The Flat preset: every band back to its place at 0 dB';
+    flat.addEventListener('click', () => { if (window.EqPresets) window.EqPresets.apply(fx.eq.bands, window.EqPresets.BUILT_IN[0]); else for (const b of fx.eq.bands) if (b.type !== 'hp' && b.type !== 'lp') b.gain = 0; changed(); if (eqEd) { eqEd.dirty(); eqEd.draw(); eqEd.read(); } if (pick) pick.refresh(); });
     tools.append(flat);
+    // Presets (eq-presets.js): built-in ones and your own.
+    // Picking one switches the EQ on (you want to hear it).
+    const pick = window.EqPresets ? window.EqPresets.mount(tools, { bands: () => fx.eq.bands, changed: () => {
+      if (!fx.on.eq) { fx.on.eq = true; changed(); paint(); return; }
+      changed(); if (eqEd) { eqEd.dirty(); eqEd.draw(); eqEd.read(); }
+    } }) : null;
     f.append(cv, read, tools);
     requestAnimationFrame(() => {
-      eqEd = window.NabbitEqEditor(cv, { bands: () => fx.eq.bands, on: () => fx.on.eq, sampleRate: () => (ctx ? ctx.sampleRate : 48000), spectrum, changed, readout: read, height: 150 });
+      eqEd = window.NabbitEqEditor(cv, { bands: () => fx.eq.bands, on: () => fx.on.eq, sampleRate: () => (ctx ? ctx.sampleRate : 48000), spectrum, changed: () => { changed(); if (pick) pick.refresh(); }, readout: read, height: 150 });
       eqEd.draw();
       // The spectrum moves while the song plays and the EQ is showing (about 30 times a second).
       const ed = eqEd;
@@ -920,6 +1338,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     head.append(el('b', '', 'Effects'), el('span', 'dim', 'top to bottom, then the volume'));
     pop.append(head);
     if (failed) pop.append(el('p', 'lp-fx-note err', failed));
+    if (mine) pop.append(el('p', 'lp-fx-note', `The playlist “${presetName || 'this playlist'}”’s own effects: what you change here is saved to it. Yours come back after its songs.`));
     const list = el('ol', 'lp-fx-chain');
     fx.order.forEach((k, i) => {
       const li = el('li', 'lp-fx-item' + (fx.on[k] ? ' on' : '') + (fx.open === k ? ' open' : ''));
@@ -954,11 +1373,55 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       }
       list.append(li);
     });
-    pop.append(list);
+    pop.append(list, limitBox());
+  }
+  // The output limiter: not in the chain's order (it's always last, after every effect).
+  let grEl = null, grBar = null, grHold = 0;
+  function limitBox() {
+    const lm = fx.limit;
+    const box = el('div', 'lp-fx-item lp-fx-limit' + (lm.on ? ' on' : '') + (fx.open === 'limit' ? ' open' : ''));
+    const top = el('div', 'lp-fx-top');
+    const sw = el('button', 'lp-fx-sw', lm.on ? 'On' : 'Off');
+    sw.type = 'button';
+    sw.setAttribute('aria-pressed', String(lm.on));
+    sw.setAttribute('aria-label', 'Output limiter on');
+    sw.addEventListener('click', () => { lm.on = !lm.on; changed(); paint(); });
+    const name = el('button', 'lp-fx-name', 'Output limiter');
+    name.type = 'button';
+    name.title = 'Last of all, before the volume: nothing goes past its ceiling (no clipping from EQ boosts, effects or Even out loudness)';
+    name.addEventListener('click', () => { fx.open = fx.open === 'limit' ? null : 'limit'; save(); paint(); });
+    grEl = el('span', 'lp-fx-gr', lm.on ? '0.0 dB' : '');
+    grEl.title = 'How much the limiter is turning the sound down right now';
+    grBar = el('i', 'lp-fx-grbar');
+    const meter = el('span', 'lp-fx-grm');
+    meter.append(grBar);
+    if (!lm.on) meter.classList.add('hidden');
+    top.append(sw, name, meter, grEl);
+    box.append(top);
+    if (fx.open === 'limit') {
+      const body = el('div', 'lp-fx-body');
+      body.append(
+        slider('Ceiling', -12, 0, 0.1, () => lm.ceiling, (x) => { lm.ceiling = x; }, (x) => `${x.toFixed(1)} dB`, -1),
+        slider('Release', 10, 1000, 5, () => lm.release, (x) => { lm.release = x; }, (x) => `${Math.round(x)} ms`, 80),
+        el('p', 'lp-fx-note', 'The loudest the sound can get. A short release keeps it punchy; a long one smoother.'),
+      );
+      box.append(body);
+    }
+    return box;
+  }
+  // The meter: down at once, back up gently (so it can be read).
+  function showGr(db) {
+    if (!grEl || !grEl.isConnected) return;
+    const now = performance.now();
+    if (db < grHold || now - (showGr.at || 0) > 400) { grHold = db; showGr.at = now; }
+    grEl.textContent = `${grHold > -0.05 ? '0.0' : grHold.toFixed(1)} dB`;
+    grEl.classList.toggle('hot', grHold < -0.5);
+    grBar.style.width = `${Math.min(100, (-grHold / 12) * 100)}%`;
   }
   const paintIfOpen = () => { if (!pop.classList.contains('hidden')) paint(); };
+  let panelAnchor = null;
   function place() {
-    const r = btn.getBoundingClientRect();
+    const r = (panelAnchor && panelAnchor.isConnected ? panelAnchor : btn).getBoundingClientRect();
     pop.style.right = `${Math.max(8, window.innerWidth - r.right - 60)}px`;
     pop.style.bottom = `${window.innerHeight - r.top + 10}px`;
   }
@@ -966,12 +1429,16 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     if (open) { paint(); place(); }
     pop.classList.toggle('hidden', !open);
     btn.setAttribute('aria-expanded', String(open));
+    if (!open) { panelAnchor = null; if (pop.parentNode !== document.body) document.body.append(pop); }
+    if (!open && onPanelClose) { const f = onPanelClose; onPanelClose = null; f(); }
   }
+  let onPanelClose = null;
   btn.setAttribute('aria-haspopup', 'dialog');
   btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
-  document.addEventListener('mousedown', (e) => { if (!pop.classList.contains('hidden') && !pop.contains(e.target) && !btn.contains(e.target)) toggle(false); });
+  // A dropdown's list (selects.js draws it on top of the page, outside this panel) counts as inside.
+  document.addEventListener('mousedown', (e) => { if (!pop.classList.contains('hidden') && !pop.contains(e.target) && !btn.contains(e.target) && !(panelAnchor && panelAnchor.contains(e.target)) && !(e.target.closest && e.target.closest('.dd-pop, .pk-pop'))) toggle(false); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.classList.contains('hidden')) toggle(false); });
   window.addEventListener('resize', () => { if (!pop.classList.contains('hidden')) place(); });
   btn.classList.toggle('on', anyOn());
-  btn.title = anyOn() ? `Effects: ${fx.order.filter((k) => fx.on[k] && (k !== 'vst' || pluginsOn().length)).map((k) => NAMES[k]).join(' → ')}` : 'Effects';
+  btn.title = anyOn() ? `Effects: ${[...fx.order.filter((k) => fx.on[k] && (k !== 'vst' || pluginsOn().length)).map((k) => NAMES[k]), ...(fx.limit.on ? ['Output limiter'] : [])].join(' → ')}` : 'Effects';
 })();

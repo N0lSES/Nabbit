@@ -12,7 +12,10 @@
   const KEY = 'nabbit-fx';
   const RED = '255,42,31';
   let enabled = true;
-  try { enabled = localStorage.getItem(KEY) !== 'off'; } catch { /* default on */ }
+  // On by default, except on slower PCs (4 processor threads or fewer): there it starts off (Settings →
+  // Appearance → Cursor effects turns it on).
+  const slowPc = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;
+  try { const v = localStorage.getItem(KEY); enabled = v ? v !== 'off' : !slowPc; } catch { /* default */ }
 
   let w = 0;
   let h = 0;
@@ -27,7 +30,9 @@
     if (c) ink = c.slice(0, 3).map((n) => Math.round(Number(n))).join(',');
   }
   function resize() {
-    const d = Math.min(2, window.devicePixelRatio || 1);
+    // At most one canvas pixel per screen pixel of the window's own size: faint drifting points don't need
+    // more, and a sharper (bigger) canvas over the whole window costs every frame.
+    const d = 1;
     w = window.innerWidth; h = window.innerHeight;
     cv.width = Math.round(w * d); cv.height = Math.round(h * d);
     g.setTransform(d, 0, 0, d, 0, 0);
@@ -36,13 +41,24 @@
     nodes.length = Math.min(nodes.length, want);
   }
 
+  // 30 frames a second is plenty for slow drifting points (half the work of every screen frame), and
+  // none while you're in another window.
+  let lastDraw = 0;
   function frame(t) {
     raf = 0;
     if (!active()) { g.clearRect(0, 0, w, h); return; }
+    if (!document.hasFocus()) { setTimeout(schedule, 500); return; }
+    // Every frame while the pointer moves (the lines keep up with it), 30 a second otherwise.
+    const moving = performance.now() - movedAt < 400;
+    if (!moving && t - lastDraw < 31) { schedule(); return; }
+    const dt = Math.min(0.1, (t - (lastDraw || t)) / 1000) || 1 / 60;
+    lastDraw = t;
     g.clearRect(0, 0, w, h);
-    m.ax += (m.x - m.ax) * 0.2; m.ay += (m.y - m.ay) * 0.2;
+    // The lines' end eases to the pointer by time, not by frame: it keeps up however often this draws.
+    const k = 1 - Math.exp(-dt * 30);
+    m.ax += (m.x - m.ax) * k; m.ay += (m.y - m.ay) * k;
     for (const n of nodes) {
-      n.x += n.vx; n.y += n.vy;
+      n.x += n.vx * dt * 60; n.y += n.vy * dt * 60; // the same drift at any frame rate
       if (n.x < -10) n.x = w + 10; if (n.x > w + 10) n.x = -10;
       if (n.y < -10) n.y = h + 10; if (n.y > h + 10) n.y = -10;
       let a = 0.1 + 0.06 * Math.sin(t / 900 + n.p);
@@ -64,11 +80,15 @@
     }
     schedule();
   }
-  const active = () => enabled && !reduce.matches && !document.hidden;
+  const active = () => enabled && !reduce.matches && !document.hidden && !(window.NabbitLite && window.NabbitLite.reduceFx);
   function schedule() { if (!raf && active()) raf = requestAnimationFrame(frame); }
 
   window.addEventListener('resize', resize);
+  // Reduce effects switched (lite.js): off at once, or back on.
+  if (window.NabbitLite) window.NabbitLite.onChange(() => { g.clearRect(0, 0, w, h); schedule(); });
+  let movedAt = 0;
   window.addEventListener('mousemove', (e) => {
+    movedAt = performance.now();
     if (!m.on) { m.ax = e.clientX; m.ay = e.clientY; }
     m.x = e.clientX; m.y = e.clientY; m.on = true;
   }, { passive: true });
@@ -83,7 +103,7 @@
 
   // Theme change: a short glitch (skipped when Windows' animations are off).
   window.nabbitGlitch = () => {
-    if (reduce.matches) return;
+    if (reduce.matches || (window.NabbitLite && window.NabbitLite.reduceFx)) return;
     document.body.classList.remove('glitch');
     void document.body.offsetWidth; // restart the animation
     document.body.classList.add('glitch');

@@ -98,26 +98,29 @@
   }
 
   function place(sel) {
-    const r = sel._dd.btn.getBoundingClientRect();
+    const r = sel._dd.btn.getBoundingClientRect(), win = pop.ownerDocument.defaultView || window;
     pop.style.minWidth = `${Math.round(r.width)}px`;
     pop.style.left = '0px';
     pop.style.top = '0px';
     pop.style.maxHeight = '';
     const h = Math.min(pop.scrollHeight + 2, 320);
-    const below = window.innerHeight - r.bottom - 8;
+    const below = win.innerHeight - r.bottom - 8;
     const above = r.top - 40; // stay under the title bar
     const up = below < Math.min(h, 200) && above > below;
     const room = Math.max(120, up ? above : below);
     pop.style.maxHeight = `${Math.min(320, room)}px`;
     const height = Math.min(h, room);
     const w = pop.offsetWidth;
-    pop.style.left = `${Math.round(Math.max(6, Math.min(window.innerWidth - w - 6, r.left)))}px`;
+    pop.style.left = `${Math.round(Math.max(6, Math.min(win.innerWidth - w - 6, r.left)))}px`;
     pop.style.top = `${Math.round(up ? r.top - height - 4 : r.bottom + 4)}px`;
     pop.classList.toggle('up', up);
   }
 
   function open(sel) {
     close();
+    // The list goes where the dropdown is (a pop-out window: popout.js).
+    const doc = sel._dd.wrap.ownerDocument;
+    if (pop.ownerDocument !== doc || !pop.isConnected) { doc.body.append(pop); watch(doc); }
     openFor = sel;
     list(sel);
     pop.classList.remove('hidden');
@@ -149,30 +152,37 @@
 
   pop.addEventListener('keydown', (e) => {
     const items = [...pop.querySelectorAll('.pk-item:not(:disabled)')];
-    const i = items.indexOf(document.activeElement);
+    const i = items.indexOf(pop.ownerDocument.activeElement);
     if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); close(true); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); (items[i + 1] || items[i] || items[0]).focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); (items[i - 1] || items[i] || items[0]).focus(); }
     else if (e.key === 'Home') { e.preventDefault(); items[0] && items[0].focus(); }
     else if (e.key === 'End') { e.preventDefault(); items[items.length - 1] && items[items.length - 1].focus(); }
   });
-  document.addEventListener('pointerdown', (e) => {
-    if (!openFor) return;
-    if (pop.contains(e.target) || openFor._dd.wrap.contains(e.target)) return;
-    close();
-  }, true);
-  // Scrolling the page or resizing moves the button: close the list rather than leave it floating.
-  window.addEventListener('resize', () => close());
-  document.addEventListener('scroll', (e) => { if (openFor && !pop.contains(e.target)) close(); }, true);
-  window.addEventListener('blur', () => close());
-
-  document.querySelectorAll('select').forEach(enhance);
-  // Dropdowns added later (none today, but cheap to cover).
-  new MutationObserver((muts) => {
-    for (const m of muts) for (const n of m.addedNodes) {
-      if (n.nodeType !== 1) continue;
-      if (n.tagName === 'SELECT') enhance(n);
-      else n.querySelectorAll && n.querySelectorAll('select').forEach(enhance);
-    }
-  }).observe(document.body, { childList: true, subtree: true });
+  // A page (this one, or a pop-out window's: popout.js): clicks elsewhere close the list, scrolling or
+  // resizing too (it would be left floating), and dropdowns added to it are styled.
+  const watched = new WeakSet();
+  function watch(doc) {
+    if (!doc || watched.has(doc)) return;
+    watched.add(doc);
+    const win = doc.defaultView || window;
+    doc.addEventListener('pointerdown', (e) => {
+      if (!openFor) return;
+      if (pop.contains(e.target) || openFor._dd.wrap.contains(e.target)) return;
+      close();
+    }, true);
+    win.addEventListener('resize', () => close());
+    doc.addEventListener('scroll', (e) => { if (openFor && !pop.contains(e.target)) close(); }, true);
+    win.addEventListener('blur', () => { if (pop.ownerDocument === doc) close(); });
+    doc.querySelectorAll('select').forEach(enhance);
+    new MutationObserver((muts) => {
+      for (const m of muts) for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.tagName === 'SELECT') enhance(n);
+        else n.querySelectorAll && n.querySelectorAll('select').forEach(enhance);
+      }
+    }).observe(doc.body, { childList: true, subtree: true });
+  }
+  watch(document);
+  window.NabbitSelects = { watch };
 })();

@@ -1,6 +1,6 @@
 // Compressor screen: a queue of any mix of files (video, audio, image, GIF, PDF), one set of settings per
 // kind (edited in the right-hand panel for the selected file's kind), size estimates, and one job per file
-// run one after another. The rules (ffmpeg / Ghostscript arguments, estimates) are in ../compressor.js.
+// run one after another. The rules (ffmpeg / Ghostscript arguments, estimates) are in ../lib/tools/compressor.js.
 (function () {
   const $ = (id) => document.getElementById(id);
   const C = window.Compressor;

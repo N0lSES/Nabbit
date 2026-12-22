@@ -47,6 +47,7 @@ function addJob(id, title) {
     <div class="bar"><div></div></div>
     <div class="job-status">Starting…</div>
     <div class="job-actions"><button class="ghost cancel">Cancel</button></div>
+    <details class="job-trk hidden"><summary>Tracks <span class="job-trk-n"></span></summary><ol class="job-trk-list"></ol></details>
     <details><summary>Log</summary><pre class="log"></pre></details>`;
   el.querySelector('.job-title').textContent = title;
   el.querySelector('.job-title').title = title;
@@ -105,6 +106,32 @@ window.api.onProgress(({ id, percent }) => {
   el.querySelector('.bar > div').style.width = percent + '%';
   jobState.set(id, { ...jobState.get(id), percent });
   paintStatus(id);
+});
+// Each track's state (albums, playlists, Soulseek): the job's Tracks drop-down.
+const TRK_LABEL = { waiting: 'Waiting', searching: 'Searching', queued: 'In queue', downloading: '', downloaded: 'Downloaded', tagging: 'Tagging', finishing: 'Finishing', retry: 'Trying another source', fallback: 'YouTube Music', done: 'Done', failed: 'Failed' };
+if (window.api.onJobTracks) window.api.onJobTracks(({ id, rows }) => {
+  const el = jobEls.get(id);
+  if (!el || !Array.isArray(rows)) return;
+  const box = el.querySelector('.job-trk'), list = el.querySelector('.job-trk-list');
+  box.classList.toggle('hidden', rows.length < 2);
+  const done = rows.filter((r) => r.state === 'done').length, failed = rows.filter((r) => r.state === 'failed').length;
+  el.querySelector('.job-trk-n').textContent = `${done} of ${rows.length} done${failed ? ` · ${failed} failed` : ''}`;
+  // Rows kept between updates (no flicker, scroll stays put).
+  while (list.children.length > rows.length) list.lastChild.remove();
+  rows.forEach((r, i) => {
+    let li = list.children[i];
+    if (!li) {
+      li = document.createElement('li');
+      li.innerHTML = '<span class="jt-n"></span><span class="jt-s"></span><span class="jt-bar"><i></i></span><span class="jt-note"></span>';
+      list.append(li);
+    }
+    li.className = `jt jt-${r.state}`;
+    li.querySelector('.jt-n').textContent = r.name;
+    li.querySelector('.jt-n').title = r.name;
+    li.querySelector('.jt-s').textContent = r.state === 'downloading' ? `${r.pct}%` : TRK_LABEL[r.state] || r.state;
+    li.querySelector('.jt-bar i').style.width = `${r.state === 'done' ? 100 : r.pct || 0}%`;
+    li.querySelector('.jt-note').textContent = r.note || '';
+  });
 });
 window.api.onStatus(({ id, text }) => {
   jobState.set(id, { ...jobState.get(id), status: text });
@@ -323,7 +350,7 @@ $('cv-go').onclick = () => {
   renderFiles();
 };
 
-$('cv-edit').onclick = () => window.api.convEditPresets();
+$('cv-edit').onclick = () => (window.PresetEditor ? window.PresetEditor.open($('cv-preset').value) : window.api.convEditPresets());
 $('cv-reload').onclick = () => loadPresets();
 $('cv-reset').onclick = async () => {
   if (confirm('Replace your presets with the built-in defaults?')) loadPresets(await window.api.convResetPresets());
@@ -332,7 +359,7 @@ $('cv-reset').onclick = async () => {
 document.querySelector('[data-tool="convert"]').addEventListener('click', () => loadPresets());
 loadPresets();
 window.api.convEngine().then((e) => {
-  $('cv-engine').textContent = `Engine: ${e.ffmpeg}` + (e.ghostscript ? ' · Ghostscript' : ' · no Ghostscript (PDF input disabled)') +
+  $('cv-engine').textContent = `Engine: ${e.ffmpeg}` + (e.magick ? ` · ImageMagick ${e.magick}` : ' · ImageMagick when you first convert a picture') + (e.ghostscript ? ' · Ghostscript' : ' · no Ghostscript (PDF input disabled)') +
     (e.office ? ' · Office documents need Microsoft Office' : '');
 });
 
@@ -345,7 +372,7 @@ function updateDlBar() {
   const music = $('download').classList.contains('music');
   const song = music && card && !album;
   $('dl-bar').classList.toggle('hidden', !show);
-  // Music: the format options sit in the bar, and "Get album" / "Get song" asks where to save.
+  // Music: the format options sit in the bar; "Get album" / "Get song" save to your music folder.
   $('dl-bar').classList.toggle('album-mode', music && album);
   $('dl-bar').classList.toggle('song-mode', song);
   placeOptions(song);
@@ -374,6 +401,7 @@ function dlState(kind, text) {
   el.className = 'dl-state' + (kind === 'error' ? ' error' : '') + (kind ? '' : ' hidden');
   el.innerHTML = '';
   if (kind === 'loading') el.append(Object.assign(document.createElement('span'), { className: 'spinner' }));
+  if (kind === 'error' && text && !/^dagnabbit/i.test(text)) text = `Dagnabbit! ${text}`; // (errors from main.js already have it)
   if (text) el.append(document.createTextNode(text));
 }
 
@@ -482,17 +510,24 @@ function renderCard(info) {
   updateDlBar();
 }
 
-const URL_PREFIX = 'https://';
+const URL_PREFIX = ''; // (the box starts empty: a link, or words to search YouTube)
 // "https://https://site/x" (prefix + pasted link) → "https://site/x"
 const cleanUrl = (v) => v.trim().replace(/^(https?:\/\/)+(?=https?:\/\/)/i, '');
 
 async function dlSearch() {
-  const url = cleanUrl($('dl-url').value);
+  let url = cleanUrl($('dl-url').value);
   $('dl-url').value = url;
   if (!url || /^https?:\/\/$/i.test(url)) return $('dl-url').focus();
   // Music Downloader: words → search; a link → song card or album view.
   if (dlMode === 'music' && muProvider === 'soulseek') return slskInput(url);
   if (dlMode === 'music') return /^https?:\/\//i.test(url) ? musicOpen(url) : musicSearch(url);
+  // Words, not a link: a YouTube search (video-search.js).
+  if (window.VideoSearch && window.VideoSearch.isWords(url)) return window.VideoSearch.search(url);
+  // A link typed without its start ("youtube.com/watch?v=…"): https:// added.
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) { url = `https://${url}`; $('dl-url').value = url; }
+  if (window.VideoSearch) window.VideoSearch.leave();
+  // A video in a playlist, with Settings → Video Downloader set to the whole playlist: to Batch.
+  if (window.VideoDl && window.VideoDl.toBatch(url)) { $('dl-url').value = URL_PREFIX; return; }
   const seq = ++dlSearchSeq;
   $('dl-card').classList.add('hidden');
   $('dl-options').classList.add('hidden');
@@ -537,11 +572,6 @@ $('dl-url').addEventListener('paste', (e) => {
     setTimeout(() => { if (/^https?:\/\/\S+\.\S+$/i.test($('dl-url').value.trim())) dlSearch(); }, 0);
   }
 });
-// Clicking into the box puts the cursor after "https://"
-$('dl-url').addEventListener('focus', () => {
-  const el = $('dl-url');
-  if (el.value === URL_PREFIX) setTimeout(() => el.setSelectionRange(el.value.length, el.value.length), 0);
-});
 $('dl-clear').onclick = () => {
   dlSearchSeq++;
   window.api.cancelVideoInfo();
@@ -563,22 +593,17 @@ $('dl-play').onclick = () => {
   window.Player.play(playItem({ url: dlInfo.webpageUrl || $('dl-url').value.trim(), title: dlInfo.title, artist: dlInfo.artist || dlInfo.uploader,
     artistLinks: dlInfo.artistLinks, album: dlInfo.album, albumUrl: dlInfo.albumUrl, thumbnail: dlInfo.thumbnail, duration: dlInfo.duration }));
 };
-// Music asks where to save (starting in the folder used last time); videos use the folder in the bar.
-async function pickMusicFolder(kind) {
-  // Starts in the folder you saved music to last, else Music\Nabbit\Music (or your download folder).
-  let last = '';
-  try { last = localStorage.getItem('muDir') || ''; } catch {}
-  const start = last || (await window.api.musicFolder().catch(() => '')) || $('dl-out').value;
-  const dir = await window.api.pickFolder({ title: `Save ${kind} to`, defaultPath: start });
-  if (dir) try { localStorage.setItem('muDir', dir); } catch {}
-  return dir;
+// Music goes straight to your music folder, no asking: Music\Nabbit\Music, or the Nabbit folder you chose
+// in Settings → Files & downloads (albums get a folder of their own inside it). Videos use the folder in the bar.
+async function musicOutDir() {
+  return (await window.api.musicFolder().catch(() => '')) || $('dl-out').value;
 }
 $('dl-go').onclick = async () => {
   if (dlMode === 'music' && muAlbum && !$('mu-album').classList.contains('hidden')) return downloadAlbum();
   if (!dlInfo) return;
   let outDir = $('dl-out').value;
   if (dlMode === 'music') {
-    outDir = await pickMusicFolder('song');
+    outDir = await musicOutDir();
     if (!outDir || !dlInfo) return;
   }
   const url = dlInfo.webpageUrl || $('dl-url').value.trim();
@@ -588,7 +613,7 @@ $('dl-go').onclick = async () => {
     videoKind() === 'convert' || audioConverting() ? currentTarget() : videoTransform) : null;
   if (dlFormats && !plan) return;
   const audio = plan && plan.audioId ? a : null;
-  start('download', {
+  const opts = {
     url,
     videoId: plan ? plan.videoId : null,
     audioId: plan ? plan.audioId : null,
@@ -599,29 +624,72 @@ $('dl-go').onclick = async () => {
     cover: $('mu-cover-on').checked,
     lyrics: $('mu-lyrics-on').checked,
     outDir,
-  }, `${dlMode === 'music' ? 'Music' : 'Download'} · ${dlInfo.title}` + (plan && plan.post ? ` → ${plan.post.ext.toUpperCase()}` : '') +
+  };
+  const title = `${dlMode === 'music' ? 'Music' : 'Download'} · ${dlInfo.title}` + (plan && plan.post ? ` → ${plan.post.ext.toUpperCase()}` : '') +
     (plan && plan.post && plan.post.height ? ` · ${plan.post.height}p ${plan.post.fps} fps` : '') +
-    (plan && plan.post && plan.post.videoKbps ? ` · ${Formats.formatKbps(plan.post.videoKbps)}` : ''));
+    (plan && plan.post && plan.post.videoKbps ? ` · ${Formats.formatKbps(plan.post.videoKbps)}` : '');
+  // Soulseek · lossless FLAC: from Soulseek (signing in first), YouTube Music if it can't deliver.
+  if (slskOn($('dl-afmt').value) && !v) {
+    const info = dlInfo, target = songTarget();
+    if (!(await window.SlskAuto.ensureSignedIn())) {
+      if (window.Player && window.Player.toast) window.Player.toast('Not signed in to Soulseek: getting the original file from YouTube Music');
+      return start('download', opts, title);
+    }
+    // The fallback: the original file as it is (no FLAC made from it).
+    const oa = origOf(dlFormats && dlFormats.audio);
+    const orig = oa ? { ...opts, videoId: null, audioId: oa.id, container: null, post: null, weights: [0, oa.size ? oa.size.bytes : 0] } : { ...opts, videoId: null, audioId: null, container: null, post: null };
+    const kind = slskKind($('dl-afmt').value);
+    return start('slsk-auto', { mode: 'songs', target, kind, quality: window.SlskAuto.choice('songs', target, kind), // (main.js reuses the search the quality line made)
+      meta: { album: info.album || '', artist: target.artist, year: info.year || info.release_year || '', cover: info.thumbnail || '' },
+      fallback: { tool: 'download', opts: orig } }, `Music · ${info.title} · Soulseek${kind === 'mp3' ? ' MP3' : ''}`);
+  }
+  start('download', opts, title);
 };
 
 // One click (right-click a streamed song → Download): the song in the format picked for albums last
-// (else FLAC from YouTube Music, the original file from SoundCloud), to the folder music was saved to
-// last, with cover art and lyrics as set in the Music Downloader. No folder prompt.
+// (else MP3 320 from YouTube Music, the original file from SoundCloud), to the folder music was saved to
+// your music folder, with cover art and lyrics as set in the Music Downloader. No folder prompt.
+// What that one click makes, for its menu item: "MP3 320", "FLAC", "Original file" …
+function quickDownloadLabel(t) {
+  const sc = /soundcloud\.com/i.test((t && t.url) || '');
+  let format = muAfmtTouched ? $('mu-afmt').value : '';
+  if (!format || /^slsk:/.test(format) || (sc && /^best:/.test(format))) format = sc ? 'orig:best' : 'best:mp3';
+  // Says what you get: "MP3 (320 kbps) (Re-encoded)", "FLAC (Re-encoded)", "Original file".
+  const fixed = { 'best:mp3': 'MP3 (320 kbps) (Re-encoded)', 'best:flac': 'FLAC (Re-encoded)' }[format];
+  if (fixed) return fixed;
+  if (/^orig:/.test(format)) return 'Original file';
+  const opt = [...$('mu-afmt').options].find((o) => o.value === format);
+  const text = (opt ? opt.textContent : '').replace(/^(highest quality|best)\s*·\s*/i, '').replace(/\s*\(.*\)\s*$/, '').replace(/\s+if offered$/i, '').trim();
+  const kbps = muAfmtTouched && /^kbps:/.test($('mu-aqual') ? $('mu-aqual').value : '') ? ` (${$('mu-aqual').value.slice(5)} kbps)` : '';
+  return text ? `${text}${kbps}${/^convert:/.test(format) ? ' (Re-encoded)' : /^remux:/.test(format) ? ' (Remuxed)' : ''}` : '';
+}
 async function quickDownloadSong(t) {
   if (!t || !t.url) return;
   const sc = /soundcloud\.com/i.test(t.url);
   let format = muAfmtTouched ? $('mu-afmt').value : '';
-  if (!format || (sc && /^best:/.test(format))) format = sc ? 'orig:best' : 'best:flac';
-  let outDir = '';
-  try { outDir = localStorage.getItem('muDir') || ''; } catch {}
-  if (!outDir) outDir = (await window.api.musicFolder().catch(() => '')) || $('dl-out').value;
+  if (!format || /^slsk:/.test(format) || (sc && /^best:/.test(format))) format = sc ? 'orig:best' : 'best:mp3';
+  const outDir = await musicOutDir();
   if (!outDir) return;
   const name = [t.artist, t.title].filter(Boolean).join(' - ') || 'song';
   await start('download', { url: t.url, music: true, format, cover: $('mu-cover-on').checked, lyrics: $('mu-lyrics-on').checked, outDir },
     `Music · ${t.title || name}`);
   if (window.Player && window.Player.toast) window.Player.toast(`Downloading ${name}`);
 }
+// Right-click a song → Album → Download album: the whole album now, in the format used last (as a
+// song's one-click download), into the music folder (filed into its Artist\\Album folder).
+async function quickDownloadAlbum(url, name) {
+  if (!url) return;
+  const sc = /soundcloud\.com/i.test(url);
+  let format = muAfmtTouched ? $('mu-afmt').value : '';
+  if (!format || /^slsk:/.test(format) || (sc && /^best:/.test(format))) format = sc ? 'orig:best' : 'best:mp3';
+  const outDir = await musicOutDir();
+  if (!outDir) return;
+  await start('quick', { url, mode: 'music', options: { format }, outDir }, `Album · ${name || 'Album'}`);
+  if (window.Player && window.Player.toast) window.Player.toast(`Downloading ${name || 'the album'}`);
+}
+window.quickDownloadAlbum = quickDownloadAlbum;
 window.quickDownloadSong = quickDownloadSong;
+window.quickDownloadLabel = quickDownloadLabel;
 
 // ---------- Thumbnail download (hover icon on the card's thumbnail) ----------
 function closeThumbMenu() {
@@ -824,8 +892,9 @@ function cascadeAudio() {
   if (!videoNone && !gif && groups.length) groups.push({ value: NONE, label: 'None (video only)' });
   if (!groups.length) return disableSelects(['dl-afmt', ...ids], 'No audio');
   let auto = audioTouched ? undefined : (Formats.matchingAudioKey(p, vc.kind === 'original' ? videoValue : null) || undefined);
-  // Music from YouTube: start on "Highest quality" (FLAC).
-  if (!audioTouched && dlMode === 'music' && videoNone && groups.some((g) => (g.items || []).some((i) => i.value === 'best:flac'))) auto = 'best:flac';
+  // Music from YouTube: start on "Highest quality · MP3 320".
+  if (!audioTouched && dlMode === 'music' && videoNone && groups.some((g) => (g.items || []).some((i) => i.value === 'best:mp3'))) auto = 'best:mp3';
+  if (dlMode === 'music' && videoNone && window.SlskAuto) groups = slskGroups(groups);
   const value = fillSelect($('dl-afmt'), groups, auto);
   if (value === NONE) return disableSelects(ids, '—');
   const pool = Formats.audioPool(p, value, videoValue);
@@ -908,7 +977,9 @@ function updateSelection() {
     tech.bitrate = bo && !bo.keep ? (bo.ext === 'mp3' ? '320 kbps' : `Lossless${bo.bits ? ` · ${bo.bits}-bit` : ''}`) : lossless ? `Lossless · ${Number($('dl-abits').value) || 16}-bit`
       : audioConverting() ? (kbpsValue('dl-abr') ? `${kbpsValue('dl-abr')} kbps` : null) : Formats.formatKbps(a.kbps);
   } else if (!v && a && audioConverting()) {
-    const lossless = Formats.LOSSLESS.includes(Formats.parseChoice($('dl-afmt').value).ext);
+    const c = Formats.parseChoice($('dl-afmt').value);
+    const lossless = Formats.LOSSLESS.includes(c.ext);
+    const bo = c.kind === 'best' ? Formats.bestOutcome(a, c.ext) : null; // (was the branch above's: not defined here)
     tech.bitrate = bo && !bo.keep ? `Lossless${bo.bits ? ` · ${bo.bits}-bit` : ''}` : lossless ? `Lossless · ${Number($('dl-abits').value) || 16}-bit` : Formats.formatKbps(kbpsValue('dl-abr'));
   }
   dotLine($('dl-tech'), [tech.resolution, tech.fps, tech.bitrate]);
@@ -918,6 +989,13 @@ function updateSelection() {
     showSource($('dl-src'), a, null); // the line above already shows the result
   } else showSource($('dl-src'), a && audioConverting() ? a : null, convExt ? { ext: convExt, kbps: kbpsValue('dl-abr'), rate: kbpsValue('dl-asr') } : { kbps: kbpsValue('dl-abr'), rate: kbpsValue('dl-asr') });
   $('dl-go').disabled = !v && !a;
+  // Soulseek: what it has instead of what YouTube's stream makes.
+  if (!v && a && slskOn($('dl-afmt').value)) {
+    dotLine($('dl-tech'), slskKind($('dl-afmt').value) === 'mp3' ? ['MP3', '320 kbps', 'from Soulseek'] : ['FLAC', 'from Soulseek']);
+    $('dl-src').classList.add('hidden');
+    $('dl-asize').textContent = 'size varies';
+  }
+  songSlskLine();
 }
 
 // ---------- Source quality ----------
@@ -958,6 +1036,35 @@ function showSource(line, a, out) {
 
 // YouTube (Music): its Opus (WebM) stream is the best audio it has (48 kHz).
 const isYouTubeUrl = (u) => /(^|\.)(youtube\.com|youtu\.be)\//i.test(String(u || '').replace(/^https?:\/\//, ''));
+
+// Music: "Highest quality · FLAC" is "Soulseek · lossless FLAC" (src/slsk-auto.js): the best copy on
+// Soulseek, else that FLAC from YouTube Music. (Videos keep the YouTube one.)
+const slskOn = (value) => dlMode === 'music' && /^slsk:(flac|mp3)$/.test(value || '') && !!window.SlskAuto;
+const slskKind = (value) => (/mp3$/.test(value || '') ? 'mp3' : 'flac');
+// The Soulseek choices on top, to pick yourself; YouTube's "Highest quality" choices stay (music starts
+// on its MP3 320).
+const slskGroups = (groups) => [{ group: 'Soulseek', items: Formats.SLSK_ITEMS }, ...groups];
+// Albums only: a playlist isn't one folder anyone shares (it keeps YouTube Music's FLAC).
+const slskAlbum = () => !!muAlbum && /^album$/i.test(muAlbum.kind || (/playlist/i.test(muAlbum.webpageUrl || '') && !/OLAK5uy_/.test(muAlbum.webpageUrl || '') ? 'Playlist' : 'Album'));
+const slskAlbumOn = () => slskAlbum() && slskOn($('mu-afmt').value);
+const songTarget = () => dlInfo && { artist: dlInfo.artist || dlInfo.uploader || '', title: dlInfo.track || dlInfo.title || '', album: dlInfo.album || '', length: Number(dlInfo.duration) || null };
+const albumTarget = () => muAlbum && { artist: muAlbum.artist || '', album: muAlbum.title || '', title: muAlbum.title || '', tracks: (muAlbum.entries || []).length || null };
+// If Soulseek can't deliver: YouTube Music's original file (as "Best · Original file if offered": no
+// re-encoding), described like the source line: "Opus · 48 kHz · 133 kbps".
+const origOf = (list) => (list || []).find((f) => f.original) || (list || []).slice().sort((x, y) => (y.kbps || 0) - (x.kbps || 0))[0] || null;
+const origText = (a) => (a ? [a.original ? 'original file' : a.codec, a.asr ? khz(a.asr) : null, a.original ? null : Formats.formatKbps(a.kbps)].filter(Boolean).join(' · ') : '');
+function songSlskLine() {
+  const line = $('dl-slsk');
+  if (!line || !window.SlskAuto) return;
+  if (!dlInfo || !slskOn($('dl-afmt').value) || !$('dl-vfmt') || !(isNone('dl-vfmt') || !$('dl-vfmt').value)) { window.SlskAuto.hide(line); return; }
+  window.SlskAuto.show(line, 'songs', songTarget(), origText(origOf(dlFormats && dlFormats.audio)), slskKind($('dl-afmt').value));
+}
+function albumSlskLine() {
+  const line = $('mu-slsk');
+  if (!line || !window.SlskAuto) return;
+  if (!slskAlbumOn()) { window.SlskAuto.hide(line); return; }
+  window.SlskAuto.show(line, 'albums', albumTarget(), muSource ? `${origText(origOf(muSource))}, first track` : '', slskKind($('mu-afmt').value));
+}
 
 function renderOptions(info) {
   const p = info.formats;
@@ -1013,7 +1120,7 @@ let dlMode = 'video';
 const dlSaved = { video: null, music: null };
 const SEL_IDS = ['dl-vfmt', 'dl-vres', 'dl-vfps', 'dl-vbr', 'dl-afmt', 'dl-asr', 'dl-abr', 'dl-abits'];
 const MODE_TEXT = {
-  video: ['Video Downloader', 'Paste a link to a video.'],
+  video: ['Video Downloader', 'Paste a link to a video, or search YouTube.'],
   music: ['Music Downloader', 'Search YouTube Music, SoundCloud or Soulseek for songs, albums or playlists, or paste a link. Only the audio is saved, tagged with cover art and lyrics.'],
 };
 
@@ -1038,7 +1145,7 @@ function setDlMode(mode) {
 
   const saved = dlSaved[mode];
   $('dl-url').value = saved ? saved.url : mode === 'music' ? '' : URL_PREFIX;
-  $('dl-url').placeholder = mode === 'music' ? 'Search songs, albums, playlists… or paste a link' : 'https://';
+  $('dl-url').placeholder = mode === 'music' ? 'Search songs, albums, playlists… or paste a link' : 'Paste a link, or search YouTube';
   showMusicView(null);
   if (mode === 'music' && saved && saved.music && saved.music.view && saved.music.view !== 'card') {
     dlInfo = null;
@@ -1070,7 +1177,7 @@ document.querySelectorAll('.tab[data-mode]').forEach((tab) => tab.addEventListen
 const PLAY_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2.5v11L13 8z" fill="currentColor"/></svg>';
 // A song as the player wants it.
 const playItem = (r) => ({ url: r.url, title: r.title, artist: r.artist, artistLinks: r.artistLinks || [], album: r.album || null,
-  albumUrl: r.albumUrl || null, thumbnail: r.thumbnail || null, duration: r.duration || null });
+  albumUrl: r.albumUrl || null, thumbnail: r.thumbnail || null, duration: r.duration || null, ...(r.explicit ? { explicit: true } : {}) });
 // ▶ button (optionally showing a track number until hovered).
 // ---------- Playing your files from the Toolbox's lists (Recent, converter, compressor, stems) ----------
 // Through the player and its play bar. A list's ▶ plays that file and then the list's other files.
@@ -1088,6 +1195,8 @@ document.addEventListener('nabbit-now', (e) => { nowFile = e.detail || { path: n
 // getPaths() → the list's files (playable ones only are kept); i: this one. num: shown until hovered.
 function filePlayButton(getPaths, path, { num = null, label = null } = {}) {
   const b = playButton(async () => {
+    // (a video: the Video section plays it)
+    if (window.VideoPlayer && /\.(mp4|m4v|mkv|webm|mov|avi|wmv|flv|ts|m2ts|mts|mpg|mpeg|ogv|3gp|vob|divx|f4v|asf)$/i.test(path)) { window.VideoPlayer.open(path); return; }
     if (window.Player && samePath(window.Player.nowPath, path)) { document.getElementById('lp-play').click(); return; }
     const paths = getPaths().filter(canPlayFile);
     let i = paths.findIndex((p) => samePath(p, path));
@@ -1107,7 +1216,7 @@ function playButton(onPlay, label, num = null, warmUrl = null) {
   b.className = num != null ? 'play-btn play-num' : 'play-btn';
   b.title = label;
   b.setAttribute('aria-label', label);
-  b.innerHTML = (num != null ? `<span class="num">${String(num).padStart(2, '0')}</span>` : '') + PLAY_SVG;
+  b.innerHTML = (num != null ? `<span class="num">${String(num)}</span>` : '') + PLAY_SVG;
   b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); onPlay(); });
   b.addEventListener('keydown', (e) => e.stopPropagation());
   // Look the song up while the pointer rests on ▶, so it starts quicker.
@@ -1234,15 +1343,16 @@ async function drmFallback(seq, url, hint, why = 'drm') {
   // Title and artist from the search row, else from the link (soundcloud.com/<artist>/<track-name>).
   const slug = /soundcloud\.com\/([^/?#]+)\/([^/?#]+)/i.exec(url);
   const words = (x) => decodeURIComponent(x || '').replace(/[-_]+/g, ' ').trim();
-  const want = { kind: 'track', title: (hint && hint.title) || (slug && words(slug[2])), artist: (hint && hint.artist) || (slug && words(slug[1])), duration: hint && hint.duration };
-  dlState('loading', `${what}. Looking for it on YouTube Music…`);
+  const want = { kind: 'track', title: (hint && hint.title) || (slug && words(slug[2])), artist: (hint && hint.artist) || (slug && words(slug[1])), duration: hint && hint.duration, soundcloud: false };
+  dlState('loading', `${what}. Looking for it on YouTube Music, then YouTube and SoundCloud…`);
   const row = await window.api.musicFindYtm(want).catch(() => null);
   if (seq !== dlSearchSeq) return;
-  if (!row) return dlState('error', why === 'drm' ? "SoundCloud's copy is DRM-protected (SoundCloud Go+ only), and it isn't on YouTube Music." : `${what}, and it isn't on YouTube Music.`);
+  if (!row) return dlState('error', why === 'drm' ? "SoundCloud's copy is DRM-protected (SoundCloud Go+ only), and it isn't on YouTube Music or YouTube." : `${what}, and it isn't on YouTube Music or YouTube.`);
   await musicOpen(row.url, row, muFromResults);
-  // Say why this is a YouTube Music song (unless something else was opened meanwhile).
+  // Say why this is a YouTube Music song or someone's upload (unless something else was opened meanwhile).
   if (dlInfo && dlInfo.webpageUrl && !/soundcloud\.com/i.test(dlInfo.webpageUrl) && $('dl-state').classList.contains('hidden')) {
-    dlState('note', `${what}, so this is the same song from YouTube Music.`);
+    dlState('note', row.fan ? `${what}, and YouTube Music doesn't have it, so this is a fan upload from ${row.fan.from || 'YouTube'} (“${row.fan.title}”${row.fan.channel ? ` by ${row.fan.channel}` : ''}). Check it's the right version.`
+      : `${what}, so this is the same song from YouTube Music.`);
   }
 }
 
@@ -1293,6 +1403,19 @@ function renderResults(results) {
   muFromResults = false;
   showMusicView(results && results.length ? 'results' : null);
   markPlaying();
+  // The top two songs are looked up straight away (the likeliest to be played), so they start at once.
+  if (window.Player && window.Player.warm) (results || []).filter((x) => x.type === 'songs' && x.url).slice(0, 2).forEach((x) => window.Player.warm(x.url, x));
+}
+// Resting the pointer on any song row (not only its ▶) looks it up ahead, so a click starts it quicker.
+{
+  let warmT = 0, warmRow = null;
+  document.addEventListener('pointerover', (e) => {
+    const row = e.target && e.target.closest ? e.target.closest('[data-play-url]') : null;
+    if (row === warmRow) return;
+    warmRow = row;
+    clearTimeout(warmT);
+    if (row) warmT = setTimeout(() => window.Player && window.Player.warm && window.Player.warm(row.dataset.playUrl, window.SongItems ? window.SongItems.get(row) : null), 300);
+  });
 }
 
 // Artist names, each linking to their page (YouTube Music or SoundCloud) when the search gave one.
@@ -1545,20 +1668,20 @@ function buildArtistPage(a, page, o = {}) {
   const openI = o.openItem || ((t) => openFromArtist(t));
   page.innerHTML = '';
   if (o.top) page.append(o.top);
-  const where = a.provider === 'soundcloud' ? 'SoundCloud' : 'YouTube Music';
+  const where = a.provider === 'server' ? 'My server' : a.provider === 'soundcloud' ? 'SoundCloud' : 'YouTube Music';
   // Header: picture in brackets, name, followers, bio, link out
   const desc = a.description ? el('p', { className: 'ap-desc', textContent: a.description, title: 'Click to show more or less' }) : null;
   if (desc) desc.onclick = () => desc.classList.toggle('open');
-  const out = el('button', { type: 'button', className: 'ghost ap-out', textContent: `Open on ${where} ↗` });
-  out.onclick = () => window.api.openExternal(a.url);
+  const out = a.provider === 'server' ? null : el('button', { type: 'button', className: 'ghost ap-out', textContent: `Open on ${where} ↗` });
+  if (out) out.onclick = () => window.api.openExternal(a.url);
   page.append(el('header', { className: 'ap-head' },
     a.thumbnail ? el('div', { className: 'ap-pic' }, el('img', { src: a.thumbnail, alt: '' })) : null,
     el('div', { className: 'ap-meta' },
       el('div', { className: 'album-kind', textContent: `Artist · ${where}` }),
-      el('h2', { className: 'ap-name', textContent: a.name || 'Artist' }),
+      (() => { const n = el('h2', { className: 'ap-name', textContent: a.name || 'Artist' }); if (window.AiTags) window.AiTags.markArtist(n, a.name); return n; })(),
       a.subs ? el('div', { className: 'meta-line', textContent: a.subs }) : null,
       desc,
-      o.extra ? el('div', { className: 'ap-btns' }, out, ...o.extra) : out)));
+      o.extra && o.extra.length ? el('div', { className: 'ap-btns' }, out, ...o.extra) : out)));
   // Sections: songs as rows, the rest as tiles (first 10, then "+ N more")
   for (const sec of a.sections || []) {
     const box = el('section', { className: 'ap-sec' });
@@ -1644,6 +1767,7 @@ function renderAlbum(album, keep = null) {
       title, Object.assign(document.createElement('span'), { className: 'd', textContent: clock(t.duration) }));
     if (t.url) {
       li.dataset.playUrl = t.url;
+      if (window.SongItems) window.SongItems.set(li, { ...t, artist: t.artist || album.artist });
       li.append(playButton(() => playAlbum(t.index), `Play ${t.title}`, null, t.url));
     }
     li.append(label);
@@ -1654,8 +1778,9 @@ function renderAlbum(album, keep = null) {
   // yourself: that for YouTube Music, the artist's original file (if offered) for SoundCloud.
   const yt = isYouTubeUrl(album.webpageUrl);
   const prev = $('mu-afmt').value;
-  fillSelect($('mu-afmt'), yt ? ALBUM_FORMATS : ALBUM_FORMATS.filter((g) => g.group !== 'Best'), prev || undefined);
-  if (!keep && (!muAfmtTouched || ($('mu-afmt').value !== prev))) $('mu-afmt').value = yt ? 'best:flac' : 'orig:best';
+  const ss = slskAlbum() && !!window.SlskAuto;
+  { const groups = yt ? ALBUM_FORMATS : ALBUM_FORMATS.filter((g) => g.group !== 'Best'); fillSelect($('mu-afmt'), ss ? slskGroups(groups) : groups, prev || undefined); }
+  if (!keep && (!muAfmtTouched || ($('mu-afmt').value !== prev))) $('mu-afmt').value = yt ? 'best:mp3' : 'orig:best';
   $('mu-afmt').disabled = false;
   albumQuality();
   updateAlbumSelection();
@@ -1708,7 +1833,9 @@ function albumQuality() {
   } else {
     disableSelects(['mu-aqual'], 'Best available');
   }
+  if (slskAlbumOn()) { disableSelects(['mu-asr'], 'Best copy'); disableSelects(['mu-aqual'], 'Best copy'); }
   updateAlbumSelection();
+  albumSlskLine();
 }
 let muAfmtTouched = false;
 $('mu-afmt').addEventListener('change', () => { muAfmtTouched = true; albumQuality(); });
@@ -1726,6 +1853,7 @@ async function loadAlbumSource(album) {
   if (muAlbum !== album || !audio || !audio.length) return;
   muSource = audio;
   albumSourceLine();
+  albumSlskLine();
 }
 // The stream the album format starts from.
 function albumSource(choice) {
@@ -1735,11 +1863,12 @@ function albumSource(choice) {
   if (kind === 'best') return Formats.bestSource({ audio: list });
   if (choice === 'orig:m4a' || choice === 'remux:aac') return best((f) => f.codec === 'AAC') || best(() => true);
   if (choice === 'orig:opus' || choice === 'remux:ogg') return best((f) => /Opus|Vorbis/.test(f.codec)) || best(() => true);
-  if (kind === 'orig' || kind === 'convert') return list.find((f) => f.original) || best(() => true);
+  if (kind === 'orig' || kind === 'convert' || kind === 'slsk') return list.find((f) => f.original) || best(() => true);
   return best(() => true);
 }
 function albumSourceLine() {
   if (!muSource) return;
+  if (slskAlbumOn()) { $('mu-src').classList.add('hidden'); return; }
   const choice = $('mu-afmt').value;
   const [kind, ext] = choice.split(':');
   const q = $('mu-aqual').value;
@@ -1772,12 +1901,14 @@ function updateAlbumSelection() {
 async function downloadAlbum() {
   const items = selectedTracks();
   if (!items.length) return;
-  // Ask where to save (starts in the folder used last time).
-  const outDir = await pickMusicFolder(($('mu-kind').textContent || 'Album').toLowerCase());
+  const outDir = await musicOutDir();
   if (!outDir) return;
   const q = $('mu-aqual').value;
   const folderName = [muAlbum.artist, muAlbum.title].filter(Boolean).join(' - ');
-  start('album', {
+  const album = muAlbum;
+  const titleOf = new Map((album.entries || []).map((e) => [e.index, e.title]));
+  const opts = {
+    titles: items.map((n) => titleOf.get(n) || ''),
     url: muAlbum.webpageUrl || $('dl-url').value.trim(),
     items,
     // Rebuilt from YouTube Music songs (a DRM service's playlist): each ticked song's own link.
@@ -1789,10 +1920,27 @@ async function downloadAlbum() {
     sampleRate: /^\d+$/.test($('mu-asr').value) ? Number($('mu-asr').value) : null,
     package: $('mu-pack').value,
     folderName,
+    // A playlist (not an album): its songs filed by artist and album, and listed in Playlists\\<name>.m3u8.
+    playlist: muAlbum.isAlbum === false ? (muAlbum.title || 'Playlist') : undefined,
     cover: $('mu-cover-on').checked,
     lyrics: $('mu-lyrics-on').checked,
     outDir,
-  }, `${$('mu-kind').textContent} · ${muAlbum.title} (${items.length} track${items.length > 1 ? 's' : ''})`);
+  };
+  const title = `${$('mu-kind').textContent} · ${album.title} (${items.length} track${items.length > 1 ? 's' : ''})`;
+  // Soulseek · lossless FLAC: the album from Soulseek (signing in first); YouTube Music for what it can't send.
+  if (slskAlbumOn()) {
+    const target = albumTarget();
+    const orig = { ...opts, format: 'orig:best', audioKbps: null, sampleBits: null, sampleRate: null };
+    if (!(await window.SlskAuto.ensureSignedIn())) {
+      if (window.Player && window.Player.toast) window.Player.toast('Not signed in to Soulseek: getting the original file from YouTube Music');
+      return start('album', orig, title);
+    }
+    const kind = slskKind($('mu-afmt').value);
+    return start('slsk-auto', { mode: 'albums', target, items, kind, quality: window.SlskAuto.choice('albums', target, kind),
+      meta: { album: album.title || '', artist: album.artist || '', year: album.year || '', cover: album.thumbnail || '', tracks: (album.entries || []).map((e) => e.title) },
+      fallback: { tool: 'album', opts: orig } }, `${title} · Soulseek${kind === 'mp3' ? ' MP3' : ''}`);
+  }
+  start('album', opts, title);
 }
 
 // ----- Save / restore the music views when switching tabs -----
@@ -1885,7 +2033,9 @@ try { applyAccent(localStorage.getItem('nabbit.accent')); } catch { /* default *
     b.addEventListener('click', () => { applyAccent(c); saveSetting({ accent: c === ACCENT_DEFAULT ? '' : c }); });
     box.append(b);
   }
-  $('st-accent').addEventListener('input', (e) => applyAccent(e.target.value)); // live while picking
+  // Live while picking, once a frame at most (every app colour changes with it; doing that for each of
+  // the many changes a drag sends made the picker lag).
+  { let v = null, f = 0; $('st-accent').addEventListener('input', (e) => { v = e.target.value; if (!f) f = requestAnimationFrame(() => { f = 0; applyAccent(v); }); }); }
   $('st-accent').addEventListener('change', (e) => saveSetting({ accent: e.target.value.toLowerCase() === ACCENT_DEFAULT ? '' : e.target.value }));
   $('st-accent-reset').addEventListener('click', () => { applyAccent(ACCENT_DEFAULT); saveSetting({ accent: '' }); });
 }
@@ -1907,13 +2057,31 @@ function showSettings(st) {
   $('tb-ctrl').classList.toggle('hidden', !st.glassWindow);
   $('st-ytm').checked = st.ytmCompare !== false;
   $('st-shell').checked = st.shellMenu;
-  $('st-dir').value = st.downloadDir;
   renderWhere(st);
   renderDiscord(st);
+  renderObs(st);
+  renderOverlay(st);
   $('st-hw').value = st.hwAccel;
+  $('st-conv-n').value = String(st.convertAtOnce || 0);
+  $('st-conv-n').options[0].textContent = `Automatic (${st.convertAuto || 1})`;
+  $('st-conv-clip').checked = !!st.convertClipboard;
+  $('st-mlayout').checked = st.musicLayout !== 'flat';
+  $('st-conv-win').checked = st.convertWindow !== false;
+  $('st-cd-look').checked = st.cdLookup !== false;
   $('st-sq').value = st.streamQuality || 'normal';
+  $('st-ahead').value = String(st.aheadSongs ?? 2);
+  $('st-bglimit').value = String(st.bgLimitKB ?? 1000);
+  $('st-ytcookies').checked = st.ytBotCookies === true;
   $('st-pd').checked = st.playDownload !== false;
   $('st-albumtracks').checked = st.preferAlbumTracks !== false;
+  $('st-dl-one').checked = st.downloadOneAtATime !== false;
+  $('st-preferlocal').checked = st.preferLocal !== false;
+  if (window.GamePlaylists) window.GamePlaylists.refresh();
+  if ($('st-minimin')) { $('st-minimin').checked = !!st.miniOnMinimize; $('st-songpop').checked = st.songPopup !== false; }
+  $('st-rg').value = st.replayGain || 'off';
+  $('st-rgpre').value = String(st.rgPreamp || 0);
+  $('st-rgclip').checked = st.rgClip !== false;
+  $('st-rgpre').disabled = $('st-rgclip').disabled = (st.replayGain || 'off') === 'off';
   $('st-scache').value = String(st.streamCacheMB ?? 1024);
   $('cv-hw').value = st.hwAccel;
   document.querySelectorAll('#st-theme .seg').forEach((b) => {
@@ -1926,9 +2094,29 @@ function showSettings(st) {
     ? `${n} browser${n > 1 ? 's' : ''} connected: ${st.extClients.map((c) => c.name || 'Browser').join(', ')}.`
     : 'No browsers connected. Install the Nabbit extension and click Connect in its popup.';
   $('st-ext-forget').disabled = !n;
+  paintExtUpdate();
   if (window.AddonPromo) window.AddonPromo.update(st.extClients);
   $('app-version').textContent = `v${st.version}`;
 }
+// The browser extension out of date: which one, and Update (Firefox Add-ons' newest, opened in your
+// browser: Firefox asks to update it). Also said once a while after Nabbit starts.
+async function paintExtUpdate() {
+  let info = null;
+  try { info = await window.api.extUpdateInfo(); } catch { info = null; }
+  const old = info ? info.clients.filter((c) => c.old) : [];
+  $('st-ext-upd').classList.toggle('hidden', !old.length);
+  if (!old.length) return false;
+  const have = [...new Set(old.map((c) => c.ext || 'an older version'))].join(', ');
+  $('st-ext-upd-t').textContent = `Extension update${info.latest ? ` ${info.latest}` : ''} available (connected: ${have}).`;
+  return true;
+}
+$('st-ext-upd-go').onclick = () => { window.api.extUpdateOpen(); $('st-ext-upd-t').textContent = 'Opened in your browser: click Add / Update in Firefox.'; };
+setTimeout(async () => {
+  try {
+    const info = await window.api.extUpdateInfo();
+    if (info.clients.some((c) => c.old) && window.Player && window.Player.toast) window.Player.toast('The Nabbit browser extension has an update: Settings → Browser extension → Update');
+  } catch { /* not now */ }
+}, 90000);
 async function saveSetting(patch, box) {
   if (box) box.disabled = true;
   try { showSettings(await window.api.settingsSet(patch)); } finally {
@@ -1950,7 +2138,9 @@ $('tb-min').onclick = () => window.api.winControl('min');
 $('tb-max').onclick = () => window.api.winControl('max').then(showFilled);
 $('tb-close').onclick = () => window.api.winControl('close');
 document.querySelector('.titlebar').addEventListener('dblclick', (e) => {
-  if (document.documentElement.classList.contains('glass') && !e.target.closest('button')) window.api.winControl('max').then(showFilled);
+  // (Not on the search bar, its results, or anything else you can click or type in.)
+  if (e.target.closest('button, input, textarea, select, a, .gs, .gs-panel, [role="menu"], [role="listbox"]')) return;
+  if (document.documentElement.classList.contains('glass')) window.api.winControl('max').then(showFilled);
 });
 window.api.onWinState(showFilled);
 // Maximized / full screen: solid (main.js turns the blur off there and back on after).
@@ -1959,9 +2149,48 @@ $('st-blur').onchange = (e) => saveSetting({ windowBlur: e.target.checked }, e.t
 $('st-ytm').onchange = (e) => { saveSetting({ ytmCompare: e.target.checked }, e.target); if (!e.target.checked) hideBetter(); };
 $('st-shell').onchange = (e) => saveSetting({ shellMenu: e.target.checked }, e.target);
 $('st-hw').onchange = (e) => saveSetting({ hwAccel: e.target.value });
+$('st-conv-n').onchange = (e) => saveSetting({ convertAtOnce: Number(e.target.value) });
+$('st-conv-clip').onchange = (e) => saveSetting({ convertClipboard: e.target.checked }, e.target);
+$('st-mlayout').onchange = (e) => saveSetting({ musicLayout: e.target.checked ? 'artist' : 'flat' }, e.target);
+$('st-conv-win').onchange = (e) => saveSetting({ convertWindow: e.target.checked }, e.target);
+$('st-cd-look').onchange = (e) => saveSetting({ cdLookup: e.target.checked }, e.target);
+// Settings → Converter → ImageMagick: what's there, fetching it, taking it away.
+let magickTick = null;
+async function magickPaint() {
+  const st = await window.api.magickStatus().catch(() => null);
+  if (!st) return;
+  const busy = st.phase && st.phase !== 'idle';
+  $('st-magick').textContent = st.unsupported ? 'ImageMagick is fetched on Windows only.'
+    : busy ? (st.phase === 'downloading' ? `Downloading ImageMagick ${st.tag || ''} · ${st.percent}%` : st.phase === 'unpacking' ? 'Unpacking…' : 'Checking for the newest version…')
+    : st.installed ? `ImageMagick ${st.installed} is ready.${st.error ? ` (Last check: ${st.error})` : ''}`
+    : st.error ? `Not fetched: ${st.error}` : 'Not fetched yet. It comes the first time you convert a picture.';
+  $('st-magick-get').textContent = st.installed ? 'Check for a newer one' : 'Get it now';
+  $('st-magick-get').disabled = !!busy || !!st.unsupported;
+  $('st-magick-rm').classList.toggle('hidden', !st.installed || !!busy);
+  clearTimeout(magickTick);
+  if (busy) magickTick = setTimeout(magickPaint, 500);
+}
+$('st-magick-get').onclick = () => { window.api.magickGet().catch(() => {}).finally(magickPaint); setTimeout(magickPaint, 300); };
+$('st-magick-rm').onclick = async () => {
+  if (!confirm('Remove ImageMagick? It comes back the next time you convert a picture.')) return;
+  try { await window.api.magickRemove(); } catch (e) { alert(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
+  magickPaint();
+};
+magickPaint();
 $('st-sq').onchange = (e) => saveSetting({ streamQuality: e.target.value });
+$('st-ahead').onchange = (e) => saveSetting({ aheadSongs: Number(e.target.value) });
+$('st-bglimit').onchange = (e) => saveSetting({ bgLimitKB: Number(e.target.value) });
+$('st-ytcookies').onchange = (e) => saveSetting({ ytBotCookies: e.target.checked });
 $('st-pd').onchange = (e) => saveSetting({ playDownload: e.target.checked });
 $('st-albumtracks').onchange = (e) => saveSetting({ preferAlbumTracks: e.target.checked }, e.target);
+$('st-dl-one').onchange = (e) => saveSetting({ downloadOneAtATime: e.target.checked }, e.target);
+$('st-preferlocal').onchange = (e) => saveSetting({ preferLocal: e.target.checked }, e.target);
+if ($('st-minimin')) $('st-minimin').onchange = (e) => saveSetting({ miniOnMinimize: e.target.checked }, e.target);
+if ($('st-songpop')) $('st-songpop').onchange = (e) => saveSetting({ songPopup: e.target.checked }, e.target);
+if ($('st-mini-open')) $('st-mini-open').onclick = () => window.api.miniOpen(true);
+$('st-rg').onchange = (e) => saveSetting({ replayGain: e.target.value }, e.target);
+$('st-rgpre').onchange = (e) => saveSetting({ rgPreamp: Number(e.target.value) }, e.target);
+$('st-rgclip').onchange = (e) => saveSetting({ rgClip: e.target.checked }, e.target);
 $('st-scache').onchange = async (e) => { await saveSetting({ streamCacheMB: Number(e.target.value) }); cacheInfo(); };
 async function cacheInfo() {
   const i = await window.api.streamCacheInfo();
@@ -1973,21 +2202,37 @@ document.querySelectorAll('#st-theme .seg').forEach((b) => b.addEventListener('c
   if (!b.classList.contains('active') && window.nabbitGlitch) window.nabbitGlitch();
   saveSetting({ theme: b.dataset.theme });
 }));
-// Settings → Where results go: Nabbit's folders (Music, Videos, Documents → Nabbit) or next to the original.
+// Settings → Where results go (downloads too): Nabbit's folders (Music, Videos, Documents → Nabbit),
+// one Nabbit folder you choose (Nabbit → Music, Videos, Misc), or next to the original.
+let whereKey = '', whereDl = '';
 async function renderWhere(st) {
-  const layout = st.saveLayout === 'beside' ? 'beside' : 'nabbit';
+  const layout = ['nabbit', 'folder', 'beside'].includes(st.saveLayout) ? st.saveLayout : 'nabbit';
+  const root = st.saveRoot || '';
   window.nabbitSaveLayout = layout;
+  window.nabbitSaveRoot = layout === 'folder' ? root : '';
   if (window.StemsUI && window.StemsUI.refreshDest) window.StemsUI.refreshDest();
   for (const b of document.querySelectorAll('#st-layout .seg')) { const on = b.dataset.layout === layout; b.classList.toggle('active', on); b.setAttribute('aria-checked', String(on)); }
   $('st-where').classList.toggle('beside', layout === 'beside');
+  $('st-root-row').classList.toggle('hidden', layout !== 'folder');
+  $('st-root').value = root ? `${root.replace(/[\\/]+$/, '')}\\Nabbit` : '';
   $('st-layout-hint').textContent = layout === 'nabbit'
-    ? 'Songs go in Music → Nabbit, videos in Videos → Nabbit, everything else in Documents → Nabbit → Misc, each in a folder for what made it. Click one to open it.'
-    : 'Converted, trimmed, compressed and mastered files, stems and frames are saved next to the file they came from. Downloads still go to the folder below.';
+    ? 'Songs go in Music → Nabbit, videos in Videos → Nabbit, everything else in Documents → Nabbit → Misc, each in a folder for what made it. Downloaded songs are in Local Files. Click one to open it.'
+    : layout === 'folder'
+      ? (root ? 'Everything goes in one Nabbit folder: Music, Videos and Misc inside, each with a folder for what made it. Its Music folder is in Local Files, so downloads build your library. Click one to open it.'
+        : 'Choose where your Nabbit folder goes. Until then, results go to Nabbit folders.')
+      : 'Converted, trimmed, compressed and mastered files, stems and frames are saved next to the file they came from, with no folder. Downloads have no original, so they still go to Nabbit folders.';
+  // Downloads follow too: the Downloader's folder moves when this changes.
+  const dlKey = `${layout}|${root}`;
+  if (whereDl && whereDl !== dlKey && st.downloadDir) $('dl-out').value = st.downloadDir;
+  whereDl = dlKey;
+  const key = `${layout === 'folder' ? root : ''}`;
   const box = $('st-folders');
-  if (box.childElementCount) return;
+  if (box.childElementCount && key === whereKey) return;
+  whereKey = key;
   let list = [];
   try { list = await window.api.nabbitFolders(); } catch { /* none */ }
-  for (const group of ['Music', 'Videos', 'Documents']) {
+  box.textContent = '';
+  for (const group of [...new Set(list.map((x) => x.group))]) {
     const g = document.createElement('span'); g.className = 'g'; g.textContent = group;
     const l = document.createElement('span'); l.className = 'l';
     for (const f of list.filter((x) => x.group === group)) {
@@ -1998,7 +2243,63 @@ async function renderWhere(st) {
     box.append(g, l);
   }
 }
-document.querySelectorAll('#st-layout .seg').forEach((b) => b.addEventListener('click', () => saveSetting({ saveLayout: b.dataset.layout })));
+document.querySelectorAll('#st-layout .seg').forEach((b) => b.addEventListener('click', async () => {
+  // One Nabbit folder, none chosen yet: choose it now.
+  if (b.dataset.layout === 'folder' && !settings.saveRoot) { await pickSaveRoot(); return; }
+  saveSetting({ saveLayout: b.dataset.layout });
+}));
+async function pickSaveRoot() {
+  const v = await window.api.saveRootPick().catch(() => null);
+  if (!v) return;
+  showSettings(v);
+}
+$('st-root-pick').onclick = pickSaveRoot;
+$('st-root').onclick = pickSaveRoot;
+// Settings → In-game overlay (main.js: overlayRegister): on or off, and its shortcut (click the box, press the keys).
+function renderOverlay(st) {
+  $('ov-on').checked = !!st.overlayOn;
+  $('ov-row').classList.toggle('hidden', !st.overlayOn);
+  if (document.activeElement !== $('ov-key')) $('ov-key').value = st.overlayKey || 'Alt+Shift+N';
+  $('ov-status').textContent = !st.overlayOn ? '' : st.overlayError || `Press ${st.overlayKey} in a game to bring it up.`;
+}
+$('ov-on').addEventListener('change', (e) => saveSetting({ overlayOn: e.target.checked }, e.target));
+$('ov-reset').onclick = () => saveSetting({ overlayKey: 'Alt+Shift+N' });
+$('ov-key').addEventListener('focus', () => { $('ov-key').value = 'Press the keys…'; });
+$('ov-key').addEventListener('blur', () => window.api.settingsGet().then(renderOverlay).catch(() => {}));
+$('ov-key').addEventListener('keydown', (e) => {
+  e.preventDefault();
+  if (e.key === 'Escape') { $('ov-key').blur(); return; }
+  const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super'].filter(Boolean);
+  const k = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : /^F\d{1,2}$/.test(e.code) ? e.code : { Space: 'Space', Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' }[e.code];
+  if (!k) { $('ov-key').value = [...mods, '…'].join('+'); return; }
+  if (!mods.length && !/^F\d/.test(k)) { $('ov-key').value = 'Add Ctrl, Alt or Shift'; return; }
+  $('ov-key').value = [...mods, k].join('+');
+  saveSetting({ overlayKey: $('ov-key').value });
+  $('ov-key').blur();
+});
+// Settings → Stream widget (main.js: obsStart; stream-widget.html): its address, with your choices in it.
+function obsUrl(st) {
+  const q = new URLSearchParams();
+  if (!$('obs-song').checked) q.set('song', '0');
+  if (!$('obs-pet').checked) q.set('pet', '0');
+  if ($('obs-size').value !== '5') q.set('size', $('obs-size').value);
+  return `http://127.0.0.1:${st.obsPort}/widget${q.toString() ? `?${q}` : ''}`;
+}
+let obsSt = null;
+function renderObs(st) {
+  obsSt = st;
+  $('obs-on').checked = !!st.obsWidget;
+  $('obs-row').classList.toggle('hidden', !st.obsWidget);
+  $('obs-opts').classList.toggle('hidden', !st.obsWidget);
+  if (document.activeElement !== $('obs-port')) $('obs-port').value = st.obsPort;
+  $('obs-url').value = obsUrl(st);
+  $('obs-status').textContent = !st.obsWidget ? '' : st.obsError ? st.obsError : st.obsRunning ? 'In OBS: Sources → + → Browser, paste the address, width 600 and height 300 (or as you like). Leave the background see-through.' : 'Starting…';
+}
+$('obs-on').addEventListener('change', (e) => saveSetting({ obsWidget: e.target.checked }, e.target));
+$('obs-port').addEventListener('change', (e) => saveSetting({ obsPort: Number(e.target.value) }, e.target));
+for (const id of ['obs-song', 'obs-pet', 'obs-size']) $(id).addEventListener('change', () => { if (obsSt) $('obs-url').value = obsUrl(obsSt); });
+$('obs-copy').onclick = () => { navigator.clipboard.writeText($('obs-url').value).then(() => { $('obs-copy').textContent = 'Copied'; setTimeout(() => { $('obs-copy').textContent = 'Copy'; }, 1500); }).catch(() => {}); };
+$('obs-open').onclick = () => window.api.openExternal($('obs-url').value);
 // Settings → Discord (main.js, discord-rpc.js).
 function renderDiscord(st) {
   const seg = (id, v) => { for (const b of document.querySelectorAll(`#${id} .seg`)) { const on = b.dataset.v === v; b.classList.toggle('active', on); b.setAttribute('aria-checked', String(on)); } };
@@ -2033,16 +2334,6 @@ $('dc-app').addEventListener('change', (e) => {
   e.target.setCustomValidity('');
   saveSetting({ discordAppId: v });
 });
-$('st-dir-pick').onclick = async () => {
-  const p = await window.api.pickFolder();
-  if (!p) return;
-  await saveSetting({ downloadDir: p });
-  $('dl-out').value = settings.downloadDir;
-};
-$('st-dir-reset').onclick = async () => {
-  await saveSetting({ downloadDir: '' });
-  $('dl-out').value = settings.downloadDir;
-};
 $('st-ext-forget').onclick = async () => {
   await window.api.extForget();
   showSettings(await window.api.settingsGet());
@@ -2288,8 +2579,9 @@ document.querySelectorAll('#mu-provider .seg').forEach((b) => b.addEventListener
 function slskChips() {
   const on = muProvider === 'soulseek';
   document.querySelectorAll('#mu-types .chip[data-type]').forEach((c) => c.classList.toggle('hidden', on && !['songs', 'albums'].includes(c.dataset.type)));
-  $('slsk-batch-btn').classList.toggle('hidden', !on);
-  if (!on && typeof slskBatchShow === 'function') slskBatchShow(false);
+  // Batch works with every source (Soulseek, or each song from YouTube Music): just its wording changes.
+  $('slsk-batch-btn').classList.remove('hidden');
+  try { sbPaintSource(); } catch { /* (at start: the batch panel isn't set up yet) */ }
   if (on && !['songs', 'albums'].includes(muType)) document.querySelector('#mu-types .chip[data-type="albums"]').click();
 }
 slskChips();
@@ -2404,6 +2696,13 @@ async function slskInput(text) {
 }
 
 let sbItems = [];
+// The batch panel's wording for the source chosen (Soulseek, or YouTube Music / SoundCloud).
+function sbPaintSource() {
+  const box = $('slsk-batch');
+  if (!box) return;
+  box.setAttribute('aria-label', muProvider === 'soulseek' ? 'Soulseek batch' : 'Batch');
+  if (sbItems && sbItems.length && !$('sb-go').disabled) slskBatchPreview({ items: sbItems, errors: [] });
+}
 function slskBatchShow(on) {
   $('slsk-batch').classList.toggle('hidden', !on);
   $('slsk-batch-btn').classList.toggle('active', on);
@@ -2472,14 +2771,29 @@ function slskBatchPreview(r) {
   if (sbItems.length > 500) box.append(Object.assign(document.createElement('p'), { className: 'hint small', textContent: `…and ${sbItems.length - 500} more.` }));
   for (const e of r.errors || []) box.append(Object.assign(document.createElement('p'), { className: 'sb-err', textContent: `✕ ${e.input.slice(0, 120)}: ${e.message}` }));
   box.classList.toggle('hidden', !sbItems.length && !(r.errors || []).length);
-  $('sb-count').textContent = sbItems.length ? `${sbItems.length} to find · roughly ${Math.max(1, Math.round((sbItems.length * 10) / 60))} min of searching (Soulseek limits searches)` : 'Nothing to find.';
+  // Searches: songs from the same album share one (main.js grabs the album), the rest one each; about
+  // 9 s a search (Soulseek limits how often). Songs already in Local Files are skipped there, so it may be less.
+  const nm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const albums = new Map();
+  let searches = 0;
+  for (const it of sbItems) {
+    const t = it.target || {};
+    if (it.mode === 'songs' && t.album && t.artist) { const k = `${nm(t.artist.split(/,|&/)[0])}|${nm(t.album)}`; albums.set(k, (albums.get(k) || 0) + 1); } else searches++;
+  }
+  for (const c of albums.values()) searches += c >= 2 ? 1 : c;
+  const mins = Math.max(1, Math.round((searches * 9) / 60));
+  if (muProvider !== 'soulseek') {
+    const n = sbItems.filter((it) => it.mode !== 'link').length;
+    $('sb-count').textContent = sbItems.length ? `${n.toLocaleString()} to find on YouTube Music (YouTube and SoundCloud for any it doesn't have) · songs you already have are skipped` : 'Nothing to find.';
+  } else $('sb-count').textContent = sbItems.length ? `${sbItems.length.toLocaleString()} to find · about ${searches.toLocaleString()} searches (songs from one album share one) · roughly ${mins >= 90 ? `${Math.round(mins / 60)} h` : `${mins} min`} of searching (Soulseek limits searches)` : 'Nothing to find.';
   $('sb-go').textContent = `Find & download all (${sbItems.length})`;
   $('sb-go').disabled = !sbItems.length;
   $('sb-go-row').classList.remove('hidden');
 }
 $('sb-go').onclick = () => {
   if (!sbItems.length) return;
-  start('slsk-batch', { items: sbItems }, `Soulseek batch · ${sbItems.length} item${sbItems.length === 1 ? '' : 's'}`);
+  const viaSlsk = muProvider === 'soulseek';
+  start('slsk-batch', { items: sbItems, source: viaSlsk ? 'slsk' : 'ytm' }, `${viaSlsk ? 'Soulseek batch' : 'Batch'} · ${sbItems.length} item${sbItems.length === 1 ? '' : 's'}`);
   $('sb-go').disabled = true;
   $('sb-count').textContent = 'Started: follow it in Jobs.';
 };
@@ -2648,8 +2962,10 @@ async function slskPlaySong(g, btn) {
 // A note above the song / album when it came from a DRM service's link.
 function drmNote(v) {
   const what = v.kind === 'track' ? 'song' : v.kind === 'album' ? 'album' : 'playlist';
-  const part = v.total ? ` Found ${v.found} of ${v.total} songs.` : '';
-  dlState('note', `${v.from} uses DRM, which Nabbit doesn't get around. This is the same ${what} from YouTube Music.${part}`);
+  const part = (v.total ? ` Found ${v.found} of ${v.total} songs.` : '')
+    + (v.limited ? ` ${v.from}'s public page shows 100 songs at most: sign in to ${v.from} in Player mode (its tab) for the whole list.` : '');
+  dlState('note', v.fan ? `${v.from} uses DRM, which Nabbit doesn't get around, and YouTube Music doesn't have this ${what}: this is a fan upload from ${v.fan.from || 'YouTube'} (“${v.fan.title}”${v.fan.channel ? ` by ${v.fan.channel}` : ''}). Check it's the right version.`
+    : `${v.from} uses DRM, which Nabbit doesn't get around. This is the same ${what} from YouTube Music${v.total ? ' (or YouTube, for songs it doesn’t have)' : ''}.${part}`);
 }
 
 // Scrolling on any slider moves it a step (Shift: 5 steps), like dragging it. Sliders that handle the

@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nabbit · Media toolbox for Windows · Coming soon</title>
-<meta name="description" content="Nabbit: download, convert, trim and compress your media, play your music, all from one window. Coming soon for Windows 10 and 11.">
-<meta property="og:title" content="Nabbit · coming soon">
-<meta property="og:description" content="A media toolbox for Windows: download, convert, trim, compress and play. Try the interface in your browser.">
+<title>Nabbit · Download, convert, edit and play your media on Windows</title>
+<meta name="description" content="A free, open-source media toolbox, music player and video player for Windows 10 and 11, all in one window.">
+<meta property="og:title" content="Nabbit">
+<meta property="og:description" content="Download, convert, edit and play your media, all from one window. Free for Windows 10 and 11.">
 <meta property="og:image" content="site/nabbit-card.png">
 <meta name="theme-color" content="#0c0c0c">
 <link rel="icon" href="site/icon.png">
@@ -40,7 +40,6 @@ a { color: inherit; }
 .hero { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 40px; align-items: center; padding: 72px 0 56px; }
 .kicker { font-size: 11px; letter-spacing: .2em; color: var(--muted); text-transform: uppercase; display: flex; gap: 10px; align-items: center; }
 .kicker::before { content: '■'; }
-.soon { display: inline-block; margin-top: 18px; padding: 5px 12px; background: var(--red); color: #fff; font-size: 11px; letter-spacing: .22em; text-transform: uppercase; }
 h1 { margin: 14px 0 0; font: 400 clamp(44px, 8vw, 96px)/1 var(--display); letter-spacing: .02em; text-transform: uppercase; }
 .lead { margin: 18px 0 0; max-width: 520px; font-size: 15px; color: var(--muted); }
 .lead strong { color: var(--text); font-weight: 400; }
@@ -49,8 +48,9 @@ h1 { margin: 14px 0 0; font: 400 clamp(44px, 8vw, 96px)/1 var(--display); letter
   font-size: 12px; letter-spacing: .16em; text-transform: uppercase; transition: background .2s, color .2s, border-color .2s; }
 .btn.primary { background: var(--text); color: var(--bg); }
 .btn:hover, .btn:focus-visible { background: var(--red); border-color: var(--red); color: #fff; outline: none; }
-.btn svg { width: 18px; height: 18px; flex: none; }
-.note { margin-top: 14px; font-size: 11.5px; color: var(--muted); }
+.btn.primary:hover, .btn.primary:focus-visible { color: #fff; }
+.note { max-width: 560px; margin: 14px 0 0; font-size: 11.5px; color: var(--muted); }
+.note b { color: var(--text); font-weight: 400; }
 
 .stage { position: relative; aspect-ratio: 1; max-width: 420px; justify-self: center; width: 100%; }
 .stage .radar { position: absolute; inset: 0; width: 100%; height: 100%; filter: var(--ink); opacity: .14; animation: spin 60s linear infinite; }
@@ -73,6 +73,20 @@ h1 { margin: 14px 0 0; font: 400 clamp(44px, 8vw, 96px)/1 var(--display); letter
 .tool h3 { margin: 6px 0 8px; font: 400 15px var(--display); letter-spacing: .04em; text-transform: uppercase; }
 .tool p { margin: 0; font-size: 12.5px; color: var(--muted); }
 
+.lede { max-width: 760px; margin: 0 0 22px; font-size: 14px; color: var(--muted); }
+.shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
+.shots a { display: block; border: 1px solid var(--line); background: var(--panel); transition: border-color .2s; }
+.shots a:hover, .shots a:focus-visible { border-color: var(--red); outline: none; }
+.shots img { display: block; width: 100%; height: auto; }
+.shots span { display: block; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); text-decoration: none; }
+.shots a { text-decoration: none; }
+.tool a { text-underline-offset: 3px; }
+.tool a:hover { color: var(--red); }
+.get { display: flex; flex-wrap: wrap; gap: 18px 32px; align-items: center; justify-content: space-between; border: 1px solid var(--text); background: var(--panel); padding: 26px 28px; margin-bottom: 64px; }
+.get h2 { margin: 0; font: 400 20px var(--display); text-transform: uppercase; }
+.get p { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+.get .acts { margin: 0; }
+
 footer { border-top: 1px solid var(--line); padding: 22px 0 40px; font-size: 11.5px; color: var(--muted); }
 footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
 
@@ -80,8 +94,9 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: s
   .hero { grid-template-columns: 1fr; padding-top: 44px; }
   .stage { max-width: 280px; order: -1; }
   .tools { grid-template-columns: 1fr 1fr; }
+  .shots { grid-template-columns: 1fr; }
 }
-@media (max-width: 520px) { .tools { grid-template-columns: 1fr; } .bar .ticks { display: none; } }
+@media (max-width: 520px) { .tools { grid-template-columns: 1fr; } .bar .ticks, .bar span { display: none; } .bar b { flex: 1; } }
 </style>
 </head>
 <body>
@@ -92,24 +107,21 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: s
     <span class="ticks" aria-hidden="true"></span>
     <a href="demo/">Demo</a>
     <a href="https://github.com/N0lSES/Nabbit">GitHub</a>
+    <a href="https://github.com/N0lSES/Nabbit/releases/latest" data-get>Download</a>
   </div>
 </header>
 
 <main class="wrap">
   <section class="hero">
     <div>
-      <div class="kicker">Media toolbox · Windows 10 and 11</div>
+      <div class="kicker">Free and open source · Windows 10 and 11</div>
       <h1>Nabbit</h1>
-      <span class="soon">Coming soon</span>
-      <p class="lead">Download, convert, trim and compress your media, and play your music, <strong>all from one window</strong>. Made for files you have the right to use.</p>
+      <p class="lead">Download, convert, edit and play your media, <strong>all from one window</strong>. A media toolbox, a music player and a video player. Made for files you have the right to use.</p>
       <div class="acts">
-        <a class="btn primary" href="demo/">Try the demo ▸▸</a>
-        <a class="btn" href="https://github.com/N0lSES/Nabbit">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
-          View on GitHub
-        </a>
+        <a class="btn primary" href="https://github.com/N0lSES/Nabbit/releases/latest" data-get>Download for Windows ▸▸</a>
+        <a class="btn" href="demo/">Try it in your browser</a>
       </div>
-      <p class="note">The demo is Nabbit's real interface running in your browser on sample data: nothing is downloaded or converted.</p>
+      <p class="note"><span id="ver"></span>Windows may warn you, because the installer isn't code-signed: click <b>More info</b>, then <b>Run anyway</b>.</p>
     </div>
     <div class="stage" aria-hidden="true">
       <img class="radar" src="site/radar.svg" alt="">
@@ -118,24 +130,82 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: s
     </div>
   </section>
 
-  <section class="sec" aria-labelledby="tools-h">
-    <h2 id="tools-h"><span>What's inside</span><span>06</span></h2>
+  <section class="sec" id="toolbox" aria-labelledby="toolbox-h">
+    <h2 id="toolbox-h"><span>Toolbox</span><span>09</span></h2>
+    <p class="lede">Everything you do to a file before you play it.</p>
+    <div class="shots">
+      <a href="screenshots/trimmer.png"><img src="site/shots/trimmer.webp" width="1500" height="1000" loading="lazy" alt="The Trimmer, with a clip on its waveform timeline"><span>Trimmer</span></a>
+      <a href="screenshots/apps.png"><img src="site/shots/apps.webp" width="1500" height="1000" loading="lazy" alt="The Apps page, with Nabbit Streamtap and Poop Deck"><span>Apps</span></a>
+    </div>
     <div class="tools">
-      <div class="tool"><div class="n">01</div><h3>Video downloader</h3><p>Paste a link, pick the format, resolution and size. Batches too.</p></div>
-      <div class="tool"><div class="n">02</div><h3>Music downloader</h3><p>Songs, albums and playlists from YouTube Music and SoundCloud, tagged with cover art.</p></div>
-      <div class="tool"><div class="n">03</div><h3>Converter</h3><p>Video, audio, images and documents, also from File Explorer's right-click menu.</p></div>
-      <div class="tool"><div class="n">04</div><h3>Trimmer</h3><p>Cut clips on a waveform, keep the parts you want, save frames.</p></div>
-      <div class="tool"><div class="n">05</div><h3>Compressor</h3><p>Shrink videos to a size you choose, like Discord's upload limit.</p></div>
-      <div class="tool"><div class="n">06</div><h3>Audio tools &amp; player</h3><p>Stems, mastering, pitch and tempo; a music player with DJ mode, lyrics and your own Nabbit Home.</p></div>
+      <div class="tool"><div class="n">01</div><h3>Video downloader</h3><p>Search YouTube or paste a link, then pick the format, resolution and size. Batches, subtitles and SponsorBlock too.</p></div>
+      <div class="tool"><div class="n">02</div><h3>Music downloader</h3><p>Songs, albums and playlists from YouTube Music, SoundCloud and Soulseek, tagged and sorted into folders.</p></div>
+      <div class="tool"><div class="n">03</div><h3>Converter</h3><p>Video, audio, pictures, PDFs and Office documents, also from File Explorer's right-click menu.</p></div>
+      <div class="tool"><div class="n">04</div><h3>Playlist converter</h3><p>Move a playlist from Spotify, Apple Music, YouTube Music, SoundCloud and more to somewhere else.</p></div>
+      <div class="tool"><div class="n">05</div><h3>Trimmer</h3><p>Cut and split video and audio without re-encoding, on a waveform.</p></div>
+      <div class="tool"><div class="n">06</div><h3>Compressor</h3><p>Shrink a file to the size you choose, like Discord's upload limit.</p></div>
+      <div class="tool"><div class="n">07</div><h3>Audio tools</h3><p>Find a song's key and tempo, master it, split it into stems, and change its pitch and speed.</p></div>
+      <div class="tool"><div class="n">08</div><h3>Apps</h3><p>More from the same dev: <a href="https://github.com/N0lSES/Nabbit-Streamtap">Nabbit Streamtap</a> lets Discord hear your DAW, and <a href="https://matt-404.itch.io/poop-deck">Poop Deck</a> makes YouTube Poops.</p></div>
+      <div class="tool"><div class="n">09</div><h3>Plug-ins and themes</h3><p>Add buttons, windows and shortcuts, or change the whole look. You approve what each plug-in can do.</p></div>
+    </div>
+  </section>
+
+  <section class="sec" id="player" aria-labelledby="player-h">
+    <h2 id="player-h"><span>Player</span><span>06</span></h2>
+    <p class="lede">Your own files, YouTube Music, SoundCloud and your own server, in one library.</p>
+    <div class="shots">
+      <a href="screenshots/hero.png"><img src="site/shots/home.webp" width="1500" height="1000" loading="lazy" alt="Nabbit Home, with quick picks and the song playing"><span>Nabbit Home</span></a>
+      <a href="screenshots/library.png"><img src="site/shots/library.webp" width="1500" height="1000" loading="lazy" alt="The library, sorted by album"><span>Library</span></a>
+    </div>
+    <div class="tools">
+      <div class="tool"><div class="n">01</div><h3>Lyrics</h3><p>Word by word and full screen, with translation and romanization.</p></div>
+      <div class="tool"><div class="n">02</div><h3>Visualizers</h3><p>MilkDrop presets, and a logo that bursts to the beat.</p></div>
+      <div class="tool"><div class="n">03</div><h3>Effects</h3><p>An equalizer, VST3 plug-ins, and separate speed, pitch and stretch.</p></div>
+      <div class="tool"><div class="n">04</div><h3>DJ mode</h3><p>Crossfades on the beat, several queues, and radio when the queue runs out.</p></div>
+      <div class="tool"><div class="n">05</div><h3>Nabbit Holes</h3><p>A map of artists you might like, grown from what you play.</p></div>
+      <div class="tool"><div class="n">06</div><h3>Friends</h3><p>See what they're playing, chat, and listen together through your own Discord bot.</p></div>
+    </div>
+  </section>
+
+  <section class="sec" id="video" aria-labelledby="video-h">
+    <h2 id="video-h"><span>Video</span><span>03</span></h2>
+    <p class="lede">Plays almost anything, and remembers where you were.</p>
+    <div class="shots">
+      <a href="screenshots/video.png"><img src="site/shots/video.webp" width="1500" height="1000" loading="lazy" alt="The Video section, with Continue watching and Up next"><span>Your videos</span></a>
+      <a href="screenshots/movies-tv.png"><img src="site/shots/movies-tv.webp" width="1500" height="1000" loading="lazy" alt="Movies and TV, with a featured film and trending titles"><span>Movies &amp; TV</span></a>
+    </div>
+    <div class="tools">
+      <div class="tool"><div class="n">01</div><h3>Picture and sound</h3><p>Colour controls, ReShade .fx effects, and the music player's sound effects.</p></div>
+      <div class="tool"><div class="n">02</div><h3>YouTube channels</h3><p>Follow a channel and its new videos download on their own.</p></div>
+      <div class="tool"><div class="n">03</div><h3>Movies &amp; TV</h3><p>Browse films and shows, and play your own files or your Jellyfin, Emby or Plex server.</p></div>
+    </div>
+  </section>
+
+  <section class="get" aria-labelledby="get-h">
+    <div><h2 id="get-h">Get Nabbit</h2><p id="ver2">Free, for Windows 10 and 11 (64-bit).</p></div>
+    <div class="acts">
+      <a class="btn primary" href="https://github.com/N0lSES/Nabbit/releases/latest" data-get>Download ▸▸</a>
+      <a class="btn" href="https://addons.mozilla.org/en-US/firefox/addon/nabbit/">Firefox add-on</a>
     </div>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <span>Nabbit · GPL-3.0-or-later · uses yt-dlp, ffmpeg and Ghostscript under their own licenses</span>
+    <span>Nabbit · GPL-3.0-or-later · uses yt-dlp, ffmpeg and Ghostscript under their own licenses<br>Film and TV details come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.<br>The songs, films and channels in the pictures are placeholders.</span>
     <span><a href="https://github.com/N0lSES/Nabbit">github.com/N0lSES/Nabbit</a></span>
   </div>
 </footer>
+<script>
+// The download buttons go straight to the newest full installer (GitHub's page for it, when this can't be asked).
+fetch('https://api.github.com/repos/N0lSES/Nabbit/releases/latest').then((r) => (r.ok ? r.json() : null)).then((r) => {
+  const f = r && (r.assets || []).find((a) => /setup.*\.exe$/i.test(a.name));
+  if (!f) return;
+  for (const a of document.querySelectorAll('[data-get]')) a.href = f.browser_download_url;
+  const v = `Version ${r.tag_name.replace(/^v/, '')} · ${Math.round(f.size / 1048576)} MB`;
+  document.getElementById('ver').textContent = `${v}. `;
+  document.getElementById('ver2').textContent = `${v} · Free, for Windows 10 and 11 (64-bit).`;
+}).catch(() => {});
+</script>
 </body>
 </html>

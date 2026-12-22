@@ -61,11 +61,57 @@
     return { ...pl, items, changed: now };
   }
   function rename(pl, name, now = Date.now()) { return { ...pl, name: cleanName(name), changed: now }; }
+  /** Your own cover set (stamp: when) or taken off (''). */
+  // from: the picture's web address when it's the album's / playlist's own (Add to Nabbit), so a new one
+  // there replaces it; a picture you chose (or none) has no from, and stays yours.
+  function setCover(pl, stamp, now = Date.now(), from = null) { const o = { ...pl, changed: now }; if (stamp) o.cover = String(stamp); else delete o.cover; if (stamp && from) o.coverFrom = String(from); else delete o.coverFrom; return o; }
+  /** A playlist with its own effects (fx: PlayerFx.snapshot()), or none (null). */
+  function setFx(pl, fx, now = Date.now()) { const o = { ...pl, changed: now }; if (fx && typeof fx === 'object') o.fx = fx; else delete o.fx; return o; }
   /** Checks a stored list: drops broken entries, keeps the first of any repeated id. */
   function normalizePlaylists(list) {
     const seen = new Set();
     return (Array.isArray(list) ? list : []).filter((p) => p && typeof p.id === 'string' && !seen.has(p.id) && seen.add(p.id))
-      .map((p) => ({ id: p.id, name: cleanName(p.name), items: dedupe(p.items), created: Number(p.created) || 0, changed: Number(p.changed) || 0 }));
+      .map((p) => {
+        const items = dedupe(p.items);
+        const out = { id: p.id, name: cleanName(p.name), items, songs: songsFor(items, p.songs), created: Number(p.created) || 0, changed: Number(p.changed) || 0 };
+        // Your own cover (main.js keeps the picture in userData\playlist-covers): when it was set.
+        if (/^[\w-]{1,40}$/.test(String(p.cover || ''))) out.cover = String(p.cover);
+        if (out.cover && typeof p.coverFrom === 'string' && /^(https:\/\/|data:image\/)/.test(p.coverFrom) && p.coverFrom.length <= 4096) out.coverFrom = p.coverFrom;
+        // Made by an import (Google Takeout): importing again adds to it rather than making another.
+        if (p.imported === true) out.imported = true;
+        // Added from an album or playlist page (Add to Nabbit): where it came from, so the page shows it's in.
+        if (typeof p.source === 'string' && /^https:\/\/|^nabbit-server:\/\//.test(p.source) && p.source.length <= 2000) out.source = p.source;
+        // Its own effects (the player's Effects, while it plays: src/player-fx.js checks them).
+        if (p.fx && typeof p.fx === 'object' && !Array.isArray(p.fx) && JSON.stringify(p.fx).length < 20000) out.fx = p.fx;
+        return out;
+      });
+  }
+  // Streamed songs in a playlist (YouTube Music, SoundCloud, your server): the item is the song's address,
+  // its details kept beside it in `songs` (only for those items).
+  const isStreamItem = (x) => /^(https:\/\/|nabbit-server:\/\/)/.test(String(x || ''));
+  const str = (v, n = 300) => (typeof v === 'string' ? v.slice(0, n) : '');
+  function cleanSong(m) {
+    m = m && typeof m === 'object' ? m : {};
+    const https = (u) => (typeof u === 'string' && /^https:\/\/\S+$/.test(u) && u.length < 1000 ? u : '');
+    return {
+      title: str(m.title), artist: str(m.artist), album: str(m.album), duration: Number(m.duration) > 0 ? Math.round(Number(m.duration)) : 0,
+      thumbnail: https(m.thumbnail), albumUrl: https(m.albumUrl),
+      artistLinks: (Array.isArray(m.artistLinks) ? m.artistLinks : []).filter((a) => a && a.name).slice(0, 8).map((a) => ({ name: str(a.name, 200), url: https(a.url) })),
+      ...(m.explicit === true ? { explicit: true } : {}),
+    };
+  }
+  function songsFor(items, songs) {
+    const out = {}, s = songs && typeof songs === 'object' ? songs : {};
+    for (const it of items) if (isStreamItem(it)) out[it] = cleanSong(s[it] || { title: it });
+    return out;
+  }
+  /** Streamed songs ({ url, title, artist, … }) added to a playlist, their details kept. */
+  function addSongs(pl, list, now = Date.now()) {
+    const urls = (list || []).filter((t) => t && isStreamItem(t.url)).map((t) => t.url);
+    const songs = { ...(pl.songs || {}) };
+    for (const t of list || []) if (t && isStreamItem(t.url)) songs[t.url] = cleanSong(t);
+    const items = dedupe([...pl.items, ...urls]);
+    return { ...pl, items, songs: songsFor(items, songs), changed: now };
   }
 
   // ---------- Plugin delay buffer ----------
@@ -349,6 +395,6 @@
     return best;
   }
 
-  return { scrobbleDue, fmtTime, fmtLong, waveShape, waveBars, newPlaylist, addTo, removeAt, moveItem, rename, normalizePlaylists, dedupe, HostDelay, canGapless, handoverDue,
+  return { scrobbleDue, fmtTime, fmtLong, waveShape, waveBars, newPlaylist, addTo, addSongs, isStreamItem, removeAt, moveItem, rename, setCover, setFx, normalizePlaylists, dedupe, HostDelay, canGapless, handoverDue,
     tempoMatch, camelotDist, mixScore, mixPlan, actionSpan, lyricsSpan, chorusStart, beatPhaseError, fadeGains, pickNext, shiftCamelot, keyFit, CAMELOT_KEYS };
 });

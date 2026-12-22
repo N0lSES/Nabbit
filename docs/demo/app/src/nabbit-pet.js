@@ -8,6 +8,9 @@
 // His scarf is the accent colour (Settings → Appearance), and so is the logo's: both follow it.
 (() => {
   // The accent colour, and a darker shade of it for the scarf's fold.
+  // Canvases whose pixels are read back (his pixel art is made by reading them): kept in memory, not
+  // on the graphics card, so reading them doesn't stall drawing (Chrome's "multiple readback" warning).
+  const RF = { willReadFrequently: true };
   function accent() {
     const v = getComputedStyle(document.documentElement).getPropertyValue('--red').trim() || '#ff2a1f';
     const c = document.createElement('canvas').getContext('2d');
@@ -43,7 +46,8 @@
   const eyesAt = (hc) => [[16.67, hc + 1.89], [25.56, hc + 0.78]];
   const PAPER = [244, 241, 234]; // his fill: flat, no gradient
   const OW = 1.15, PIX = 1; // the outline's width and the size of his pixels, in units
-  function art({ hd = 0, hy = 0, hyL = 0, by = 0, legs = 'apart', blink = false, headOnly = false, mono = false, hollow = false, pix = PIX } = {}, px = 4, col = COL, wear = null) {
+  function art(opts = {}, px = 4, col = COL, wear = null) {
+    const { hd = 0, hy = 0, hyL = 0, by = 0, legs = 'apart', blink = false, headOnly = false, mono = false, hollow = false, pix = PIX, mouth = '', itemsOnly = false } = opts;
     const N = 40, S = Math.round(N * px);
     const hc = 15.6 + hd, bc = 31.3 + by, lx = legs === 'apart' ? 2.5 : 1.5;
     // Shrunk a little towards his feet, so the ears have room above him when he jumps.
@@ -58,7 +62,7 @@
       ['cap', 20 - lx, bc + 1.2, 20 - lx, bc + 5.6, 1.75], ['cap', 20 + lx, bc + 1.2, 20 + lx, bc + 5.6, 1.75],
       ['cir', 11.4, bc - 0.4 + hy + hyL, 2.1], ['cir', 28.6, bc - 0.4 + hy, 2.1], // the hands, floating: no arms
     );
-    const mk = () => { const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'); g.setTransform(px * k, 0, 0, px * k, (20 - 20 * k) * px, oy * px); return [c, g]; };
+    const mk = () => { const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d', RF); g.setTransform(px * k, 0, 0, px * k, (20 - 20 * k) * px, oy * px); return [c, g]; };
     const shape = (g, grow) => {
       for (const p of parts) {
         g.beginPath();
@@ -74,7 +78,7 @@
     const pixelate = (cut = 100) => {
       const n = Math.round(N / pix), o = document.createElement('canvas');
       o.width = o.height = n;
-      const og = o.getContext('2d');
+      const og = o.getContext('2d', RF);
       og.imageSmoothingEnabled = true; og.imageSmoothingQuality = 'high';
       og.drawImage(out, 0, 0, n, n);
       const d = og.getImageData(0, 0, n, n), a = d.data;
@@ -92,7 +96,7 @@
       shape(g, 0);
       const n = Math.round(N / PIX), sm = document.createElement('canvas');
       sm.width = sm.height = n;
-      const sg = sm.getContext('2d');
+      const sg = sm.getContext('2d', RF);
       sg.imageSmoothingQuality = 'high';
       sg.drawImage(out, 0, 0, n, n);
       const src = sg.getImageData(0, 0, n, n).data, inside = new Uint8Array(n * n);
@@ -117,9 +121,18 @@
       sg.putImageData(img, 0, 0);
       return sm;
     }
-    const W = wear && !headOnly ? clothes(wear, hc, bc, hy, hyL) : { back: [], front: [] };
-    // What he wears behind him (a cape), outlined in his line like he is.
-    for (const it of W.back) outlineOf(g, it, rgb(col.line));
+    // A pixel outfit (the hoodie, catalog ones) goes on after the drawing: then the neck, glasses and hat
+    // are drawn after it (withCosmetics), so they sit on top of it.
+    const pxBody = !!(wear && !headOnly && !itemsOnly && pix === PIX && pixelItem(wear.body));
+    const W = wear && !headOnly ? clothes(pxBody ? { ...wear, neck: '', eyes: '', hat: '' } : wear, hc, bc, hy, hyL) : { back: [], front: [] };
+    if (itemsOnly) {
+      // Just what he wears in front (no him): laid over a pixel outfit.
+      for (const it of W.front) {
+        if (it.clip) { g.save(); g.beginPath(); g.ellipse(20, bc - 0.9, 4.3, 4.2, 0, 0, Math.PI * 2); g.rect(20 - 6, bc + 0.4, 12, 8); g.clip(); fillOf(g, it); g.restore(); continue; }
+        fillOf(g, it);
+      }
+      return pixelate();
+    }
     // The outline.
     g.fillStyle = g.strokeStyle = rgb(col.line);
     shape(g, OW);
@@ -142,30 +155,188 @@
     f.drawImage(mc, 0, 0);
     g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(fc, 0, 0);
     g.setTransform(px * k, 0, 0, px * k, (20 - 20 * k) * px, oy * px);
-    // The eyes: rings (a line when blinking).
+    // The eyes: white inside (so they show whatever his fur colour), then the rings (a line when blinking).
+    if (!blink) { g.fillStyle = rgb(PAPER); for (const [ex, ey] of eyesAt(hc)) { g.beginPath(); g.arc(ex, ey, 2.65, 0, Math.PI * 2); g.fill(); } }
     g.strokeStyle = rgb(col.line); g.lineWidth = 1.05; g.lineCap = 'round';
     for (const [ex, ey] of eyesAt(hc)) {
       g.beginPath();
       if (blink) { g.moveTo(ex - 2.4, ey); g.lineTo(ex + 2.4, ey); } else g.arc(ex, ey, 2.65, 0, Math.PI * 2);
       g.stroke();
     }
+
     // What he wears in front: an outfit (kept to his body), then the neck, the glasses and the hat.
     for (const it of W.front) {
       if (it.clip) { g.save(); g.beginPath(); g.ellipse(20, bc - 0.9, 4.3, 4.2, 0, 0, Math.PI * 2); g.rect(20 - 6, bc + 0.4, 12, 8); g.clip(); fillOf(g, it); g.restore(); continue; }
-      if (it.outline) outlineOf(g, it, rgb(col.line));
       fillOf(g, it);
     }
-    return pixelate();
+    const o = pixelate();
+    // Singing: a mouth under his eyes, put on as whole pixels (drawn smooth, so small, it would blur
+    // away): open ("Ahh", "Nah"), round ("Noo") or wide ("Mi").
+    if (mouth && pix === PIX) {
+      const og = o.getContext('2d', RF);
+      og.fillStyle = rgb(col.line);
+      const cx = Math.round(20 - 20 * k + 21.1 * k), cy = Math.round(oy + (hc + 5.2) * k);
+      const dots = mouth === 'o' ? [[0, 0], [1, 0], [0, 1], [1, 1]]
+        : mouth === 'wide' ? [[-1, 0], [0, 0], [1, 0], [2, 0], [-1, -1], [2, -1]]
+          : [[0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [2, 0], [0, 1], [1, 1]];
+      for (const [dx, dy] of dots) og.fillRect(cx + dx - 1, cy + dy, 1, 1);
+    }
+    if (!wear || pix !== PIX) return o;
+    const over = pxBody ? () => art({ ...opts, itemsOnly: true }, px, col, { ...wear, body: '' }) : null;
+    return withCosmetics(o, wear, Math.round(hd * k), Math.round(by * k), over);
+  }
+  // ---------- Cosmetics: the catalog ----------
+  // Approved items that come with Nabbit (cosmetics/, read by main.js), worn once unlocked. Each is a
+  // 40 × 40 PNG, the size of his sprite: the item alone, drawn where it sits on him standing. Its slot
+  // (hat, eyes, neck, body) comes from its .json, else from where it sits. Grey pixels take his clothes colour (Settings → Nabbit): the most common grey
+  // is the colour itself, darker greys its shade, lighter its highlights. Any other colour stays as drawn.
+  // Hats and glasses move with his head, the rest with his body. Worn as "c:<id>" in his look.
+  const COSM = new Map(); // id → { name, slot, layer, dye, author, px: ImageData, base }
+  // Built-in clothes drawn as pixels (src/assets/clothes): worn like the rest, free for everyone. id → the same as above.
+  const PIXEL_ITEMS = { hoodie: 'assets/clothes/hoodie.png', beanie: 'assets/clothes/beanie.png', cap: 'assets/clothes/cap.png', capback: 'assets/clothes/cap-backwards.png', glasses: 'assets/clothes/glasses.png' };
+  const BUILT = new Map();
+  const dyedCache = new Map();
+  function slotOf(d) {
+    let y0 = 40, y1 = -1;
+    for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) if (d.data[(y * 40 + x) * 4 + 3] > 40) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    if (y1 < 0) return 'hat';
+    const mid = (y0 + y1) / 2;
+    if (y1 <= 15 || mid < 15) return 'hat'; // above his face
+    if (mid < 24) return 'eyes';
+    if (y1 - y0 <= 5 && mid < 30) return 'neck';
+    return 'body';
+  }
+  const isGrey = (r, g, b) => Math.max(r, g, b) - Math.min(r, g, b) <= 12;
+  function baseGrey(d) {
+    const n = new Map();
+    for (let i = 0; i < d.data.length; i += 4) if (d.data[i + 3] > 40 && isGrey(d.data[i], d.data[i + 1], d.data[i + 2])) { const v = Math.round((d.data[i] + d.data[i + 1] + d.data[i + 2]) / 3 / 8); n.set(v, (n.get(v) || 0) + 1); }
+    let best = -1, bv = 16;
+    for (const [v, c] of n) if (c > best) { best = c; bv = v; }
+    return bv * 8 + 4;
+  }
+  // The item in his clothes colour (c: [r, g, b]) → a 40 × 40 canvas. Kept per colour.
+  function dyed(id, it, c) {
+    const key = `${id}|${it.dye ? c.join(',') : ''}`;
+    if (dyedCache.has(key)) return dyedCache.get(key);
+    const out = document.createElement('canvas');
+    out.width = out.height = 40;
+    const g = out.getContext('2d'), img = g.createImageData(40, 40), src = it.px.data, dst = img.data, base = it.base;
+    for (let i = 0; i < src.length; i += 4) {
+      const r = src[i], gg = src[i + 1], b = src[i + 2];
+      dst[i + 3] = src[i + 3];
+      if (!it.dye || !isGrey(r, gg, b)) { dst[i] = r; dst[i + 1] = gg; dst[i + 2] = b; continue; }
+      const v = (r + gg + b) / 3;
+      const t = v >= base ? (v - base) / Math.max(1, 255 - base) * 0.9 : Math.max(-0.75, (v - base) / Math.max(base, 64));
+      for (let k = 0; k < 3; k++) dst[i + k] = Math.round(t < 0 ? c[k] * (1 + t) : c[k] + (255 - c[k]) * t);
+    }
+    g.putImageData(img, 0, 0);
+    if (dyedCache.size > 300) dyedCache.clear();
+    dyedCache.set(key, out);
+    return out;
+  }
+  // His drawing with the cosmetics he wears put on: back ones behind him, the rest in front.
+  // dHead / dBody: how many pixels his head / body sit lower than standing in this pose.
+  // over: draws the neck, glasses and hat that aren't pixels, to lay over a pixel outfit (→ a canvas).
+  function withCosmetics(o, w, dHead, dBody, over) {
+    const on = ['body', 'neck', 'eyes', 'hat'].map((k) => [k, w[k], pixelItem(w[k])]).filter(([, , it]) => it);
+    if (!on.length) return o;
+    const c = w.clothRgb || [43, 42, 58];
+    const out = document.createElement('canvas');
+    out.width = o.width; out.height = o.height;
+    const g = out.getContext('2d');
+    const put = (layer) => { for (const [k, v, it] of on) if (it.layer === layer) g.drawImage(dyed(v, it, c), 0, k === 'hat' || k === 'eyes' ? dHead : dBody); };
+    put('back');
+    g.drawImage(o, 0, 0);
+    // In front, from the body up: the outfit, then the neck, glasses and hat over it.
+    for (const [k, v, it] of on) if (k === 'body' && it.layer !== 'back') g.drawImage(dyed(v, it, c), 0, dBody);
+    if (over) g.drawImage(over(), 0, 0);
+    for (const [k, v, it] of on) if (k !== 'body' && it.layer !== 'back') g.drawImage(dyed(v, it, c), 0, k === 'hat' || k === 'eyes' ? dHead : dBody);
+    return out;
+  }
+  // The pixel item for a slot's value: a built-in pixel one, or an unlocked one from the catalog ("c:<id>").
+  function pixelItem(v) {
+    if (typeof v !== 'string' || !v) return null;
+    if (v.startsWith('c:')) { const it = COSM.get(v.slice(2)); return it && it.unlocked ? it : null; }
+    return BUILT.get(v) || null;
+  }
+  async function loadBuilt() {
+    for (const [id, url] of Object.entries(PIXEL_ITEMS)) {
+      try {
+        const im = new Image();
+        im.src = url;
+        await im.decode();
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = 40;
+        const g = cv.getContext('2d', RF);
+        g.drawImage(im, 0, 0, 40, 40);
+        const px = g.getImageData(0, 0, 40, 40);
+        BUILT.set(id, { name: id, slot: slotOf(px), layer: 'front', dye: true, unlocked: true, px, base: baseGrey(px) });
+      } catch { /* not drawn */ }
+    }
+    dyedCache.clear();
+    painted = '';
+    paint();
+  }
+  // The catalog and which are unlocked (at start, and when Nabbit's settings are opened).
+  async function loadCosmetics() {
+    if (!window.api || !window.api.cosmeticsList) return;
+    let list = [];
+    try { list = await window.api.cosmeticsList(); } catch { return; }
+    if (!Array.isArray(list)) list = [];
+    const next = new Map();
+    for (const c of list) {
+      try {
+        const im = new Image();
+        im.src = c.png;
+        await im.decode();
+        if (im.naturalWidth !== 40 || im.naturalHeight !== 40) { console.warn(`Nabbit cosmetic ${c.name}: ${im.naturalWidth} × ${im.naturalHeight}, needs 40 × 40`); continue; }
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = 40;
+        const g = cv.getContext('2d', RF);
+        g.drawImage(im, 0, 0);
+        const px = g.getImageData(0, 0, 40, 40);
+        next.set(c.id, { ...c, slot: c.slot || slotOf(px), px, base: baseGrey(px) });
+      } catch { /* not a picture */ }
+    }
+    const same = next.size === COSM.size && [...next.keys()].every((k) => COSM.has(k) && COSM.get(k).png === next.get(k).png && COSM.get(k).unlocked === next.get(k).unlocked);
+    if (same) return;
+    COSM.clear();
+    for (const [k, v] of next) COSM.set(k, v);
+    dyedCache.clear();
+    cosmeticOptions();
+    painted = '';
+    paint();
+  }
+  // Settings → Nabbit: the catalog in each slot's list, under "Unlockables": locked ones shown, not wearable.
+  function cosmeticOptions() {
+    for (const k of ['hat', 'eyes', 'neck', 'body']) {
+      const sel = document.getElementById(`nb-${k}`);
+      if (!sel) continue;
+      sel.querySelector('optgroup.nb-cosm')?.remove();
+      const mine = [...COSM.entries()].filter(([, c]) => c.slot === k).sort((a, b) => a[1].name.localeCompare(b[1].name));
+      if (mine.length) {
+        const grp = document.createElement('optgroup');
+        grp.className = 'nb-cosm'; grp.label = 'Unlockables';
+        for (const [id, c] of mine) {
+          const o = new Option(`${c.unlocked ? '' : '🔒 '}${c.name}${c.author ? ` · by ${c.author}` : ''}`, `c:${id}`);
+          o.disabled = !c.unlocked;
+          grp.append(o);
+        }
+        sel.append(grp);
+      }
+      const v = look[k] || '';
+      sel.value = v.startsWith('c:') && !(COSM.get(v.slice(2)) || {}).unlocked ? '' : v;
+    }
   }
   // ---------- Clothes ----------
   // Each piece: { path (Path2D, in the drawing's units), fill, edge?, outline? (his line round it, for
   // what sticks out past him), clip? (kept to his body) }. c: the clothes colour [r, g, b].
   const DARK = '#1b1820', GOLD = '#ffcc33', GOLD_D = '#c98d12';
   const ITEMS = {
-    hat: [['', 'None'], ['beanie', 'Beanie'], ['cap', 'Cap'], ['tophat', 'Top hat'], ['crown', 'Crown'], ['party', 'Party hat'], ['bow', 'Bow'], ['flower', 'Flower'], ['phones', 'Headphones']],
-    eyes: [['', 'None'], ['shades', 'Shades'], ['hearts', 'Heart glasses'], ['visor', 'Visor'], ['monocle', 'Monocle']],
-    neck: [['', 'None'], ['scarf', 'Scarf'], ['bowtie', 'Bow tie'], ['chain', 'Chain'], ['bell', 'Bell collar']],
-    body: [['', 'None'], ['shirt', 'T-shirt'], ['overalls', 'Overalls'], ['cape', 'Cape'], ['hoodie', 'Hoodie']],
+    hat: [['', 'None'], ['beanie', 'Beanie'], ['cap', 'Cap'], ['capback', 'Backwards cap'], ['tophat', 'Top hat'], ['crown', 'Crown'], ['bow', 'Bow'], ['phones', 'Headphones']],
+    eyes: [['', 'None'], ['glasses', 'Glasses'], ['shades', 'Shades'], ['monocle', 'Monocle']],
+    neck: [['', 'None'], ['scarf', 'Scarf'], ['bowtie', 'Bow tie'], ['chain', 'Chain']],
+    body: [['', 'None'], ['shirt', 'T-shirt'], ['cape', 'Cape'], ['hoodie', 'Hoodie']],
   };
   const hex = (c) => `#${c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`;
   const shade = (c, t) => hex(c.map((v) => (t < 0 ? v * (1 + t) : v + (255 - v) * t)));
@@ -188,16 +359,7 @@
     const nb = bc - 5.1; // the top of his body (his neck)
     // ---- outfit ----
     if (w.body === 'cape') back.push({ path: P((p) => { p.moveTo(16.2, nb + 0.6); p.lineTo(23.8, nb + 0.6); p.quadraticCurveTo(27.5, bc + 2, 26.8, bc + 4.6); p.quadraticCurveTo(20, bc + 6, 13.2, bc + 4.6); p.quadraticCurveTo(12.5, bc + 2, 16.2, nb + 0.6); }), fill: C, edge: Cd, outline: true });
-    if (w.body === 'shirt' || w.body === 'hoodie') front.push({ path: P((p) => p.rect(14, nb - 1, 12, bc + 0.5 - nb + 1)), fill: C, clip: true });
-    if (w.body === 'hoodie') {
-      front.push({ path: P((p) => { p.moveTo(17.4, nb + 0.4); p.quadraticCurveTo(20, nb + 2.6, 22.6, nb + 0.4); }), fill: Cd, stroke: 0.7 });
-      front.push({ path: P((p) => p.rect(17.6, bc - 1.6, 4.8, 1.9)), fill: Cd, clip: true }); // the pocket
-    }
-    if (w.body === 'overalls') {
-      front.push({ path: P((p) => p.rect(14, bc - 2.2, 12, 9)), fill: C, clip: true });
-      front.push({ path: P((p) => { p.moveTo(17.4, bc - 2); p.lineTo(17.2, nb + 0.2); p.moveTo(22.6, bc - 2); p.lineTo(22.8, nb + 0.2); }), fill: C, stroke: 1 });
-      front.push({ path: P((p) => { p.arc(17.4, bc - 1.6, 0.55, 0, 7); p.moveTo(23.15, bc - 1.6); p.arc(22.6, bc - 1.6, 0.55, 0, 7); }), fill: GOLD });
-    }
+    if (w.body === 'shirt') front.push({ path: P((p) => p.rect(14, nb - 1, 12, bc + 0.5 - nb + 1)), fill: C, clip: true });
     // ---- neck ----
     if (w.neck === 'scarf') {
       front.push({ path: P((p) => { p.roundRect(14.8, nb - 0.7, 10.4, 2.4, 1.1); }), fill: C, edge: Cd, outline: true });
@@ -208,10 +370,6 @@
       front.push({ path: P((p) => { p.moveTo(16.4, nb + 0.4); p.quadraticCurveTo(20, nb + 4.2, 23.6, nb + 0.4); }), fill: GOLD, stroke: 0.75 });
       front.push({ path: P((p) => p.arc(20, nb + 2.9, 1.15, 0, 7)), fill: GOLD, edge: GOLD_D });
     }
-    if (w.neck === 'bell') {
-      front.push({ path: P((p) => p.roundRect(15.4, nb - 0.2, 9.2, 1.5, 0.7)), fill: C, edge: Cd });
-      front.push({ path: P((p) => { p.moveTo(18.6, nb + 3.1); p.quadraticCurveTo(18.6, nb + 0.8, 20, nb + 0.8); p.quadraticCurveTo(21.4, nb + 0.8, 21.4, nb + 3.1); p.closePath(); }), fill: GOLD, edge: GOLD_D });
-    }
     // ---- glasses ----
     const E = eyesAt(hc);
     if (w.eyes === 'shades') {
@@ -219,30 +377,11 @@
       front.push({ path: P((p) => { p.moveTo(20.4, hc + 0.9); p.lineTo(22.6, hc + 0.5); }), fill: DARK, stroke: 0.9 });
       front.push({ path: P((p) => { for (const [x, y] of E) { p.moveTo(x - 2.2, y - 0.8); p.lineTo(x - 0.8, y - 1.6); } }), fill: 'rgba(255,255,255,.55)', stroke: 0.6 });
     }
-    if (w.eyes === 'hearts') {
-      const heart = (p, x, y, r) => { p.moveTo(x, y + r * 1.05); p.bezierCurveTo(x - r * 1.9, y - r * 0.1, x - r * 1.1, y - r * 1.6, x, y - r * 0.55); p.bezierCurveTo(x + r * 1.1, y - r * 1.6, x + r * 1.9, y - r * 0.1, x, y + r * 1.05); p.closePath(); };
-      front.push({ path: P((p) => { for (const [x, y] of E) heart(p, x, y + 0.2, 2.3); }), fill: C, edge: Cd, outline: true });
-      front.push({ path: P((p) => { p.moveTo(20.2, hc + 1); p.lineTo(22.8, hc + 0.6); }), fill: Cd, stroke: 0.8 });
-    }
-    if (w.eyes === 'visor') {
-      front.push({ path: P((p) => p.roundRect(12.4, hc - 0.6, 17.4, 3.6, 1.6)), fill: C, edge: Cd, outline: true });
-      front.push({ path: P((p) => { p.moveTo(14.2, hc + 0.3); p.lineTo(27.8, hc + 0.3); }), fill: 'rgba(255,255,255,.5)', stroke: 0.6 });
-    }
     if (w.eyes === 'monocle') {
       front.push({ path: P((p) => p.arc(E[1][0], E[1][1], 3.1, 0, 7)), fill: GOLD, stroke: 0.8 });
       front.push({ path: P((p) => { p.moveTo(E[1][0] + 1.6, E[1][1] + 2.7); p.quadraticCurveTo(E[1][0] + 2.6, hc + 6.5, E[1][0] + 0.6, hc + 7.6); }), fill: GOLD, stroke: 0.45 });
     }
     // ---- hats ----
-    if (w.hat === 'beanie') {
-      front.push({ path: P((p) => { p.ellipse(20, top + 3, 8.2, 5.2, 0, Math.PI, 0); p.closePath(); }), fill: C, outline: true });
-      front.push({ path: P((p) => p.roundRect(11.6, top + 1.6, 16.8, 2.6, 1.1)), fill: Cd, outline: true });
-      front.push({ path: P((p) => p.arc(20, top - 2.6, 1.6, 0, 7)), fill: Cl, outline: true });
-    }
-    if (w.hat === 'cap') {
-      front.push({ path: P((p) => { p.ellipse(20, top + 3.2, 7.6, 5, 0, Math.PI, 0); p.closePath(); }), fill: C, outline: true });
-      front.push({ path: P((p) => p.ellipse(28.4, top + 3, 5.2, 1.2, -0.08, 0, Math.PI * 2)), fill: Cd, outline: true });
-      front.push({ path: P((p) => p.arc(20, top - 1.8, 0.8, 0, 7)), fill: Cd });
-    }
     if (w.hat === 'tophat') {
       front.push({ path: P((p) => p.rect(16.6, top - 6.4, 6.6, 7.8)), fill: DARK, outline: true });
       front.push({ path: P((p) => p.ellipse(19.9, top + 1.4, 5.8, 1.3, 0, 0, Math.PI * 2)), fill: DARK, outline: true });
@@ -250,20 +389,10 @@
     }
     if (w.hat === 'crown') front.push({ path: P((p) => { const y = top + 1.6; p.moveTo(15.6, y); p.lineTo(15.4, y - 4.4); p.lineTo(17.6, y - 2.4); p.lineTo(19.9, y - 5.4); p.lineTo(22.2, y - 2.4); p.lineTo(24.4, y - 4.4); p.lineTo(24.2, y); p.closePath(); }), fill: GOLD, edge: GOLD_D, outline: true });
     if (w.hat === 'crown') front.push({ path: P((p) => p.arc(19.9, top + 0.2, 0.75, 0, 7)), fill: C });
-    if (w.hat === 'party') {
-      front.push({ path: P((p) => { p.moveTo(16.8, top + 1.8); p.lineTo(23, top + 1.8); p.lineTo(20.4, top - 6.8); p.closePath(); }), fill: C, edge: Cd, outline: true });
-      front.push({ path: P((p) => { p.moveTo(18, top - 0.8); p.lineTo(22.3, top - 1.6); p.moveTo(19, top - 3.8); p.lineTo(21.6, top - 4.3); }), fill: Cl, stroke: 0.8 });
-      front.push({ path: P((p) => p.arc(20.4, top - 7, 1.2, 0, 7)), fill: GOLD, outline: true });
-    }
     if (w.hat === 'bow') {
       const x = 13.4, y = hc - 8.6;
       front.push({ path: P((p) => { p.moveTo(x, y); p.lineTo(x - 3.6, y - 2.2); p.lineTo(x - 3.4, y + 2); p.closePath(); p.moveTo(x, y); p.lineTo(x + 3.4, y - 2.6); p.lineTo(x + 3.6, y + 1.6); p.closePath(); }), fill: C, edge: Cd, outline: true });
       front.push({ path: P((p) => p.arc(x, y, 1.05, 0, 7)), fill: Cd });
-    }
-    if (w.hat === 'flower') {
-      const x = 26.4, y = hc - 6.2;
-      front.push({ path: P((p) => { for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2 - Math.PI / 2; p.moveTo(x + Math.cos(a) * 1.7 + 1.25, y + Math.sin(a) * 1.7); p.arc(x + Math.cos(a) * 1.7, y + Math.sin(a) * 1.7, 1.25, 0, 7); } }), fill: C, edge: Cd, outline: true });
-      front.push({ path: P((p) => p.arc(x, y, 1.05, 0, 7)), fill: GOLD });
     }
     if (w.hat === 'phones') {
       front.push({ path: P((p) => { p.moveTo(9.9, hc - 0.5); p.bezierCurveTo(9.6, top - 5.4, 30.4, top - 5.4, 30.1, hc - 0.5); }), fill: DARK, stroke: 1.3 });
@@ -288,8 +417,9 @@
     return [...lo.slice(0, -1), ...hi.slice(0, -1)].map(([x, y]) => [(x - S / 2) * scale, (y - S / 2) * scale]);
   }
   // ---------- His look (Settings → Nabbit), kept ----------
-  // colour: '' follows the accent, else #rrggbb; cloth: the clothes colour; hat, eyes, neck, body: what he wears.
-  const LOOK0 = { colour: '', cloth: '#2b2a3a', hat: '', eyes: '', neck: '', body: '' };
+  // colour: '' follows the accent, else #rrggbb; fur: his fill ('' his own paper white); cloth: the clothes colour;
+  // hat, eyes, neck, body: what he wears.
+  const LOOK0 = { colour: '', fur: '', cloth: '#2b2a3a', hat: '', eyes: '', neck: '', body: '' };
   let look = { ...LOOK0 };
   try { look = { ...LOOK0, ...JSON.parse(localStorage.getItem('nabbit.look') || '{}') }; } catch { /* the default */ }
   const isHex = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
@@ -333,13 +463,14 @@
   // Moved to another screen or zoomed: drawn again for the new pixel size.
   let dprWas = window.devicePixelRatio;
   addEventListener('resize', () => { if (window.devicePixelRatio !== dprWas) { dprWas = window.devicePixelRatio; paintLogos(); } });
-  let painted = '';
+  let painted = '', paintN = 0; // paintN: each time his pictures are made again (pixel clothes loading in too)
   function paint() {
     const [a] = accent();
     const key = `${a}|${JSON.stringify(look)}`;
     if (key === painted) return;
     painted = key;
     COL = colours(isHex(look.colour) ? look.colour : a);
+    if (isHex(look.fur)) COL.fill = rgbOf(look.fur); // his fur colour (Settings → Nabbit)
     F = {
       stand: frame(), blink: frame({ blink: true }),
       crouch: frame({ hd: 2, hy: 1.2, by: 0.5, legs: 'together' }), // squashed, ready to spring
@@ -347,6 +478,13 @@
       nod: frame({ hd: 2.4, hy: 0.8 }), nodBlink: frame({ hd: 2.4, hy: 0.8, blink: true }), // the head bob
       step: frame({ hd: 2.4, hy: 0.8, hyL: -1.8, legs: 'together' }),
     };
+    // Singing: head up and hands raised, or down on the beat, with each mouth.
+    for (const m of ['open', 'o', 'wide']) {
+      F[`sing_${m}`] = frame({ hd: -0.8, hy: -1.6, hyL: -0.6, mouth: m });
+      F[`singNod_${m}`] = frame({ hd: 1.6, hy: -0.4, mouth: m });
+      F[`talk_${m}`] = frame({ mouth: m }); // talking: standing, just the mouth
+    }
+    paintN++;
     el.style.filter = ''; // flat: no glow
     lastFrame = '';
     paintLogos();
@@ -361,16 +499,83 @@
     const c = art({}, 4, COL, wearing());
     const out = document.createElement('canvas');
     out.width = out.height = 512;
-    const g = out.getContext('2d');
+    const g = out.getContext('2d', RF);
     g.fillStyle = '#141218';
     g.fillRect(0, 0, 512, 512);
     g.imageSmoothingEnabled = false;
     g.drawImage(c, 26, 26, 460, 460);
-    window.api.discordLook({ png: out.toDataURL('image/png'), colour });
+    window.api.discordLook({ png: out.toDataURL('image/png'), colour, grid: gridOf(c) });
+  }
+  // ---------- His status badge (Discord, the stream widget: nabbit-badge.js, badge-dance.js) ----------
+  // The poses he loops through, as he looks now (40 × 40 each), and asleep (eyes shut, sunk down).
+  let badgeKey = '', badgeC = null;
+  function badgePoseCanvases() {
+    const k = `${painted}#${paintN}`;
+    if (k !== badgeKey || !badgeC) {
+      badgeKey = k;
+      const wr = wearing();
+      badgeC = {
+        stand: art({}, 4, COL, wr), nod: art({ hd: 2.4, hy: 0.8 }, 4, COL, wr), step: art({ hd: 2.4, hy: 0.8, hyL: -1.8, legs: 'together' }, 4, COL, wr),
+        sleep: art({ blink: true, hd: 2.2, hy: 1.4, by: 0.6, legs: 'together' }, 4, COL, wr),
+      };
+    }
+    return badgeC;
+  }
+  // A Z (4 × 4), for asleep.
+  const ZED = [[0, 0], [1, 0], [2, 0], [3, 0], [2, 1], [1, 2], [0, 3], [1, 3], [2, 3], [3, 3]];
+  // frames: [{ key, rot, up, flip, z }] → { w: 48, h: 48, pal, frames: [base64 w × h] } (one palette for
+  // all of them, 16 colours at most: what the look server takes).
+  function badgeGrids(frames) {
+    const P = badgePoseCanvases(), W = 48, n = Math.min(24, frames.length);
+    const sheet = document.createElement('canvas');
+    sheet.width = W; sheet.height = W * n;
+    const g = sheet.getContext('2d', RF);
+    g.imageSmoothingEnabled = false;
+    const [lr, lg, lb] = COL.line;
+    for (let i = 0; i < n; i++) {
+      const f = frames[i], c = P[f.key] || P.stand;
+      g.save();
+      g.beginPath(); g.rect(0, i * W, W, W); g.clip();
+      g.translate(24, i * W + 45 - (f.up || 0));
+      g.rotate(((f.rot || 0) * Math.PI) / 180);
+      if (f.flip) g.scale(-1, 1);
+      g.drawImage(c, -20, -40);
+      g.restore();
+      if (f.z != null) {
+        // Three Zs floating up and to the side, the oldest fading out at the top.
+        g.fillStyle = `rgb(${lr},${lg},${lb})`;
+        for (let k = 0; k < 3; k++) {
+          const t = (f.z + k * 2) % 6;
+          const zx = 33 + t * 1.2, zy = i * W + 18 - t * 3;
+          if (t < 5) for (const [dx, dy] of ZED) g.fillRect(Math.round(zx + dx), Math.round(zy + dy), 1, 1);
+        }
+      }
+    }
+    const grid = gridOf(sheet);
+    const all = atob(grid.px), each = W * W;
+    return { w: W, h: W, pal: grid.pal, frames: Array.from({ length: n }, (_, i) => btoa(all.slice(i * each, (i + 1) * each))) };
+  }
+  // Him as a small pixel grid (his own pixels: 40 × 40, 16 colours at most), for Nabbit's look server:
+  // Discord shows your Nabbit from there when you have no share link. { w, h, pal, px (base64) }.
+  function gridOf(c) {
+    const w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data;
+    const count = new Map();
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] >= 128) { const k = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]; count.set(k, (count.get(k) || 0) + 1); }
+    // Near-identical shades (the edges' blends) share one colour, so a small detail in its own colour
+    // keeps its place among the 16.
+    const dist = (k, p) => (((k >> 16) & 255) - ((p >> 16) & 255)) ** 2 + (((k >> 8) & 255) - ((p >> 8) & 255)) ** 2 + ((k & 255) - (p & 255)) ** 2;
+    const pal = [];
+    for (const [k] of [...count.entries()].sort((a, b) => b[1] - a[1])) { if (pal.length < 16 && !pal.some((p) => dist(k, p) < 400)) pal.push(k); }
+    const near = (k) => { let best = 0, bd = Infinity; for (let j = 0; j < pal.length; j++) { const p = pal[j], dd = (((k >> 16) & 255) - ((p >> 16) & 255)) ** 2 + (((k >> 8) & 255) - ((p >> 8) & 255)) ** 2 + ((k & 255) - (p & 255)) ** 2; if (dd < bd) { bd = dd; best = j; } } return best; };
+    let bin = '';
+    for (let i = 0; i < d.length; i += 4) bin += String.fromCharCode(d[i + 3] >= 128 ? near((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]) + 1 : 0);
+    return { w, h, pal: pal.map((k) => `#${k.toString(16).padStart(6, '0')}`), px: btoa(bin) };
   }
   // ---------- Settings → Nabbit ----------
   const PALETTE = [['#ff2a1f', 'Red'], ['#ff7a1a', 'Orange'], ['#ffc21a', 'Amber'], ['#2ee66b', 'Green'], ['#1ad9c4', 'Teal'], ['#3d8bff', 'Blue'], ['#9b5cff', 'Violet'], ['#ff3fa4', 'Pink']];
   const CLOTH = [['#2b2a3a', 'Charcoal'], ['#f4f1ea', 'White'], ...PALETTE];
+  // Fur: his own white first (''), then bunny colours and soft pastels.
+  const FUR = [['#f1dfc0', 'Cream'], ['#c9a27c', 'Tan'], ['#8a5a3c', 'Brown'], ['#b8b5ae', 'Grey'], ['#4a4652', 'Dark grey'], ['#f6c6d4', 'Pink'], ['#c6dcf6', 'Blue'], ['#d8c8f4', 'Lavender'], ['#c8f0dc', 'Mint'], ['#f6eaa8', 'Yellow']];
   const $id = (i) => document.getElementById(i);
   function setLook(o) {
     look = { ...look, ...o };
@@ -382,7 +587,7 @@
     const cv = $id('nb-preview');
     if (!cv || !COL) return;
     const c = art({ blink: false }, 4, COL, wearing());
-    const g = cv.getContext('2d');
+    const g = cv.getContext('2d', RF);
     g.clearRect(0, 0, cv.width, cv.height);
     g.imageSmoothingEnabled = false; // his pixels, sharp
     g.drawImage(c, 0, 0, cv.width, cv.height);
@@ -406,28 +611,63 @@
     const mark = (box, v) => { for (const b of $id(box).children) { const on = b.dataset.v === (v || ''); b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); } };
     mark('nb-colours', isHex(look.colour) ? look.colour.toLowerCase() : '');
     mark('nb-cloth-colours', (look.cloth || '').toLowerCase());
+    if ($id('nb-fur-colours')) mark('nb-fur-colours', isHex(look.fur) ? look.fur.toLowerCase() : '');
+    if ($id('nb-fur') && document.activeElement !== $id('nb-fur')) $id('nb-fur').value = isHex(look.fur) ? look.fur : '#f4f1ea';
     if (document.activeElement !== $id('nb-colour')) $id('nb-colour').value = isHex(look.colour) ? look.colour : accent()[0];
     if (document.activeElement !== $id('nb-cloth')) $id('nb-cloth').value = isHex(look.cloth) ? look.cloth : LOOK0.cloth;
-    for (const k of ['hat', 'eyes', 'neck', 'body']) $id(`nb-${k}`).value = look[k] || '';
+    for (const k of ['hat', 'eyes', 'neck', 'body']) { const v = look[k] || ''; $id(`nb-${k}`).value = v.startsWith('c:') && !(COSM.get(v.slice(2)) || {}).unlocked ? '' : v; } // (a locked one isn't worn)
   }
   if ($id('st-nabbit')) {
     swatches($id('nb-colours'), PALETTE, look.colour, (v) => setLook({ colour: v }), true);
     swatches($id('nb-cloth-colours'), CLOTH, look.cloth, (v) => setLook({ cloth: v }));
-    $id('nb-colour').addEventListener('input', (e) => setLook({ colour: e.target.value }));
-    $id('nb-cloth').addEventListener('input', (e) => setLook({ cloth: e.target.value }));
+    if ($id('nb-fur-colours')) {
+      swatches($id('nb-fur-colours'), FUR, look.fur, (v) => setLook({ fur: v }), true);
+      const auto = $id('nb-fur-colours').querySelector('.nb-sw-auto');
+      if (auto) { auto.title = 'His own white'; auto.setAttribute('aria-label', 'His own white'); auto.classList.add('nb-sw-fur0'); }
+    }
+    // Dragging in the colour picker sends many changes a frame: only the latest is drawn, once a frame
+    // (redrawing him for each one made the picker lag).
+    const latest = (key) => { let v = null, f = 0; return (e) => { v = e.target.value; if (!f) f = requestAnimationFrame(() => { f = 0; setLook({ [key]: v }); }); }; };
+    $id('nb-colour').addEventListener('input', latest('colour'));
+    $id('nb-cloth').addEventListener('input', latest('cloth'));
+    if ($id('nb-fur')) $id('nb-fur').addEventListener('input', latest('fur'));
     for (const k of ['hat', 'eyes', 'neck', 'body']) {
       const sel = $id(`nb-${k}`);
       for (const [v, n] of ITEMS[k]) { const o = document.createElement('option'); o.value = v; o.textContent = n; sel.append(o); }
       sel.addEventListener('change', () => setLook({ [k]: sel.value }));
     }
     const any = (list) => list[Math.floor(Math.random() * list.length)][0];
+    // (Unlocked cosmetics are in the draw too.)
+    const pool = (k) => [...ITEMS[k], ...[...COSM.entries()].filter(([, c]) => c.slot === k && c.unlocked).map(([id, c]) => [`c:${id}`, c.name])];
     $id('nb-random').addEventListener('click', () => setLook({
-      colour: Math.random() < 0.25 ? '' : any(PALETTE), cloth: any(CLOTH),
-      hat: any(ITEMS.hat), eyes: Math.random() < 0.5 ? '' : any(ITEMS.eyes), neck: Math.random() < 0.4 ? '' : any(ITEMS.neck), body: Math.random() < 0.4 ? '' : any(ITEMS.body),
+      colour: Math.random() < 0.25 ? '' : any(PALETTE), fur: Math.random() < 0.5 ? '' : any(FUR), cloth: any(CLOTH),
+      hat: any(pool('hat')), eyes: Math.random() < 0.5 ? '' : any(pool('eyes')), neck: Math.random() < 0.4 ? '' : any(pool('neck')), body: Math.random() < 0.4 ? '' : any(pool('body')),
     }));
     $id('nb-reset').addEventListener('click', () => setLook({ ...LOOK0 }));
+    // Unlocked something meanwhile: the lists catch up when you come back.
+    addEventListener('focus', () => { if ($id('st-nabbit') && $id('st-nabbit').offsetParent) loadCosmetics(); });
   }
-  window.NabbitPet = { get look() { return { ...look }; }, setLook };
+  loadBuilt(); // the pixel clothes
+  loadCosmetics(); // the catalog, once at start
+  addEventListener('nabbit-unlocked', () => loadCosmetics()); // a loot crate opened (xp-ui.js)
+  window.NabbitPet = {
+    get look() { return { ...look }; }, setLook,
+    // His pictures as he looks now (the mini player draws him): { stand, blink, nod, crouch, air } data URLs.
+    frames() { paint(); return F.stand ? { stand: F.stand.url, blink: F.blink.url, nod: F.nod.url, step: F.step.url, crouch: F.crouch.url, air: F.air.url, sing: F.sing_open.url } : null; },
+    // Changes whenever his pictures do (the mini player and the paw cursor fetch them again then).
+    get lookKey() { return `${painted}#${paintN}`; },
+    // Where he is (his box's top-left, px), which way he faces, what he's doing and where the floor is
+    // (his pet follows him: nabbit-buddy.js).
+    get pos() { return { x, y, face, state, size: SIZE * SCALE, ground: ground() }; },
+    // His status badge (nabbit-badge.js): the dance he's doing
+    // to this song, his poses as pictures, and an animation as pixel grids for a GIF.
+    get danceStyle() { try { return danceStyle(); } catch { return 'groove'; } },
+    badgePoses() { const p = badgePoseCanvases(); return Object.fromEntries(Object.entries(p).map(([k, c]) => [k, c.toDataURL()])); },
+    badgeGrids(frames) { return badgeGrids(frames); },
+    // Him standing, eyes open and shut, as he looks now with what he wears (40 × 40 pixel canvases): the
+    // Discord bot's banner and avatar (bot-look.js).
+    profileArt() { const wr = wearing(); return { stand: art({}, 4, COL, wr), blink: art({ blink: true }, 4, COL, wr) }; },
+  };
   // Settings → Appearance sets the accent on the page's root (and the theme can change it).
   new MutationObserver(() => paint()).observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
   new MutationObserver(() => paint()).observe(document.body, { attributes: true, attributeFilter: ['class', 'data-theme'] });
@@ -448,10 +688,23 @@
   syncUi();
   const show = (k) => { if (k !== lastFrame) { el.style.backgroundImage = `url(${F[k].url})`; lastFrame = k; } };
   // Where he stands: the top of the play bar when it's showing, else the bottom of the window.
+  // Kept, not measured each frame (measuring makes the page lay itself out again, every frame, after
+  // anything changes, which is slow on slower PCs): read again when the bar or the window changes.
+  let groundY = null;
   function ground() {
+    if (groundY == null) {
+      const bar = document.getElementById('lp-bar');
+      groundY = innerHeight;
+      if (bar && !bar.classList.contains('hidden')) { const b = bar.getBoundingClientRect(); if (b.height > 0) groundY = b.top; }
+    }
+    return groundY;
+  }
+  {
+    const again = () => { groundY = null; };
+    addEventListener('resize', again);
     const bar = document.getElementById('lp-bar');
-    if (bar && !bar.classList.contains('hidden')) { const b = bar.getBoundingClientRect(); if (b.height > 0) return b.top; }
-    return innerHeight;
+    if (bar) { new ResizeObserver(again).observe(bar); new MutationObserver(again).observe(bar, { attributes: true, attributeFilter: ['class', 'style'] }); }
+    new MutationObserver(again).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   }
   // Off somewhere (mostly a short way, sometimes across the window), or a rest.
   function next(now) {
@@ -579,6 +832,7 @@
   // over two, a little bigger on the sidebar's. Still when nothing's playing.
   let logoStill = true;
   function logoDance(bt) {
+    if ((window.NabbitLite && window.NabbitLite.reduceFx)) bt = null; // Reduce effects: the logos stay still
     if (!bt) {
       if (!logoStill) { for (const img of logos) { img.style.transform = ''; img.classList.remove('dancing'); } logoStill = true; }
       return;
@@ -593,18 +847,38 @@
     }
   }
   let danceX = 0;
+  // His dance by the song's genre (dance-style.js): its genre tag (your files), else its Last.fm tags
+  // (a streamed song, with your Last.fm key: looked up once a song).
+  let dStyle = 'groove', dSong = '';
+  function danceStyle() {
+    const P = window.Player, DS = window.NabbitDanceStyle;
+    if (!P || !DS) return 'groove';
+    const id = P.songId;
+    if (id === dSong) return dStyle;
+    dSong = id;
+    dStyle = DS.styleOf(P.genre);
+    const info = P.nowInfo;
+    if (dStyle === 'groove' && info && info.title && window.api && window.api.songInfo) {
+      window.api.songInfo({ artist: String(info.artist || '').split(/\s*(?:,|&| x | feat\.?)\s*/i)[0], title: info.title, lfOnly: true })
+        .then((r) => { if (dSong === id && r && r.lf && r.lf.tags) dStyle = DS.styleOf(r.lf.tags); }).catch(() => {});
+    }
+    return dStyle;
+  }
   function dance(now, bt) {
+    const style = danceStyle();
+    if (style !== 'groove') return danceAs(style, now, bt);
     const bar = Math.floor(bt.n / 4), inBar = ((bt.n % 4) + 4) % 4, ph = bt.ph;
     // The bob: down on the beat, back up by a third of the way through it.
     let key = ph < 0.3 ? 'nod' : 'stand';
     // The sway: one way and back over two beats.
     let rot = 6 * Math.sin(Math.PI * ((((bt.n % 2) + 2) % 2) + ph));
     let up = 0;
+    const off = bar % 2 === 1;
     // Every other bar, the last beat's a hop that turns him round.
-    if (bar % 2 === 1 && inBar === 3) {
+    if (off && inBar === 3) {
       up = Math.sin(Math.PI * ph) * 12; key = ph < 0.12 || ph > 0.88 ? 'nod' : 'air'; rot *= 0.3;
       if (ph > 0.5 && danceX !== bt.n) { danceX = bt.n; face = -face; }
-    } else if (bar % 2 === 1 && (inBar === 0 || inBar === 2)) {
+    } else if (off && (inBar === 0 || inBar === 2)) {
       // A step on the beat (feet together, a little along), on the off-bars.
       if (ph < 0.3) { key = 'step'; x += face * 14 * (0.3 - ph) * 0.06; }
     }
@@ -612,11 +886,195 @@
     if (key === 'nod' && now % 3900 < 120) key = 'nodBlink';
     return { key, rot, up };
   }
+  // The genre dances. Each returns his pose (key), lean (rot, degrees) and lift (up, pixels) for this
+  // moment of the beat (bt.n beats in, bt.ph through this one).
+  let stepSide = 1, stepBeat = -1;
+  function danceAs(style, now, bt) {
+    const ph = bt.ph, n = bt.n, inBar = ((n % 4) + 4) % 4;
+    let key = 'stand', rot = 0, up = 0;
+    if (style === 'headbang') {
+      // Down hard on every half beat, leaning into it.
+      const h = (ph * 2) % 1;
+      key = h < 0.35 ? 'nod' : 'stand';
+      rot = face * (h < 0.35 ? 10 * (1 - h / 0.35) : 0) + 2 * Math.sin(Math.PI * 2 * ph);
+    } else if (style === 'bounce') {
+      // A deep bounce on every beat (down on it, up between), shoulders one way then the other.
+      key = ph < 0.25 ? 'nod' : 'stand';
+      up = Math.sin(Math.PI * ph) * 6;
+      rot = (n % 2 === 0 ? 1 : -1) * 7 * Math.sin(Math.PI * Math.min(1, ph * 1.4));
+    } else if (style === 'twostep') {
+      // A step to the side on every beat (out on one, back on the next), pumping down on it.
+      if (stepBeat !== n) { stepBeat = n; stepSide = n % 2 === 0 ? 1 : -1; }
+      key = ph < 0.3 ? 'step' : 'stand';
+      if (ph < 0.3) x += stepSide * face * 0.55;
+      up = ph > 0.3 ? Math.sin(Math.PI * (ph - 0.3) / 0.7) * 3 : 0;
+      rot = stepSide * 4;
+      if (inBar === 3 && ph > 0.5 && danceX !== n) { danceX = n; face = -face; } // turns round each bar
+    } else {
+      // sway: one slow lean over the whole bar and back over the next, no hops, a soft nod on the one.
+      const t = ((n % 8) + 8) % 8 + ph;
+      rot = 9 * Math.sin((Math.PI * t) / 4);
+      key = inBar === 0 && ph < 0.25 ? 'nod' : 'stand';
+    }
+    if (key === 'stand' && now % 3900 < 120) key = 'blink';
+    if (key === 'nod' && now % 3900 < 120) key = 'nodBlink';
+    return { key, rot, up };
+  }
+  // ---------- Singing along ----------
+  // Now and then (every half a minute or so, Settings → Nabbit) he sings a bar or two with the song:
+  // one syllable a beat (or held over two), with rests, on notes of the song's key (its pentatonic
+  // scale, from the DJ analysis), and lands on the key's root. The voices are recordings (Ahh, Nah and
+  // Noo sung on E4, Mi on G4) played faster or slower for each note. Only when the key is known.
+  const VOICES = [['ahh', 64, 'open'], ['nah', 64, 'open'], ['noo', 64, 'o'], ['mi', 67, 'wide']].map(([n, midi, mouth]) => {
+    const a = new Audio(`assets/sing/${n}.mp3`);
+    a.preload = 'auto';
+    return { n, midi, mouth, a };
+  });
+  let singOn = true;
+  try { singOn = localStorage.getItem('nabbit.sing') !== '0'; } catch { /* on */ }
+  // His voice (the sounds when he sings, talks and bumps into things): Settings → Nabbit. Off keeps the
+  // singing and the speech bubbles, silent.
+  let voiceOn = true;
+  try { voiceOn = localStorage.getItem('nabbit.voice') !== '0'; } catch { /* on */ }
+  // In another window (alt-tabbed) or minimised: no singing, no comments. What he's in the middle of stops.
+  const away = () => document.hidden || !document.hasFocus();
+  const goneAway = () => { phrase = null; hush(performance.now(), true); if (talk) endTalk(); };
+  addEventListener('blur', goneAway);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) goneAway(); });
+  let phrase = null, nextSing = 0, singSong = '', voice = null;
+  // Camelot ("8B", "5A") → the key's root (0 = C) and whether it's minor.
+  function keyOfCamelot(cam) {
+    const m = /^(\d{1,2})([AB])$/.exec(String(cam || ''));
+    if (!m) return null;
+    const major = ((((Number(m[1]) - 8) * 7) % 12) + 12) % 12;
+    return m[2] === 'A' ? { tonic: (major + 9) % 12, minor: true } : { tonic: major, minor: false };
+  }
+  // His range: around his own voice (E4), so the notes aren't too squeaky or too slow.
+  const LOW = 57, HIGH = 72;
+  function makePhrase(bt, key, shift) {
+    const steps = key.minor ? [0, 3, 5, 7, 10] : [0, 2, 4, 7, 9];
+    const notes = [];
+    for (let m = LOW; m <= HIGH; m++) if (steps.includes((((m - key.tonic - shift) % 12) + 12) % 12)) notes.push(m);
+    const roots = notes.filter((m) => (((m - key.tonic - shift) % 12) + 12) % 12 === 0);
+    if (!notes.length || !roots.length) return null;
+    const near = (list, to) => list.reduce((a, b) => (Math.abs(b - to) < Math.abs(a - to) ? b : a));
+    const len = Math.random() < 0.55 ? 4 : 8;
+    // Starts on the root or the fifth near the middle of his range, steps about, ends on a root.
+    let i = notes.indexOf(near(Math.random() < 0.6 ? roots : notes.filter((m) => [0, 7].includes((((m - key.tonic - shift) % 12) + 12) % 12)).concat(roots), 64));
+    let v = VOICES[Math.floor(Math.random() * VOICES.length)];
+    const out = [];
+    for (let b = 0; b < len;) {
+      const last = b >= len - 2;
+      if (b > 0 && !last && Math.random() < 0.18) { out.push(null); b++; continue; }
+      const hold = last ? len - b : Math.random() < 0.22 && b + 2 < len - 1 ? 2 : 1;
+      if (last) i = notes.indexOf(near(roots, notes[i]));
+      if (Math.random() < 0.4) v = VOICES[Math.floor(Math.random() * VOICES.length)];
+      out.push({ midi: notes[i], v, beats: hold });
+      for (let k = 1; k < hold; k++) out.push(false); // held over
+      b += hold;
+      const step = [-2, -1, -1, 1, 1, 2][Math.floor(Math.random() * 6)];
+      i = Math.max(0, Math.min(notes.length - 1, i + step));
+    }
+    return { from: bt.n + 1, notes: out, played: -1 };
+  }
+  function hush(now, quick) {
+    if (!voice) return;
+    voice.fadeAt = Math.min(voice.fadeAt, now);
+    voice.endAt = Math.min(voice.endAt, now + (quick ? 40 : 90));
+  }
+  // How loud the song is right now (its RMS over the last half second or so, before the volume): he sings
+  // at the song's own level, so a quiet song gets a quiet Nabbit and a loud master a loud one.
+  let loud = 0.15, loudAt = 0;
+  function hearLoud(now) {
+    if (now - loudAt < 50) return;
+    const dt = loudAt ? Math.min(0.5, (now - loudAt) / 1000) : 0.05;
+    loudAt = now;
+    const r = window.PlayerFx && window.PlayerFx.rms ? window.PlayerFx.rms() : null;
+    if (r == null) return;
+    loud += (r - loud) * (1 - Math.exp(-dt / 0.5));
+  }
+  function sing(n, now, period) {
+    const vol = window.Player ? window.Player.volume : 0;
+    if (!(vol > 0.001)) return;
+    hush(now, true);
+    try {
+      // Voice off (Settings → Nabbit): he still sings, mouth and all, without a sound.
+      const rate = 2 ** ((n.midi - n.v.midi) / 12);
+      const a = voiceOn ? n.v.a.cloneNode() : null;
+      if (a) {
+        a.preservesPitch = false;
+        a.playbackRate = rate;
+        // His voice well under the song (about 10 dB: the song carries it, he's in the background); the
+        // recordings' level is about 0.2 RMS (−14 dB). Never past half his full voice.
+        a.volume = Math.min(1, vol * Math.min(0.5, (loud * 0.32) / 0.2));
+        a.play().catch(() => {});
+      }
+      const dur = ((n.v.a.duration || 0.75) / rate) * 1000;
+      const end = now + Math.min(dur, n.beats * period - 40);
+      voice = { a, mouth: n.v.mouth, vol: a ? a.volume : 0, fadeAt: end - 90, endAt: end, mouthUntil: Math.min(end, now + dur * 0.85) };
+    } catch { /* no audio output */ }
+    tootle();
+  }
+  // Each frame: a phrase started at a bar's first beat now and then, the next note on each beat, the
+  // voice faded out at its end. → the mouth to show ('open' | 'o' | 'wide'), or null.
+  function singTick(now, bt) {
+    if (bt && singOn) hearLoud(now);
+    if (voice) {
+      if (now >= voice.endAt) { try { if (voice.a) voice.a.pause(); } catch { /* gone */ } voice = null; }
+      else if (now >= voice.fadeAt && voice.a) voice.a.volume = Math.max(0, voice.vol * (1 - (now - voice.fadeAt) / Math.max(1, voice.endAt - voice.fadeAt)));
+    }
+    const P = window.Player, g = bt && P && P.beat;
+    const song = (P && P.songId) || '';
+    if (song !== singSong) { singSong = song; phrase = null; hush(now, true); nextSing = now + 10000 + Math.random() * 15000; }
+    if (!bt || !singOn || calm.matches || !g || !g.camelot || away()) { if (phrase) { phrase = null; hush(now); } return voice && now < voice.mouthUntil ? voice.mouth : null; }
+    const key = keyOfCamelot(g.camelot);
+    if (!phrase && key && now > nextSing && ((bt.n % 4) + 4) % 4 === 3 && bt.ph > 0.5) phrase = makePhrase(bt, key, Math.round(g.shift || 0));
+    if (phrase) {
+      const k = bt.n - phrase.from;
+      if (k >= phrase.notes.length || k < -1) { phrase = null; nextSing = now + 22000 + Math.random() * 30000; }
+      else if (k >= 0 && k !== phrase.played && bt.ph < 0.35) {
+        phrase.played = k;
+        const n = phrase.notes[k];
+        if (n) sing(n, now, bt.period);
+        else if (n === null) hush(now);
+      }
+    }
+    return voice && now < voice.mouthUntil ? voice.mouth : null;
+  }
+  // Music notes floating up from him while he sings, in his colour.
+  const GLYPHS = [
+    ['..#...', '..##..', '..#.#.', '..#..#', '..#...', '###...', '###...', '.#....'],
+    ['.#####', '.#...#', '.#...#', '.#...#', '##..##', '##..##'],
+  ];
+  let notesUp = [];
+  function tootle() {
+    if (calm.matches) return;
+    const b = el.getBoundingClientRect();
+    const col = COL ? `rgb(${COL.line.join(',')})` : '#ff2a1f';
+    notesUp.push({ x: b.left + b.width * (face > 0 ? 0.72 : 0.28) + (Math.random() - 0.5) * 10, y: b.top + b.height * 0.25, vx: face * (8 + Math.random() * 22), vy: -(40 + Math.random() * 25),
+      life: 0, max: 1.5 + Math.random() * 0.5, g: GLYPHS[Math.random() < 0.6 ? 0 : 1], col, wob: Math.random() * 6 });
+    if (notesUp.length > 24) notesUp.shift();
+  }
+  function drawNotes(dt) {
+    notesUp = notesUp.filter((m) => (m.life += dt) < m.max);
+    for (const m of notesUp) {
+      m.x += (m.vx + Math.sin(m.life * 5 + m.wob) * 14) * dt; m.y += m.vy * dt;
+      dg.globalAlpha = Math.min(1, (m.max - m.life) / 0.5) * Math.min(1, m.life / 0.15);
+      dg.fillStyle = m.col;
+      const px = 2, x0 = Math.round(m.x / px) * px, y0 = Math.round(m.y / px) * px;
+      m.g.forEach((row, yy) => { for (let xx = 0; xx < row.length; xx++) if (row[xx] === '#') dg.fillRect(x0 + xx * px, y0 + yy * px, px, px); });
+    }
+  }
+  if ($id('nb-sing')) { $id('nb-sing').checked = singOn; $id('nb-sing').addEventListener('change', (e) => { window.NabbitPet.sings = e.target.checked; if (!singOn) { phrase = null; hush(performance.now(), true); } }); }
+  if ($id('nb-voice')) { $id('nb-voice').checked = voiceOn; $id('nb-voice').addEventListener('change', (e) => { window.NabbitPet.talkSounds = e.target.checked; if (!voiceOn) hush(performance.now(), true); }); }
+  window.NabbitPet && Object.defineProperty(window.NabbitPet, 'talkSounds', { get: () => voiceOn, set: (v) => { voiceOn = !!v; try { localStorage.setItem('nabbit.voice', voiceOn ? '1' : '0'); } catch { /* not kept */ } }, configurable: true });
+  window.NabbitPet && Object.defineProperty(window.NabbitPet, 'sings', { get: () => singOn, set: (v) => { singOn = !!v; try { localStorage.setItem('nabbit.sing', singOn ? '1' : '0'); } catch { /* not kept */ } }, configurable: true });
+
   // ---------- Dust ----------
   // Little square puffs (pixel-sized) where he lands, bounces, hits a wall or skids.
   const dust = document.createElement('canvas');
   dust.setAttribute('aria-hidden', 'true');
-  Object.assign(dust.style, { position: 'fixed', inset: '0', pointerEvents: 'none', zIndex: '59', imageRendering: 'pixelated' });
+  Object.assign(dust.style, { position: 'fixed', inset: '0', pointerEvents: 'none', zIndex: '59', imageRendering: 'pixelated', display: 'none' });
   document.body.append(dust);
   const dg = dust.getContext('2d');
   let motes = [];
@@ -624,9 +1082,13 @@
   fitDust();
   addEventListener('resize', fitDust);
   // n motes at (px, py); side: which way they mostly go (−1 left, 1 right, 0 both).
+  let shadeAt = -1e9, shadeV = '#9c9c98';
   function puff(px, py, n, side) {
-    if (calm.matches) return;
-    const shade = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim() || '#9c9c98';
+    if (calm.matches || (window.NabbitLite && window.NabbitLite.reduceFx)) return; // Reduce effects: no dust
+    // The theme's grey, read at most once a second (reading styles each frame is slow).
+    const nowS = performance.now();
+    if (nowS - shadeAt > 1000) { shadeAt = nowS; shadeV = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim() || '#9c9c98'; }
+    const shade = shadeV;
     for (let i = 0; i < Math.round(n); i++) {
       const dir = side || (Math.random() < 0.5 ? -1 : 1);
       motes.push({ x: px + (Math.random() - 0.5) * 18, y: py - Math.random() * 4, vx: dir * (40 + Math.random() * 160), vy: -(30 + Math.random() * 120),
@@ -634,18 +1096,30 @@
     }
     if (motes.length > 300) motes = motes.slice(-300);
   }
+  let dustDirty = false, dustBox = null;
   function drawDust(dt) {
-    if (!motes.length) return;
-    dg.clearRect(0, 0, dust.width, dust.height);
+    // Nothing to draw: the canvas is taken out of the picture (a window-sized layer over everything
+    // costs the graphics card on every frame, even empty).
+    if (!motes.length && !notesUp.length) { if (dustDirty) { dg.clearRect(0, 0, dust.width, dust.height); dustDirty = false; dust.style.display = 'none'; } return; }
+    if (!dustDirty) dust.style.display = '';
+    dustDirty = true;
+    // Only the part drawn on last frame is cleared (not the whole window).
+    if (notesUp.length || !dustBox) dg.clearRect(0, 0, dust.width, dust.height);
+    else dg.clearRect(dustBox[0], dustBox[1], dustBox[2] - dustBox[0], dustBox[3] - dustBox[1]);
+    dustBox = null;
+    drawNotes(dt);
     motes = motes.filter((m) => (m.life += dt) < m.max);
     for (const m of motes) {
       m.vy += 260 * dt; m.vx *= 1 - 2.5 * dt; m.vy *= 1 - 1.5 * dt;
       m.x += m.vx * dt; m.y += m.vy * dt;
       dg.globalAlpha = 0.75 * (1 - m.life / m.max);
       dg.fillStyle = m.color;
-      dg.fillRect(Math.round(m.x / 3) * 3, Math.round(m.y / 3) * 3, m.size, m.size);
+      const mx = Math.round(m.x / 3) * 3, my = Math.round(m.y / 3) * 3;
+      dg.fillRect(mx, my, m.size, m.size);
+      if (!dustBox) dustBox = [mx - 2, my - 2, mx + m.size + 2, my + m.size + 2];
+      else { dustBox[0] = Math.min(dustBox[0], mx - 2); dustBox[1] = Math.min(dustBox[1], my - 2); dustBox[2] = Math.max(dustBox[2], mx + m.size + 2); dustBox[3] = Math.max(dustBox[3], my + m.size + 2); }
     }
-    if (!motes.length) dg.clearRect(0, 0, dust.width, dust.height);
+    dg.globalAlpha = 1;
   }
 
   // ---------- Picking him up ----------
@@ -702,11 +1176,135 @@
     if (Math.abs(vx) > 20) face = vx < 0 ? -1 : 1;
     el.style.cursor = 'grab';
   };
+  // Thrown by the music (the first drop: drop-throw.js): up and away, tumbling, as if you'd flung him.
+  // Not while you're holding him, already flying, or with reduced motion.
+  function fling(o = {}) {
+    if (calm.matches || state === 'held' || state === 'fly' || state === 'skid' || state === 'down' || state === 'getup') return false;
+    const dir = o.dir || (x > innerWidth / 2 ? -1 : 1);
+    vx = dir * (o.vx != null ? o.vx : 700 + Math.random() * 600);
+    vy = -(o.vy != null ? o.vy : 1100 + Math.random() * 500);
+    state = 'fly'; hop = null; fallFrom = y; hard = true; spin = 0; face = dir;
+    if (o.say && !talk) say(o.say);
+    return true;
+  }
   el.addEventListener('pointerup', drop);
   el.addEventListener('pointercancel', drop);
   el.addEventListener('lostpointercapture', drop);
 
   let last = performance.now();
+  // ---------- Talking ----------
+  // A speech bubble over his head: it pops up, the words type in a letter at a time (each one hops
+  // into place) while his mouth moves and he chatters in his voice (assets/voice), it stays long enough to read,
+  // then it pops away. NabbitPet.say(text, { by }) — nabbit-talk.js has him read out comments.
+  const bub = document.createElement('div');
+  bub.className = 'nb-bubble hidden';
+  bub.setAttribute('role', 'status');
+  bub.setAttribute('aria-live', 'polite');
+  const bubIn = document.createElement('div'), bubText = document.createElement('div'), bubBy = document.createElement('div');
+  bubIn.className = 'nb-bin'; bubText.className = 'nb-btext'; bubBy.className = 'nb-bby';
+  bubIn.append(bubText, bubBy);
+  bub.append(bubIn);
+  document.body.append(bub);
+  let talk = null;
+  // His talking voice: 30 short syllables (assets/voice/1–30.wav), a random one every few letters,
+  // each a touch higher or lower, at the player's volume.
+  const TALK = Array.from({ length: 30 }, (_, i) => { const a = new Audio(`assets/voice/${i + 1}.wav`); a.preload = 'auto'; return a; });
+  let lastSyl = -1;
+  function blip() {
+    const vol = window.Player ? window.Player.volume : 0.5;
+    if (!(vol > 0.001) || !window.NabbitPet || window.NabbitPet.talkSounds === false) return;
+    try {
+      let i = Math.floor(Math.random() * TALK.length);
+      if (i === lastSyl) i = (i + 1) % TALK.length;
+      lastSyl = i;
+      const a = TALK[i].cloneNode();
+      a.preservesPitch = false;
+      a.playbackRate = 0.92 + Math.random() * 0.2;
+      a.volume = Math.min(1, vol * 0.55);
+      a.play().catch(() => {});
+    } catch { /* no audio output */ }
+  }
+  // Thrown into a wall or the floor: one of his syllables, louder and higher the harder he hits
+  // (speed in px/s). Not more than one every 150 ms, so a run of small bounces doesn't chatter.
+  let lastOuch = 0;
+  function ouch(speed) {
+    const now = performance.now();
+    if (speed < 260 || now - lastOuch < 150) return;
+    lastOuch = now;
+    const vol = window.Player ? window.Player.volume : 0.5;
+    if (!(vol > 0.001) || !window.NabbitPet || window.NabbitPet.talkSounds === false) return;
+    const p = Math.min(1, (speed - 260) / 2200);
+    try {
+      let i = Math.floor(Math.random() * TALK.length);
+      if (i === lastSyl) i = (i + 1) % TALK.length;
+      lastSyl = i;
+      const a = TALK[i].cloneNode();
+      a.preservesPitch = false;
+      a.playbackRate = 1.05 + p * 0.45 + Math.random() * 0.08;
+      a.volume = Math.min(1, vol * (0.35 + p * 0.5));
+      a.play().catch(() => {});
+    } catch { /* no audio output */ }
+  }
+  function say(text, opts = {}) {
+    const words = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!words || away()) return false; // not while you're in another window
+    if (talk) endTalk(true);
+    bubText.textContent = '';
+    bubBy.textContent = opts.by ? `— ${opts.by}` : '';
+    bubBy.classList.remove('on');
+    bub.classList.remove('hidden', 'out');
+    bubIn.classList.remove('pop'); void bubIn.offsetWidth; bubIn.classList.add('pop');
+    const now = performance.now();
+    talk = { chars: [...words], i: 0, nextAt: now + 260, holdUntil: 0, n: 0, quick: calm.matches };
+    if (talk.quick) { bubText.textContent = words; talk.i = talk.chars.length; bubBy.classList.add('on'); }
+    return true;
+  }
+  function endTalk(now) {
+    if (!talk) return;
+    talk = null;
+    if (now === true) { bub.classList.add('hidden'); return; }
+    bub.classList.add('out');
+    setTimeout(() => { if (!talk) bub.classList.add('hidden'); }, 260);
+  }
+  // Each frame: the next letters, and the mouth to show (or null).
+  function talkTick(now) {
+    if (!talk) return null;
+    if (talk.i < talk.chars.length) {
+      while (talk.i < talk.chars.length && now >= talk.nextAt) {
+        const ch = talk.chars[talk.i++];
+        // Letters go into a word (kept on one line); a space ends it, where the line may wrap.
+        if (ch === ' ') { bubText.append(' '); talk.word = null; } else {
+          if (!talk.word) { talk.word = document.createElement('span'); talk.word.className = 'nb-w'; bubText.append(talk.word); }
+          const sp = document.createElement('span');
+          sp.className = 'nb-ch';
+          sp.textContent = ch;
+          talk.word.append(sp);
+        }
+        talk.nextAt += /[.!?]/.test(ch) ? 220 : /[,;:]/.test(ch) ? 120 : 30;
+        if (/[\p{L}\p{N}]/u.test(ch) && talk.n++ % 4 === 0) blip(); // a syllable every few letters
+      }
+      if (talk.i >= talk.chars.length) { bubBy.classList.add('on'); talk.holdUntil = now + Math.max(2600, talk.chars.length * 55); }
+      const c = talk.chars[talk.i - 1] || ' ';
+      return /[\s.,!?;:]/.test(c) ? null : ['open', 'o', 'open', 'wide'][Math.floor(now / 90) % 4];
+    }
+    if (now >= talk.holdUntil) endTalk(now);
+    return null;
+  }
+  function placeBubble() {
+    if (bub.classList.contains('hidden')) return;
+    const w = bub.offsetWidth, hgt = bub.offsetHeight, half = (SIZE * SCALE) / 2;
+    const cx = x + half, top = y + 8;
+    const left = Math.max(8, Math.min(innerWidth - w - 8, cx - w / 2));
+    const above = top - hgt - 8 > 8;
+    bub.classList.toggle('below', !above);
+    bub.style.setProperty('--tail', `${Math.round(Math.max(14, Math.min(w - 14, cx - left)))}px`);
+    bub.style.transform = `translate(${Math.round(left)}px, ${Math.round(above ? top - hgt - 8 : y + SIZE * SCALE + 6)}px)`;
+  }
+  if (window.NabbitPet) {
+    Object.assign(window.NabbitPet, { say, fling, beat: () => beatNow(performance.now()), hush: () => endTalk(performance.now()) });
+    Object.defineProperty(window.NabbitPet, 'talking', { get: () => !!talk, configurable: true });
+  }
+
   function tick(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
@@ -716,6 +1314,8 @@
     logoDance(calm.matches ? null : (bt || beatNow(now)));
     if (bt && state !== 'dance' && (state === 'idle' || !hop || now - hop.t0 >= CROUCH + AIR + LAND)) { state = 'dance'; hop = null; }
     if (!bt && state === 'dance') { state = 'idle'; until = now + 600; }
+    const sang = singTick(now, state === 'dance' ? bt : null), talking = talkTick(now);
+    const mouthNow = sang || (state === 'dance' ? talking : null);
     // How far his (turned) square reaches from its middle: the floor and the window's sides are kept
     // to that, so a tumbling or lying Nabbit rests on the floor instead of sinking into it.
     const half = (SIZE * SCALE) / 2, r0 = reach(lastFrame || 'stand', curRot);
@@ -734,11 +1334,13 @@
       rot = spin;
       key = 'air';
       // Off the sides and the top: bounced back, with a puff of dust.
-      if (x < minX && vx < 0) { x = minX; vx = -vx * 0.55; puff(x + half - r0.left, y + SIZE * SCALE / 2, Math.abs(vx) / 90, 1); hard = true; }
-      if (x > maxX && vx > 0) { x = maxX; vx = -vx * 0.55; puff(x + half + r0.right, y + SIZE * SCALE / 2, Math.abs(vx) / 90, -1); hard = true; }
-      if (y < r0.up - half && vy < 0) { y = r0.up - half; vy = -vy * 0.4; }
+      if (x < minX && vx < 0) { ouch(-vx); x = minX; vx = -vx * 0.55; puff(x + half - r0.left, y + SIZE * SCALE / 2, Math.abs(vx) / 90, 1); hard = true; }
+      if (x > maxX && vx > 0) { ouch(vx); x = maxX; vx = -vx * 0.55; puff(x + half + r0.right, y + SIZE * SCALE / 2, Math.abs(vx) / 90, -1); hard = true; }
+      if (y < r0.up - half && vy < 0) { ouch(-vy); y = r0.up - half; vy = -vy * 0.4; }
       if (y >= floor && vy > 0) {
         y = floor;
+        // A drop from high enough, or a throw: he says so (a gentle set-down stays quiet).
+        if (vy > 420 || floor - fallFrom > 60) ouch(Math.hypot(vy, vx * 0.5));
         puff(x + SIZE * SCALE / 2, ground(), Math.min(26, 4 + vy / 70 + Math.abs(vx) / 120), 0);
         if (vy > 420) { vy = -vy * 0.36; vx *= 0.75; hard = true; } // a bounce
         else {
@@ -770,6 +1372,7 @@
       if (u >= 1) { state = 'idle'; until = now + 500 + Math.random() * 1200; }
     } else if (state === 'dance') {
       ({ key, rot, up } = dance(now, bt));
+      if (mouthNow && key !== 'air') key = `${key === 'nod' || key === 'nodBlink' || key === 'step' ? 'singNod' : 'sing'}_${mouthNow}`;
     } else if (state === 'go' && hop && !calm.matches) {
       const t = now - hop.t0;
       if (t < CROUCH) key = 'crouch';
@@ -785,9 +1388,10 @@
       }
     } else {
       if (state === 'go') state = 'idle';
-      if (now > until) next(now);
+      if (now > until && !talk) next(now); // he stops to talk
       if (now % 4200 < 140) key = 'blink';
     }
+    if (talking && !sang && (key === 'stand' || key === 'blink')) key = `talk_${talking}`;
     show(key);
     // keep the box as turned this frame inside the window
     const r1 = reach(key, rot);
@@ -798,8 +1402,25 @@
     if (state !== 'held') y = Math.min(y, floor1);
     y = Math.max(r1.up - half, y);
     curRot = rot;
-    el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) rotate(${rot.toFixed(1)}deg) scaleX(${face})`;
-    requestAnimationFrame(tick);
+    // Written only when it changed (each write makes the page work out its styles again).
+    const tf = `translate(${Math.round(x)}px, ${Math.round(y)}px) rotate(${rot.toFixed(1)}deg) scaleX(${face})`;
+    if (tf !== lastTf) { el.style.transform = tf; lastTf = tf; }
+    placeBubble();
+    nextTick();
+  }
+  // Every screen frame while he's doing something (dancing, held, flying, falling, hopping); a calmer
+  // 20 a second while he stands about; 5 a second while you're in another window (or it's minimised).
+  let lastTf = '';
+  function nextTick() {
+    // (Music playing counts as busy: he listens for the beat every frame.)
+    const P = window.Player;
+    const busy = state === 'held' || state === 'fly' || state === 'skid' || state === 'dance' || state === 'getup' || (state === 'go' && hop) || talk || motes.length
+      || !!(P && P.isPlaying);
+    const away = document.hidden || !document.hasFocus();
+    // Performance mode (perf.js): he's napping (hidden): twice a second, just to notice it's over.
+    if (document.documentElement.classList.contains('perf-mode')) { setTimeout(() => requestAnimationFrame(tick), 500); return; }
+    if (busy && !away) requestAnimationFrame(tick);
+    else setTimeout(() => requestAnimationFrame(tick), away ? 200 : 50);
   }
   requestAnimationFrame(tick);
 })();
