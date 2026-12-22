@@ -100,7 +100,7 @@ test('movies & tv: signing in to Jellyfin, finding a show\'s episodes on it, and
   assert.deepStrictEqual(Object.keys(eps), ['1:1', '1:2']);
   assert.ok(!JSON.stringify(eps).includes('TOKEN123'));
   const r = await mtv.resolve(eps['1:2'][0].key);
-  assert.strictEqual(r.url, 'http://nas:8096/Videos/ep2/stream?static=true&api_key=TOKEN123');
+  assert.strictEqual(r.url, 'http://nas:8096/Videos/ep2/stream?static=true&ApiKey=TOKEN123');
   assert.strictEqual(r.name, 'GoT · S1E2 · Kingsroad');
   assert.strictEqual(await mtv.resolve('srv:000000000000:ep2'), null);
   assert.strictEqual(await mtv.resolve('http://evil/x'), null);

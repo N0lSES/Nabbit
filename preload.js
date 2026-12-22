@@ -56,7 +56,7 @@ contextBridge.exposeInMainWorld('api', {
   mtvTitle: (kind, id) => ipcRenderer.invoke('mtv-title', kind, id),
   mtvSeason: (id, n) => ipcRenderer.invoke('mtv-season', id, n),
   mtvPerson: (id) => ipcRenderer.invoke('mtv-person', id),
-  mtvWhere: (kind, id) => ipcRenderer.invoke('mtv-where', kind, id),
+  mtvWhere: (kind, id, names, year) => ipcRenderer.invoke('mtv-where', kind, id, names, year),
   mtvHave: () => ipcRenderer.invoke('mtv-have'),
   mtvReindex: () => ipcRenderer.invoke('mtv-reindex'),
   mtvServerAdd: (o) => ipcRenderer.invoke('mtv-server-add', o),

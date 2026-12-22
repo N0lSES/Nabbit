@@ -66,37 +66,30 @@
   }
 
   let root = null, body = null, bar = null, qIn = null, backBtn = null;
-  let conf = null, list = [], have = { movie: new Set(), tv: new Set() }, local = null, localAt = 0;
+  let conf = null, list = [], have = { movie: new Set(), tv: new Set(), named: {} }, local = null, localAt = 0;
   const stack = []; // views: { v: 'browse' | 'search' | 'title' | 'person' | 'genre' | 'list' | 'setup', … , scroll }
   const viewNow = () => stack[stack.length - 1];
 
   // ---------- Your own files, matched by name ----------
-  const norm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/['’`]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/^(the|a|an) /, '').trim();
+  const TM = window.TitleMatch;
   async function loadLocal(force) {
     if (!force && local && Date.now() - localAt < 120e3) return local;
     try {
       const sh = await api.vpShows(false);
-      const movies = new Map(), shows = new Map();
-      for (const f of (sh && sh.rest) || []) if (f.movie) { const k = norm(f.movie.title); if (!movies.has(k)) movies.set(k, []); movies.get(k).push({ file: f.file, year: f.movie.year, seen: f.seen }); }
+      const movies = [], shows = [];
+      for (const f of (sh && sh.rest) || []) if (f.movie) movies.push({ title: f.movie.title, year: f.movie.year, file: f.file, seen: f.seen });
       for (const s of (sh && sh.shows) || []) {
         const eps = new Map();
         for (const se of s.seasons) for (const e of se.eps) eps.set(`${e.season}:${e.ep}`, { file: e.file, seen: e.seen });
-        shows.set(norm(s.name), { name: s.name, eps, upNext: s.upNext });
+        shows.push({ title: s.name, name: s.name, eps, upNext: s.upNext });
       }
-      local = { movies, shows };
+      local = { movies: TM.index(movies), shows: TM.index(shows) };
       localAt = Date.now();
-    } catch { local = local || { movies: new Map(), shows: new Map() }; }
+    } catch { local = local || { movies: TM.index([]), shows: TM.index([]) }; }
     return local;
   }
-  const localMovie = (t) => {
-    if (!local) return null;
-    for (const name of [t.title, t.original].filter(Boolean)) {
-      const hit = (local.movies.get(norm(name)) || []).find((m) => !t.year || !m.year || Math.abs(m.year - t.year) <= 1);
-      if (hit) return hit;
-    }
-    return null;
-  };
-  const localShow = (t) => (local ? local.shows.get(norm(t.title)) || null : null);
+  const localMovie = (t) => (local ? TM.find(local.movies, [t.title, t.original], t.year) : null);
+  const localShow = (t) => (local ? TM.find(local.shows, [t.title, t.original], t.year) : null);
   const onPc = (c) => (c.kind === 'movie' ? !!localMovie(c) : !!localShow(c));
 
   // ---------- Pieces ----------
@@ -110,7 +103,7 @@
     if (c.rating) pic.append(h('span', 'mtv-rate', `★ ${c.rating.toFixed(1)}`));
     const badges = h('span', 'mtv-badges');
     if (onPc(c)) badges.append(h('i', 'mtv-b pc', 'On this PC'));
-    if (have[c.kind] && have[c.kind].has(c.id)) badges.append(h('i', 'mtv-b srv', 'On your server'));
+    if ((have[c.kind] && have[c.kind].has(c.id)) || (have.named[c.kind] && TM.find(have.named[c.kind], [c.title, c.original], c.year))) badges.append(h('i', 'mtv-b srv', 'On your server'));
     if (badges.childNodes.length) pic.append(badges);
     el.append(pic, h('b', null, c.title), h('span', 'mtv-sub', [c.year, c.kind === 'tv' ? 'Show' : 'Film'].filter(Boolean).join(' · ')));
     el.onclick = () => go({ v: 'title', kind: c.kind, id: c.id });
@@ -250,7 +243,8 @@
     return b;
   }
   async function paintTitle(el, v) {
-    const [t, where] = await Promise.all([api.mtvTitle(v.kind, v.id), api.mtvWhere(v.kind, v.id).catch(() => (v.kind === 'tv' ? {} : [])), loadLocal(), refreshList()]);
+    const [t] = await Promise.all([api.mtvTitle(v.kind, v.id), loadLocal(), refreshList()]);
+    const where = await api.mtvWhere(v.kind, v.id, [t.title, t.original], t.year).catch(() => (v.kind === 'tv' ? {} : []));
     t.original = '';
     const lm = v.kind === 'movie' ? localMovie(t) : null;
     const ls = v.kind === 'tv' ? localShow(t) : null;
@@ -323,7 +317,7 @@
   function nextEpisode(t, ls, where) {
     const order = [];
     for (const s of t.seasons.filter((x) => x.n > 0)) for (let e = 1; e <= s.eps; e++) order.push([s.n, e]);
-    const keyOf = (s, e) => { const lf = ls && ls.eps.get(`${s}:${e}`); if (lf) return { key: lf.file, seen: lf.seen }; const w = where[`${s}:${e}`]; return w && w.length ? { key: w[0].key, seen: null } : null; };
+    const keyOf = (s, e) => { const lf = ls && ls.eps.get(`${s}:${e}`); if (lf) return { key: lf.file, seen: lf.seen }; const w = where[`${s}:${e}`]; return w && w.length ? { key: w[0].key, seen: w[0].seen || null } : null; };
     let last = -1;
     order.forEach(([s, e], i) => { const k = keyOf(s, e); if (k && k.seen && (k.seen.done || k.seen.t > 10)) last = k.seen.done ? i + 1 : i; });
     for (let i = Math.max(0, last); i < order.length; i++) { const k = keyOf(...order[i]); if (k) return { key: k.key, label: `${last > 0 ? 'Carry on' : 'Play'}: S${order[i][0]} E${order[i][1]}` }; }
@@ -375,9 +369,10 @@
     else if (plg) { pic.type = 'button'; pic.title = `Stream S${sn} E${e.n}`; pic.onclick = () => playPlugin(epQuery, pic); }
     if (e.still) { const i = h('img'); i.loading = 'lazy'; i.alt = ''; i.src = e.still; i.onload = () => i.classList.add('in'); pic.append(i); }
     if (can || plg) pic.append(h('span', 'mtv-ep-play', '▶'));
-    if (lf && lf.seen) {
-      if (lf.seen.done) pic.append(h('span', 'mtv-ep-seen', '✓ Watched'));
-      else if (lf.seen.d && lf.seen.t > 10) { const b = h('i', 'mtv-ep-bar'); b.style.width = `${Math.min(100, (lf.seen.t / lf.seen.d) * 100)}%`; pic.append(b); }
+    const seen = (lf && lf.seen) || (srv[0] && srv[0].seen);
+    if (seen) {
+      if (seen.done) pic.append(h('span', 'mtv-ep-seen', '✓ Watched'));
+      else if (seen.d && seen.t > 10) { const b = h('i', 'mtv-ep-bar'); b.style.width = `${Math.min(100, (seen.t / seen.d) * 100)}%`; pic.append(b); }
     }
     const txt = h('div', 'mtv-ep-t');
     const hd = h('div', 'mtv-ep-h');
@@ -510,7 +505,7 @@
   let haveAt = 0;
   async function refreshHave(force) {
     if (!force && Date.now() - haveAt < 60e3) return;
-    try { const r = await api.mtvHave(); have = { movie: new Set(r.movie), tv: new Set(r.tv) }; haveAt = Date.now(); } catch { /* none */ }
+    try { const r = await api.mtvHave(); have = { movie: new Set(r.movie), tv: new Set(r.tv), named: r.named ? { movie: TM.index(r.named.movie), tv: TM.index(r.named.tv) } : {} }; haveAt = Date.now(); } catch { /* none */ }
   }
   async function refreshList() { try { list = await api.mtvList(); } catch { /* none */ } }
 

@@ -13218,6 +13218,7 @@ const { vpLib, videoMoves, ytMovingSet } = require('./lib/video/video-main.js')(
   net,
   remote: (key) => (typeof key === 'string' && key.startsWith('plg:') ? pluginStreams.get(key) || null : moviesTv.resolve(key)),
   remotePlayed: (key) => (typeof key === 'string' && key.startsWith('plg:') ? undefined : moviesTv.played(key)),
+  remotePicture: (key) => (typeof key === 'string' && key.startsWith('srv:') ? moviesTv.picture(key) : null),
 });
 
 // ---------- Compressor ----------
