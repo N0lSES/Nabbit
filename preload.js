@@ -38,6 +38,14 @@ contextBridge.exposeInMainWorld('api', {
   vpFolderAdd: () => ipcRenderer.invoke('vp-folder-add'),
   vpFolderRemove: (dir) => ipcRenderer.invoke('vp-folder-remove', dir),
   vpMark: (file, done) => ipcRenderer.invoke('vp-mark', file, done),
+  // Nabbit's apps (apps.js)
+  appsList: (o) => ipcRenderer.invoke('apps-list', o),
+  appsInstall: (id) => ipcRenderer.invoke('apps-install', id),
+  appsRemove: (id) => ipcRenderer.invoke('apps-remove', id),
+  appsOpen: (id) => ipcRenderer.invoke('apps-open', id),
+  appsStreamtap: () => ipcRenderer.invoke('apps-streamtap'),
+  appsStreamtapDevice: (name) => ipcRenderer.invoke('apps-streamtap-device', name),
+  onAppsProgress: (cb) => ipcRenderer.on('apps-progress', (_e, d) => cb(d)),
   // Movies & TV (movies-tv.js)
   mtvConfig: () => ipcRenderer.invoke('mtv-config'),
   mtvKey: (k) => ipcRenderer.invoke('mtv-key', k),

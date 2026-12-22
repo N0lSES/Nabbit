@@ -13204,6 +13204,8 @@ ytHome = require('./youtube-home.js').setup({
 });
 // Movies & TV: TMDB for what films and shows are, your own files and media server for playing them.
 const moviesTv = require('./movies-tv.js').setup({ app, ipcMain, net, enc, dec, open: secretOpen });
+// Nabbit's apps (Toolbox → Apps): small programs of its own, each from its own repository's releases.
+require('./apps.js').setup({ app, ipcMain, net, shell, execFile, send: (ch, d) => send(ch, d) });
 const { vpLib, videoMoves, ytMovingSet } = require('./video-main.js')({
   app, ipcMain, dialog, FFMPEG, FFPROBE, bgSpawn, downloadDir, isFile, uniquePath, libKnown, libLoad, libSave, win: () => win,
   net,

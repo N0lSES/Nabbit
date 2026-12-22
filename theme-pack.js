@@ -37,29 +37,31 @@ function pack(files) {
   return Buffer.concat([...parts, cd, end]);
 }
 
-/** A zip → [{ name, data }] (throws when it isn't one, or is too big). */
-function unzip(buf) {
+/** A zip → [{ name, data }] (throws when it isn't one, or is too big). limit, what: for zips other than themes
+ *  (apps.js), whose files must all be readable. */
+function unzip(buf, limit = LIMIT, what = 'theme') {
   let e = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (buf.readUInt32LE(i) === 0x06054b50) { e = i; break; }
-  if (e < 0) throw new Error('That isn’t a theme file (not a zip).');
+  if (e < 0) throw new Error(`That isn’t ${what === 'app' ? 'an app' : `a ${what}`} file (not a zip).`);
   const count = buf.readUInt16LE(e + 10);
-  if (count > LIMIT.files) throw new Error('That theme has too many files.');
+  if (count > limit.files) throw new Error(`That ${what} has too many files.`);
   let p = buf.readUInt32LE(e + 16), total = 0;
   const out = [];
   for (let i = 0; i < count; i++) {
-    if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error('The theme file is damaged.');
+    if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error(`The ${what} file is damaged.`);
     const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20), real = buf.readUInt32LE(p + 24);
     const nl = buf.readUInt16LE(p + 28), xl = buf.readUInt16LE(p + 30), cl = buf.readUInt16LE(p + 32), at = buf.readUInt32LE(p + 42);
     const name = buf.slice(p + 46, p + 46 + nl).toString('utf8');
     p += 46 + nl + xl + cl;
-    if (name.endsWith('/')) continue; // a folder
-    if (real > LIMIT.each || (total += real) > LIMIT.total) throw new Error('That theme is too big (60 MB at most).');
-    if (buf.readUInt32LE(at) !== 0x04034b50) throw new Error('The theme file is damaged.');
+    if (/[\\/]$/.test(name)) continue; // a folder
+    if (real > limit.each || (total += real) > limit.total) throw new Error(`That ${what} is too big (${Math.round(limit.total / 1048576)} MB at most).`);
+    if (buf.readUInt32LE(at) !== 0x04034b50) throw new Error(`The ${what} file is damaged.`);
     const start = at + 30 + buf.readUInt16LE(at + 26) + buf.readUInt16LE(at + 28);
     const raw = buf.slice(start, start + size);
     let data;
     if (method === 0) data = raw;
-    else if (method === 8) data = zlib.inflateRawSync(raw, { maxOutputLength: LIMIT.each });
+    else if (method === 8) data = zlib.inflateRawSync(raw, { maxOutputLength: limit.each });
+    else if (what !== 'theme') throw new Error(`That ${what} is packed in a way Nabbit can’t read.`);
     else continue; // some other packing: skipped
     out.push({ name, data });
   }

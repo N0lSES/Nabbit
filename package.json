@@ -37,9 +37,14 @@
       "src/**/*",
       "themes/**/*",
       "cosmetics/**/*",
+      "apps/**/*",
       "LICENSE",
       "CHANGELOG.md",
-      "node_modules/**/*"
+      "node_modules/**/*",
+      "!node_modules/ffprobe-static/bin/{darwin,linux}{,/**/*}",
+      "!node_modules/ffprobe-static/bin/win32/ia32{,/**/*}",
+      "!node_modules/onnxruntime-node/bin/napi-v6/{darwin,linux}{,/**/*}",
+      "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64{,/**/*}"
     ],
     "asarUnpack": [
       "node_modules/ffmpeg-static/**",

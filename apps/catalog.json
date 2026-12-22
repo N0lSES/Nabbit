@@ -1,0 +1,21 @@
+{
+  "apps": [
+    {
+      "id": "streamtap",
+      "name": "Nabbit Streamtap",
+      "tagline": "Lets Discord hear your DAW while it uses ASIO",
+      "description": "Go Live gets silence from a DAW on ASIO, because the sound skips Windows. Put Streamtap last on your master: your audio passes through unchanged, and a copy plays through Windows so Discord or OBS can hear it.",
+      "repo": "N0lSES/Nabbit-Streamtap",
+      "kind": "vst3",
+      "asset": "Nabbit-Streamtap-win64.zip",
+      "bundle": "Nabbit Streamtap.vst3",
+      "picture": "https://github.com/N0lSES/Nabbit-Streamtap/releases/latest/download/Nabbit-Streamtap.png",
+      "after": [
+        "FL Studio: Options → Manage plugins → Find installed plugins. Other DAWs: scan for new plugins.",
+        "Put Nabbit Streamtap in the last slot of the Master track, with Make bridged off.",
+        "In Discord, Go Live, pick your DAW and turn Sound on."
+      ],
+      "panel": "streamtap"
+    }
+  ]
+}
