@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const M = require('../movies-tv.js');
+const M = require('../lib/video/movies-tv.js');
 
 test('movies & tv: cards from TMDB lists (films, shows, mixed), junk left out', () => {
   const c = M.cards([

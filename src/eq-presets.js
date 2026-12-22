@@ -4,7 +4,7 @@
 // with Save and Delete goes beside the EQ (mount). Loads as window.EqPresets, or as a module (tests).
 'use strict';
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(() => require('../mastering'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(() => require('../lib/audio/mastering'));
   else root.EqPresets = factory(() => root.Mastering);
 })(typeof self !== 'undefined' ? self : this, (getM) => {
   // gains: low shelf 80, bells 200 · 500 · 1.2k · 3k · 7k, high shelf 12k (dB). cut: a low cut at that Hz.

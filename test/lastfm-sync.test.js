@@ -1,8 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const S = require('../lastfm-sync');
-const lfs = require('../lastfm-stats');
+const S = require('../lib/services/lastfm-sync');
+const lfs = require('../lib/services/lastfm-stats');
 
 test('last.fm sync: songs match written loosely', () => {
   const k = S.songKey('Daft Punk', 'Get Lucky');

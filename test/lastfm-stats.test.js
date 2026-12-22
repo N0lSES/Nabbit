@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const L = require('../lastfm-stats');
+const L = require('../lib/services/lastfm-stats');
 
 const page = (rows, p = 1, pages = 1) => ({ recenttracks: { '@attr': { page: String(p), totalPages: String(pages), total: String(rows.length) }, track: rows } });
 const row = (t, artist, name, album = '', img = '') => ({ name, artist: { '#text': artist }, album: { '#text': album }, date: { uts: String(t) }, image: [{ '#text': img }] });

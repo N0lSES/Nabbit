@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const M = require('../mastering');
+const M = require('../lib/audio/mastering');
 
 const SR = 48000;
 // Stereo test signal: a few tones and a little noise, different in each channel.

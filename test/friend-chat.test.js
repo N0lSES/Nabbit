@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const C = require('../src/friend-chat.js');
-const { parseSync, syncMsg } = require('../discord-bot.js');
+const { parseSync, syncMsg } = require('../lib/social/discord-bot.js');
 
 test('a message body: text, a song, or an emote; nothing else', () => {
   assert.deepStrictEqual(C.body({ text: '  hi   there  ' }), { text: 'hi there' });

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { pickRelease } = require('../magick');
+const { pickRelease } = require('../lib/tools/magick');
 const { planMagick, magickOutput, magickInput } = require('../converter/image');
 
 test('ImageMagick: the portable Q16-HDRI x64 build and its GitHub digest', () => {

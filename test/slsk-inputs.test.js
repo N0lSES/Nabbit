@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const I = require('../slsk-inputs');
+const I = require('../lib/services/slsk-inputs');
 
 test('search strings: free text, Artist - Album, field lists', async () => {
   const one = (s, mode = 'albums') => I.resolveOne(s, mode, {});

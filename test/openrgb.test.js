@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const net = require('net');
-const O = require('../openrgb');
+const O = require('../lib/system/openrgb');
 
 const str = (s) => { const b = Buffer.from(`${s}\0`, 'utf8'); const h = Buffer.alloc(2); h.writeUInt16LE(b.length, 0); return Buffer.concat([h, b]); };
 const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n, 0); return b; };

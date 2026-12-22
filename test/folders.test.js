@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
-const F = require('../folders');
+const F = require('../lib/system/folders');
 
 const homes = { music: path.join('C:', 'Users', 'you', 'Music'), videos: path.join('C:', 'Users', 'you', 'Videos'), documents: path.join('C:', 'Users', 'you', 'Documents') };
 const M = (...p) => path.join(homes.music, 'Nabbit', ...p), V = (...p) => path.join(homes.videos, 'Nabbit', ...p), D = (...p) => path.join(homes.documents, 'Nabbit', ...p);

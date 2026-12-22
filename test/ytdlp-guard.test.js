@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const G = require('../ytdlp-guard');
+const G = require('../lib/tools/ytdlp-guard');
 
 const run = (st, id, times) => { for (const ms of times) st = G.record(st, id, ms, true); return st; };
 

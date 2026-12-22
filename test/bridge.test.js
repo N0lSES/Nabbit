@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
-const { createBridge } = require('../bridge');
+const { createBridge } = require('../lib/system/bridge');
 
 const PORT = 47900 + Math.floor(Math.random() * 50);
 const base = `http://127.0.0.1:${PORT}`;

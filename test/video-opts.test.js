@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const vo = require('../video-opts');
+const vo = require('../lib/video/video-opts');
 
 test('defaults: chapters only', () => {
   assert.deepStrictEqual(vo.args({}), ['--embed-chapters']);

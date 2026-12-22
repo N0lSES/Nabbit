@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const N = require('../new-releases');
+const N = require('../lib/player/new-releases');
 
 const page = (name, weight, tiles) => ({ name, weight, url: `https://music.youtube.com/channel/${name}`, sections: [{ kind: 'songs', items: [] }, { kind: 'tiles', title: 'Albums', items: tiles }] });
 const t = (title, kind, year, url = title) => ({ type: 'albums', kind, title, year: year == null ? null : String(year), url: `https://music.youtube.com/browse/${url}`, thumbnail: 'https://x/y.jpg' });

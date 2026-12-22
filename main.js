@@ -64,8 +64,8 @@ function moveFile(from, to) {
 }
 const converter = require('./converter');
 const presets = require('./converter/presets');
-const magickLib = require('./magick');
-const musicLayout = require('./music-layout');
+const magickLib = require('./lib/tools/magick');
+const musicLayout = require('./lib/player/music-layout');
 const cdLib = require('./converter/cd');
 const { MAGICK_ONLY } = require('./converter/image');
 const downloaderInfo = require('./downloader/info');
@@ -75,18 +75,18 @@ const ytmusic = require('./downloader/ytmusic');
 const mbz = require('./downloader/musicbrainz');
 const soundcloud = require('./downloader/soundcloud');
 const better = require('./downloader/better');
-const trimmer = require('./trimmer');
-const compressor = require('./compressor');
-const mastering = require('./mastering');
-const libCore = require('./library');
-const slskLib = require('./slsk');
-const acctLib = require('./account');
-const slskSearch = require('./slsk-search');
-const slskInputs = require('./slsk-inputs');
+const trimmer = require('./lib/tools/trimmer');
+const compressor = require('./lib/tools/compressor');
+const mastering = require('./lib/audio/mastering');
+const libCore = require('./lib/player/library');
+const slskLib = require('./lib/services/slsk');
+const acctLib = require('./lib/system/account');
+const slskSearch = require('./lib/services/slsk-search');
+const slskInputs = require('./lib/services/slsk-inputs');
 const Formats = require('./downloader/formats');
-const bridge = require('./bridge');
-const spotify = require('./spotify');
-const streamer = require('./streamer');
+const bridge = require('./lib/system/bridge');
+const spotify = require('./lib/services/spotify');
+const streamer = require('./lib/player/streamer');
 // Data use (Settings → Streaming): songs fetched ahead, and how fast anything in the background may
 // download (KB a second; 0: no limit), so it never fills the line.
 const AHEAD_CHOICES = [0, 1, 2, 3, 5, 10];
@@ -96,7 +96,7 @@ const subsonic = require('./downloader/subsonic');
 // Covers from your music server (nbcover://art/<id>): fetched with your sign-in, which pages never see.
 require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'nbcover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false } }, { scheme: 'nbtheme', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 const quick = require('./downloader/quick');
-const shellmenu = require('./shellmenu');
+const shellmenu = require('./lib/system/shellmenu');
 const { writeFfmetadata } = require('./converter/tags');
 const chain = require('./converter/chain');
 const extraHandlers = require('./converter/extra');
@@ -138,7 +138,7 @@ const THEMES = ['system', 'light', 'dark'];
 // Where everything Nabbit makes goes, downloads included (folders.js; Settings → Where results go):
 // Nabbit's own folders in Music, Videos and Documents; one Nabbit folder you choose (Nabbit\Music,
 // Nabbit\Videos, Nabbit\Misc); or next to the original. resultDir makes the folder.
-const folders = require('./folders');
+const folders = require('./lib/system/folders');
 const homes = () => ({ music: app.getPath('music'), videos: app.getPath('videos'), documents: app.getPath('documents') });
 const saveLayout = () => (folders.LAYOUTS.includes(readSettings().saveLayout) ? readSettings().saveLayout : 'nabbit');
 // The folder you chose for "One Nabbit folder" ('' if none, or it's gone: then Windows' folders).
@@ -298,7 +298,7 @@ const unpacked = (p) => p.replace('app.asar', 'app.asar.unpacked');
 const FFMPEG = unpacked(require('ffmpeg-static'));
 // The FFmpeg yt-dlp merges and cuts with (your own, if you set one).
 const dlFfmpeg = () => customTool('ffmpegCustom') || FFMPEG;
-const videoOpts = require('./video-opts');
+const videoOpts = require('./lib/video/video-opts');
 let ytHome = null; // youtube-home.js (set up with the Video section, further down)
 const FFPROBE = unpacked(require('ffprobe-static').path);
 const isWin = process.platform === 'win32';
@@ -333,7 +333,7 @@ const CD_SCRIPT = unpacked(path.join(__dirname, 'converter', 'cd-audio.ps1'));
 // UI files (src/) only need the window reloaded. Main-process files (main.js, preload.js, converter/,
 // downloader/) are loaded once at startup, so if any of those changed the whole app restarts instead.
 // Every .js file next to main.js (main.js, preload.js, shellmenu.js, streamer.js, trimmer.js …) plus these folders.
-const MAIN_SIDE_DIRS = ['converter', 'downloader'];
+const MAIN_SIDE_DIRS = ['lib', 'converter', 'downloader'];
 const mainSideRoots = () => [...fs.readdirSync(__dirname).filter((n) => n.endsWith('.js')), ...MAIN_SIDE_DIRS];
 function mainSideFiles(p = __dirname, rel = '') {
   const out = [];
@@ -2995,7 +2995,7 @@ function avAlign(songFile, videoFile) {
   const job = (avChain = avChain.catch(() => {}).then(async () => {
     const [a, v] = await Promise.all([avDecode(songFile), avDecode(videoFile)]);
     if (a.length < 11025 * 5 || v.length < 11025 * 5) throw new Error('Too short to line up.');
-    if (!avAlignSrc) avAlignSrc = fs.readFileSync(path.join(__dirname, 'av-align.js'), 'utf8');
+    if (!avAlignSrc) avAlignSrc = fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'av-align.js'), 'utf8');
     const { Worker } = require('worker_threads');
     const map = await new Promise((resolve, reject) => {
       const w = new Worker(`const A = (function () { const module = { exports: {} }; ${avAlignSrc}\n; return module.exports; })();
@@ -4075,7 +4075,7 @@ ipcMain.handle('net-logout', () => { netSend({ cmd: 'logout' }); tsNet.dns = '';
 // hidden: viewers reach Tailscale's servers). A small server on 127.0.0.1 serves only the links in
 // userData/shares.json (share.js); `tailscale funnel` runs in the foreground as a child process, so the
 // address goes away when Nabbit closes.
-const shareLib = require('./share');
+const shareLib = require('./lib/social/share');
 const SHARE_MOUNT = '/nabbit';
 const SHARE_EXTS = new Set(['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'gif', 'mp3', 'm4a', 'flac', 'wav', 'ogg', 'opus']);
 const sharesFile = () => path.join(app.getPath('userData'), 'shares.json');
@@ -4145,7 +4145,7 @@ ipcMain.handle('share-log', () => { const f = shareLogFile(); if (!isFile(f)) fs
 // with your Nabbit as the picture: exactly as he looks (clothes, colour) when Share links are on, as a
 // picture at your Share address; else the ready-made Nabbit nearest his colour, uploaded to Nabbit's
 // Discord app (scripts/discord-assets). Through the Discord app on this PC; nothing else is sent.
-const discord = require('./discord-rpc');
+const discord = require('./lib/social/discord-rpc');
 const DISCORD_APP_ID = '1575729957387116544'; // Nabbit's app on discord.com/developers (its Application ID); Settings can set one too
 const NABBIT_PAGE = 'https://n0lses.github.io/Nabbit/'; // where to get Nabbit (Discord's "Get Nabbit" button)
 const presence = new discord.Presence({ log: (l) => console.warn(l) });
@@ -4411,7 +4411,7 @@ async function dcNetSync() {
 // Share address when Share links are on, else from Nabbit's look server (it makes the GIF from his
 // little pixel grids: POST /a). The stream widget: a page for OBS on this PC only
 // (http://127.0.0.1:<port>/widget), told live what he's doing and the beat.
-const badgeGif = require('./badge-gif');
+const badgeGif = require('./lib/social/badge-gif');
 const badgeGifs = new Map(); // hash → GIF file (Share links), the last few
 let dcBadge = null; // { hash, spec } or null (not playing anything)
 let badgeSending = null;
@@ -4872,7 +4872,7 @@ function secretsWarm1() {
 let lastfm = null;
 function getLastfm() {
   if (lastfm) return lastfm;
-  lastfm = require('./lastfm').createLastfm({
+  lastfm = require('./lib/services/lastfm').createLastfm({
     fetch: (url, opts) => net.fetch(url, { ...opts, signal: AbortSignal.timeout(15000) }),
     getKeys: () => { const s = readSettings(); return { key: s.lastfmKey || '', secret: dec(s.lastfmSecret), sk: dec(s.lastfmSk), user: s.lastfmUser || '' }; },
     setSession: async (sk, user) => { writeSettings({ lastfmSk: await enc(sk), lastfmUser: user || '' }); lastfmNotify(); },
@@ -4936,7 +4936,7 @@ app.whenReady().then(() => setTimeout(() => { try { getLastfm().flush(); } catch
 // With a way back (ytdlp-guard.js): the copy in use is kept first (yt-dlp.prev.exe); song lookups are
 // timed, and a new version clearly slower than the old (or failing where it worked) is swapped back
 // out after its first few lookups — kept as yt-dlp-latest.exe — and updates wait a few days.
-const ytGuard = require('./ytdlp-guard');
+const ytGuard = require('./lib/tools/ytdlp-guard');
 const ytGuardFile = () => path.join(app.getPath('userData'), 'yt-dlp-guard.json');
 let ytGuardState = null;
 const ytGuardGet = () => { if (!ytGuardState) { try { ytGuardState = ytGuard.clean(JSON.parse(fs.readFileSync(ytGuardFile(), 'utf8'))); } catch { ytGuardState = ytGuard.clean(null); } } return ytGuardState; };
@@ -5113,7 +5113,7 @@ app.whenReady().then(() => { try { fs.rmSync(path.join(app.getPath('userData'), 
 // Every 5 s while you have a game set up: which programs are running (tasklist) and which game Steam
 // says is running (its registry). A game of yours starting → the window is told (src/game-playlists.js
 // plays its playlist); quitting → told again. Off when you have none, or on other systems.
-const gameWatch = require('./game-watch');
+const gameWatch = require('./lib/system/game-watch');
 const gameRules = () => (Array.isArray(readSettings().gameRules) ? readSettings().gameRules : []).map(gameWatch.cleanRule).filter(Boolean);
 let gameTimer = null, gameNow = null, gameBusy = false;
 const runCmd = (exe, args, ms = 8000) => new Promise((resolve) => {
@@ -5217,7 +5217,7 @@ app.whenReady().then(gameWatchStart);
 // SignalRGB: events to Nabbit's effect (it does nothing unless SignalRGB runs it). SteelSeries GG: the
 // song on OLED screens. Both on this PC only (127.0.0.1); when one isn't running, Nabbit stops trying
 // for a minute at a time.
-const lights = require('./lights');
+const lights = require('./lib/system/lights');
 const http = require('http');
 // When one isn't answering: how long to leave it (a refused connection: not running, 20 s; three
 // slow answers in a row: busy, 5 s). One slow answer alone doesn't stop anything (it used to stop the
@@ -5288,7 +5288,7 @@ async function gsStop() { if (gsBase && gsReady) { try { await postLocal(`${gsBa
 // Settings → Lights & screens → OpenRGB: an effect for all devices (Nabbit's music effects), and per
 // device: that, another of them, the device's own built-in effect, or left alone. Keyboards light up
 // where you type (while Nabbit is in front, or everywhere with bin\nabbit-keys.exe: keyhook/).
-const openrgb = require('./openrgb');
+const openrgb = require('./lib/system/openrgb');
 const orgb = { on: false, client: null, opening: null, retryAt: 0, state: openrgb.newState(), timer: null, last: 0, error: '', cfg: {}, keys: null };
 const ORGB_DEFAULT = { effect: 'flow', colors: 'cover', color1: '#ff2a6d', color2: '#05d9e8', brightness: 1, speed: 0.35, pulse: 0.6, idleColor: '#e2231a',
   typing: 'off', typingColor: 'cover', typingCustom: '#ffffff', typingFade: 0.6, typingEverywhere: false, devices: {} };
@@ -5492,10 +5492,10 @@ ipcMain.handle('games-browse', async () => {
 
 // Playlists (Player mode): [{ id, name, items: [library paths], created, changed }] in
 // userData/playlists.json, checked with player-core.js on the way in and out.
-const playerCore = require('./player-core');
+const playerCore = require('./lib/player/player-core');
 const plFile = () => path.join(app.getPath('userData'), 'playlists.json');
 // ---------- Library cleanup (Player → Local Files → Clean up; cleanup.js) ----------
-const cleanup = require('./cleanup');
+const cleanup = require('./lib/system/cleanup');
 ipcMain.handle('lib-cleanup', () => {
   const L = libLoad();
   const tracks = Object.values(L.tracks);
@@ -5562,7 +5562,7 @@ ipcMain.handle('lib-tags', async (_e, p, tags = {}) => {
   return t;
 });
 // ---------- Find a new cover (Player → right-click the cover → Find a new cover…; cover-find.js, src/cover-finder.js) ----------
-const coverFind = require('./cover-find');
+const coverFind = require('./lib/player/cover-find');
 const cfJson = async (url) => { const r = await net.fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000) }); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
 ipcMain.handle('cover-search', async (_e, want = {}) => {
   const custom = String((want && want.q) || '').trim();
@@ -5894,8 +5894,8 @@ ipcMain.handle('pl-set', (_e, list) => {
 });
 // The effects' AudioWorklet is built from these (mastering.js's stages, player-core.js's plugin delay).
 ipcMain.handle('fx-source', () => {
-  if (!masteringSrc) masteringSrc = fs.readFileSync(path.join(__dirname, 'mastering.js'), 'utf8');
-  return `${masteringSrc}\n${fs.readFileSync(path.join(__dirname, 'player-core.js'), 'utf8')}\n${fs.readFileSync(path.join(__dirname, 'pitch.js'), 'utf8')}`;
+  if (!masteringSrc) masteringSrc = fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'mastering.js'), 'utf8');
+  return `${masteringSrc}\n${fs.readFileSync(path.join(__dirname, 'lib', 'player', 'player-core.js'), 'utf8')}\n${fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'pitch.js'), 'utf8')}`;
 });
 // Dragging the playing song out of the play bar: the file itself (its cover as the drag picture).
 ipcMain.on('lib-drag', (e, p, cover) => {
@@ -8144,11 +8144,11 @@ ipcMain.handle('new-releases', async (_e, artists = []) => {
     } catch { pages[i] = null; }
   };
   await Promise.all(Array.from({ length: Math.min(4, list.length) }, async () => { while (next < list.length) await one(next++); }));
-  return require('./new-releases').pick(pages.filter(Boolean));
+  return require('./lib/player/new-releases').pick(pages.filter(Boolean));
 });
 
 // ---------- Plug-ins and themes (Settings → Plug-ins & themes; extensions.js, src/extensions-ui.js) ----------
-const ext = require('./extensions');
+const ext = require('./lib/system/extensions');
 const extDir = (kind) => path.join(app.getPath('userData'), kind === 'themes' ? 'themes' : 'plugins');
 // Themes that come with Nabbit (themes/ beside main.js): read-only, listed after yours. Editing one saves a copy.
 const BUILTIN_THEMES = path.join(__dirname, 'themes');
@@ -8353,7 +8353,7 @@ ipcMain.handle('cosmetics-list', async () => {
 // ---------- XP, levels and loot crates (Settings → Nabbit → Level; xp.js) ----------
 // The books are kept here (userData/xp.json); the window is told (xp-changed) and can only open crates
 // it has earned. A crate unlocks one thing from the approved catalog you don't have yet.
-const xpLib = require('./xp');
+const xpLib = require('./lib/system/xp');
 const PETS = require('./src/pets-data.js').map(({ id, name, rarity }) => ({ id, name, rarity })); // Nabbit's pets (nabbit-buddy.js)
 const ROOM_ITEMS = require('./src/room-data.js'); // his room's furniture (nabbit-room.js): the ones not given at the start come from crates
 const xpFile = () => path.join(app.getPath('userData'), 'xp.json');
@@ -8412,7 +8412,7 @@ ipcMain.handle('xp-note', (_e, kind) => { if (kind === 'playlist') xpEvent({ kin
 app.whenReady().then(() => setTimeout(() => xpEvent({ kind: 'open' }), 8000));
 
 // ---------- The theme editor and sharing (theme-pack.js) ----------
-const themePack = require('./theme-pack');
+const themePack = require('./lib/system/theme-pack');
 const themeById = (id) => { const t = extScan('themes').find((x) => x.id === id); if (!t) throw new Error('That theme isn’t in your themes folder any more.'); return t; };
 // A theme's files that may be shared: theme.json, its CSS and its pictures and fonts (two folders deep at most).
 function themeFiles(dir, cssName) {
@@ -8571,7 +8571,7 @@ ipcMain.handle('artist-info', async (_e, o = {}) => {
       try {
         const q = new URLSearchParams({ method: 'artist.getinfo', artist: (page && page.name) || name, autocorrect: '1', api_key: key, format: 'json' });
         const res = await net.fetch(`https://ws.audioscrobbler.com/2.0/?${q}`, { headers: { 'User-Agent': 'Nabbit' }, signal: AbortSignal.timeout(10000) });
-        lf = res.ok ? require('./lastfm').parseLastfmArtist(await res.json()) : null;
+        lf = res.ok ? require('./lib/services/lastfm').parseLastfmArtist(await res.json()) : null;
       } catch { lf = null; }
     }
     return {
@@ -8601,7 +8601,7 @@ async function mbGet(url) {
 // Announced releases (dated ahead) by your artists, from MusicBrainz. The artists you watch
 // (settings.watchArtists) are checked every 6 hours: a notification when one announces something, and
 // again the day it's out. Artists' MusicBrainz IDs are kept a month (userData/mb-artist-ids.json).
-const upc = require('./upcoming');
+const upc = require('./lib/player/upcoming');
 let upcIdMap = null;
 const upcIdFile = () => path.join(app.getPath('userData'), 'mb-artist-ids.json');
 function upcIdsLoad() { if (!upcIdMap) { try { upcIdMap = JSON.parse(fs.readFileSync(upcIdFile(), 'utf8')) || {}; } catch { upcIdMap = {}; } } return upcIdMap; }
@@ -9468,7 +9468,7 @@ const ytmFindCache = diskCache('find');
 // those out, into a temporary folder deleted after). Takeout lists songs by id only, so their names,
 // artists and covers are asked of YouTube Music 50 at a time. → { playlists: [{ name, items }],
 // plays: { … }, counts } for the window to keep (src/takeout-ui.js).
-const takeout = require('./takeout');
+const takeout = require('./lib/player/takeout');
 ipcMain.handle('takeout-import', async (_e, how = 'zip') => {
   const pick = await dialog.showOpenDialog(win, how === 'folder'
     ? { title: 'The unpacked Google Takeout folder', properties: ['openDirectory'] }
@@ -9632,7 +9632,7 @@ ipcMain.handle('lyrics-translate', async (_e, lines, to) => {
 // ---------- Discord bot (discord-bot.js; Settings → Music → Sharing → Discord bot) ----------
 // Your own bot, run here while Nabbit is open. The token is kept encrypted like your other keys; the
 // setup wizard picks it up from the clipboard when you copy it in the developer portal.
-const dbotLib = require('./discord-bot');
+const dbotLib = require('./lib/social/discord-bot');
 let dbot = null, dbotStatus = { state: 'off', error: null, checks: {} }, dbotWatch = 0, dbotWatchUntil = 0;
 // (also kept in userData\discord-bot-log.txt, the last 200 lines: what Discord said when something didn't work)
 const dbotLog = (m) => {
@@ -11000,7 +11000,7 @@ ipcMain.handle('dbot-remove', async () => {
   return dbotPublic();
 });
 // ---------- Backup / restore (backup.js; Settings → Backup) ----------
-const backup = require('./backup');
+const backup = require('./lib/system/backup');
 const bkDir = () => { const d = readSettings().backupDir; return typeof d === 'string' && path.isAbsolute(d) ? d : path.join(app.getPath('documents'), 'Nabbit', 'Backups'); };
 const bkEvery = () => { const n = readSettings().backupEvery; return [0, 1, 7, 30].includes(n) ? n : 7; };
 const bkInfo = () => ({ dir: bkDir(), every: bkEvery(), last: Number(readSettings().backupLast) || 0, lastFile: readSettings().backupLastFile || '' });
@@ -11075,7 +11075,7 @@ ipcMain.on('backup-pending-local', (e) => {
   e.returnValue = out;
 });
 // ---------- Song identification (src/song-id.js): your own AudD / ACRCloud / AudioTag key ----------
-const songid = require('./songid');
+const songid = require('./lib/services/songid');
 const sidOpts = () => {
   const s = readSettings();
   const svc = songid.SERVICES.includes(s.sidService) ? s.sidService : 'audiotag';
@@ -11449,7 +11449,7 @@ const isSoundCloud = (u) => /^https?:\/\/(?:[\w-]+\.)?soundcloud\.com\//i.test(S
 // lists are kept (spotify-walk.js picks them out of what the page loads); the page is muted and its
 // audio never played. Optionally also Spotify's Web API with a Client ID of your own. Songs play from
 // your own copy, else the same song from YouTube Music.
-const spWalk = require('./spotify-walk');
+const spWalk = require('./lib/services/spotify-walk');
 const SP_PART = 'persist:nabbit-spotify';
 const spSes = () => require('electron').session.fromPartition(SP_PART);
 const spWebFile = () => path.join(app.getPath('userData'), 'spotify-web.json');
@@ -12452,8 +12452,8 @@ ipcMain.handle('trim-scrub-audio', async (_e, file) => {
 // on the tempo's beat grid.
 let analyzerSrc = null, dropSrc = null;
 function runAnalyzer(samples, rate, { drops = false } = {}) {
-  if (!analyzerSrc) analyzerSrc = fs.readFileSync(path.join(__dirname, 'analyzer.js'), 'utf8');
-  if (drops && !dropSrc) dropSrc = fs.readFileSync(path.join(__dirname, 'drop-detect.js'), 'utf8');
+  if (!analyzerSrc) analyzerSrc = fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'analyzer.js'), 'utf8');
+  if (drops && !dropSrc) dropSrc = fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'drop-detect.js'), 'utf8');
   const { Worker } = require('worker_threads');
   const mod = (src) => `(function () { const module = { exports: {} }; ${src}\n; return module.exports; })()`;
   return new Promise((resolve, reject) => {
@@ -12544,7 +12544,7 @@ function djAnalyze(file, cacheKey) {
 // A streamed song, once it's whole on this PC (cached, or downloaded first): kept by its stream key.
 // ---------- Your listening history, for Hopped {year} (hopped.js) ----------
 // A line per song you listened to for 30 seconds or more: <userData>/history/<year>.jsonl. Only on this PC.
-const hopped = require('./hopped');
+const hopped = require('./lib/player/hopped');
 const histDir = () => path.join(app.getPath('userData'), 'history');
 const histFile = (y) => path.join(histDir(), `${y}.jsonl`);
 function histRead(y) {
@@ -12605,7 +12605,7 @@ ipcMain.handle('song-info', async (_e, o = {}) => {
       const q = new URLSearchParams({ method: 'track.getinfo', artist, track: title, autocorrect: '1', api_key: s.lastfmKey, format: 'json' });
       if (s.lastfmUser) q.set('username', s.lastfmUser);
       const res = await net.fetch(`https://ws.audioscrobbler.com/2.0/?${q}`, { headers: { 'User-Agent': 'Nabbit' }, signal: AbortSignal.timeout(10000) });
-      return res.ok ? require('./lastfm').parseLastfmTrack(await res.json()) : null;
+      return res.ok ? require('./lib/services/lastfm').parseLastfmTrack(await res.json()) : null;
     }).catch(() => null);
   }
   return { lf, hist: { plays, secs, first, last }, lastfmKey: !!s.lastfmKey };
@@ -12613,7 +12613,7 @@ ipcMain.handle('song-info', async (_e, o = {}) => {
 // Charts (charts.js): your top songs, artists and albums for a year (month null) or a month of it, with
 // how each moved since the period before; source 'lastfm': from your Last.fm history (Last.fm stats).
 ipcMain.handle('hist-charts', (_e, year, month = null, source = 'nabbit') => {
-  const charts = require('./charts');
+  const charts = require('./lib/player/charts');
   const y = Number(year) || new Date().getFullYear(), m = month == null || month === '' ? null : Math.max(0, Math.min(11, Number(month) || 0));
   let read;
   if (source === 'lastfm') {
@@ -12640,7 +12640,7 @@ ipcMain.handle('hist-recap', (_e, year, source) => {
 // ---------- Last.fm stats (Player → Last.fm stats; lastfm-stats.js) ----------
 // Your whole scrobble history (or anyone's public one), fetched with user.getRecentTracks and your own
 // API key, kept in <userData>/lastfm/<user>.json; later syncs only fetch what's new.
-const lfs = require('./lastfm-stats');
+const lfs = require('./lib/services/lastfm-stats');
 const lfsDir = () => path.join(app.getPath('userData'), 'lastfm');
 const lfsSafe = (u) => String(u || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
 const lfsStores = new Map();
@@ -12742,7 +12742,7 @@ ipcMain.handle('lfs-forget', (_e, user) => { user = lfsUser(user); lfsStores.del
 // Plays: how often you've played each song (and when last), from the history Last.fm stats keeps; your
 // plays in Nabbit go into it as they're scrobbled, and what's new on Last.fm is fetched every half hour.
 // Loves: both ways, every 20 minutes (and when you sign in or switch it on).
-const lfsync = require('./lastfm-sync');
+const lfsync = require('./lib/services/lastfm-sync');
 let lfPlaysCache = { user: '', n: -1, ix: null };
 function lfPlays() {
   const user = lfsUser();
@@ -13076,7 +13076,7 @@ async function masterFile(job, o) {
   const on = Object.entries(settings.on).filter(([, v]) => v).map(([k]) => ({ stereo: 'Stereo', spectral: 'Spectral', eq: 'EQ', clip: 'Clipper' }[k]));
   job.log(`Chain: ${on.join(' → ') || 'everything off'} · ${rate} Hz · ${fmt.ext.toUpperCase()}`);
   job.status('Mastering');
-  if (!masteringSrc) masteringSrc = fs.readFileSync(path.join(__dirname, 'mastering.js'), 'utf8');
+  if (!masteringSrc) masteringSrc = fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'mastering.js'), 'utf8');
   const { Worker } = require('worker_threads');
   try {
     await new Promise((resolve, reject) => {
@@ -13201,7 +13201,7 @@ ipcMain.handle('trim-preview', async (e, file) => {
 
 // ---------- Video section (video-main.js; plans in video-player.js) ----------
 // YouTube in the Video section: channels you follow, Watch later, details, SponsorBlock (youtube-home.js).
-ytHome = require('./youtube-home.js').setup({
+ytHome = require('./lib/video/youtube-home.js').setup({
   app, ipcMain, net, shell, startJob, ytDlpJson, downloadDir, videoArgs: quick.videoArgs,
   jobsNow: () => [...jobInfo.values()].filter((j) => j.video && !j.done).map((j) => ({ id: j.id, title: j.title, status: j.status, percent: j.percent })),
   sbSettings: () => videoOpts.normalize(readSettings().videoDl),
@@ -13210,10 +13210,10 @@ ytHome = require('./youtube-home.js').setup({
   win: () => win,
 });
 // Movies & TV: TMDB for what films and shows are, your own files and media server for playing them.
-const moviesTv = require('./movies-tv.js').setup({ app, ipcMain, net, enc, dec, open: secretOpen });
+const moviesTv = require('./lib/video/movies-tv.js').setup({ app, ipcMain, net, enc, dec, open: secretOpen });
 // Nabbit's apps (Toolbox → Apps): small programs of its own, each from its own repository's releases.
-require('./apps.js').setup({ app, ipcMain, net, shell, execFile, send: (ch, d) => send(ch, d) });
-const { vpLib, videoMoves, ytMovingSet } = require('./video-main.js')({
+require('./lib/system/apps.js').setup({ app, ipcMain, net, shell, execFile, send: (ch, d) => send(ch, d) });
+const { vpLib, videoMoves, ytMovingSet } = require('./lib/video/video-main.js')({
   app, ipcMain, dialog, FFMPEG, FFPROBE, bgSpawn, downloadDir, isFile, uniquePath, libKnown, libLoad, libSave, win: () => win,
   net,
   remote: (key) => (typeof key === 'string' && key.startsWith('plg:') ? pluginStreams.get(key) || null : moviesTv.resolve(key)),
@@ -13392,7 +13392,7 @@ app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { /* g
 // aren't bundled; each is downloaded when you ask for it, into a folder you can move, and you can add
 // your own .onnx models (UVR's MDX-Net ones are recognised by UVR's hash and parameter table; Demucs
 // exports by their inputs). Your own models are used where they are, not copied.
-const stemsLib = require('./stems');
+const stemsLib = require('./lib/audio/stems');
 const UVR_MODELS = 'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/';
 const STEM_CATALOG = [
   // First, so it's the one picked by default: the fastest here, and the cleanest vocals / instrumental.
@@ -13496,7 +13496,7 @@ const stemsWait = new Map(); // id → { resolve, reject, on }
 function stemsWorker() {
   if (stemsProc) return stemsProc;
   const { utilityProcess } = require('electron');
-  const p = utilityProcess.fork(path.join(__dirname, 'stems-worker.js'), [], { serviceName: 'Nabbit stem splitter', stdio: 'pipe' });
+  const p = utilityProcess.fork(path.join(__dirname, 'lib', 'audio', 'stems-worker.js'), [], { serviceName: 'Nabbit stem splitter', stdio: 'pipe' });
   stemsProc = p;
   p.on('message', (m) => {
     const w = m && stemsWait.get(m.id);
@@ -13710,7 +13710,7 @@ ipcMain.handle('stems-dir', async () => {
 // ---------- Audio Tools → Change pitch and tempo (export) ----------
 // Plays through the player (its tempo, pitch kept, and the pitch shifter); the export is ffmpeg, with
 // Rubber Band when this ffmpeg has it (pitchtempo.js has the filter).
-const pitchTempo = require('./pitchtempo');
+const pitchTempo = require('./lib/audio/pitchtempo');
 let rubberbandHere = null;
 function hasRubberband() {
   if (rubberbandHere !== null) return Promise.resolve(rubberbandHere);
@@ -13724,7 +13724,7 @@ function hasRubberband() {
 function ptRender(job, opts, onProgress) {
   const { Worker } = require('worker_threads');
   return new Promise((resolve, reject) => {
-    const w = new Worker(path.join(__dirname, 'pitchtempo-worker.js'), { workerData: opts });
+    const w = new Worker(path.join(__dirname, 'lib', 'audio', 'pitchtempo-worker.js'), { workerData: opts });
     const killer = { kill: () => { w.terminate(); } };
     if (job) job.children.add(killer);
     w.on('message', (m) => { if (m.progress != null && onProgress) onProgress(m.progress); else if (m.done) resolve(m); else if (m.error) reject(new Error(m.error)); });
@@ -13765,7 +13765,7 @@ function wavMarkersOf(file) {
       if (id === 'fmt ' || id === 'cue ') { const body = Buffer.alloc(Math.min(len, 1 << 20)); fs.readSync(fd, body, 0, body.length, at + 8); parts.push(ch, body); }
       at += 8 + len + (len & 1);
     }
-    return require('./rhythm').wavMarkers(Buffer.concat(parts));
+    return require('./lib/audio/rhythm').wavMarkers(Buffer.concat(parts));
   } catch { return []; } finally { if (fd != null) try { fs.closeSync(fd); } catch { /* closed */ } }
 }
 ipcMain.handle('pt-markers', (_e, p) => (typeof p === 'string' && libKnown(p) ? wavMarkersOf(p) : []));
@@ -13919,7 +13919,7 @@ app.whenReady().then(() => setTimeout(libAddMusicFolder, 4000));
 // Checked a minute after start and every 6 hours (Settings → Startup → Check for updates). "Update"
 // downloads the new installer, checks it against the release's latest.yml (when there is one), runs it
 // quietly and quits: the installer puts the new version in place and opens Nabbit again.
-const updater = require('./updater');
+const updater = require('./lib/system/updater');
 const UPDATE_REPO = 'N0lSES/Nabbit';
 let upd = { state: 'idle', info: null, got: 0, total: 0, error: '', checkedAt: 0 };
 // ---------- What's new (src/whats-new.js): this version's notes, shown once after an update ----------

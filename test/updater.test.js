@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const U = require('../updater');
+const U = require('../lib/system/updater');
 
 test('updater: versions', () => {
   assert.ok(U.newer('0.3.0', '0.2.0'));

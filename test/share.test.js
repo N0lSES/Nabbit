@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const S = require('../share');
+const S = require('../lib/social/share');
 
 test('share links: create, expire, revoke, tidy', () => {
   const now = 1_000_000;
@@ -215,7 +215,7 @@ test('share links: the clean link goes straight to the video', async () => {
 });
 
 test('Discord: Discordbot gets the quick copy, its media proxy the original or the player copy, others the original', () => {
-  const S = require('../share');
+  const S = require('../lib/social/share');
   const sizes = { '/o.mp4': 50e6, '/big.mp4': 300e6, '/e.mp4': 4e6, '/p.mp4': 74e6 };
   const sizeOf = (p) => sizes[p] || 0;
   const bot = 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)';

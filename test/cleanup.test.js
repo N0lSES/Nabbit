@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const C = require('../cleanup');
+const C = require('../lib/system/cleanup');
 
 const T = (path, o) => ({ path, title: 'Neon Static', artist: 'Studio B', album: 'Night Drive', duration: 273, ext: 'mp3', codec: 'MP3', kbps: 320, hasCover: true, size: 10, ...o });
 

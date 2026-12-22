@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const P = require('../pitchtempo');
+const P = require('../lib/audio/pitchtempo');
 
 test('Pitch and tempo: the export filter', () => {
   assert.strictEqual(P.filter({}), '');

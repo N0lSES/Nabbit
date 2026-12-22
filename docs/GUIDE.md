@@ -538,23 +538,30 @@ When it finishes, it opens the `dist\` folder containing `Nabbit Setup <version>
 ```
 main.js            Main process: windows, dialogs, job runner (multi-step jobs, progress, cancel)
 preload.js         Secure bridge (contextIsolation): exposes window.api to the UI
-bridge.js          Local server the browser extension talks to (127.0.0.1:47815, paired with a token)
-extension/firefox/ Firefox extension: toolbar popup, right-click menu, shortcuts (npm run pack:ext → dist/*.xpi)
+src/               UI: index.html, styles.css, renderer.js and a script for each part of the window
+lib/               The main process's modules (some are shared with the window)
+  audio/           Key and tempo finder, mastering, pitch and tempo, rhythm, drops, stem splitter, music video sync
+  player/          Library, streaming, Nabbit Home, charts, new and upcoming releases, covers, Takeout import
+  services/        Last.fm, Spotify, Soulseek, song identification
+  video/           Video player, YouTube channels and recommendations, Movies & TV
+  tools/           Trimmer, Compressor, converter engine paths, ImageMagick, yt-dlp updates
+  social/          Discord status and bot, share links
+  system/          Account, updates, backup, plug-ins, themes, Apps page, Explorer menu, browser extension's server, lights, games, XP
 converter/         Conversion engine ported from File Converter (see table above)
-downloader/info.js Turns yt-dlp metadata + dislike votes into the Downloader card fields
-downloader/formats.js Video/audio format choices for the Downloader dropdowns (shared by the window and tests)
-downloader/ytmusic.js YouTube Music search request + parser (full result details)
-downloader/soundcloud.js SoundCloud search (client_id lookup, request URL, result parser)
-downloader/music.js  Music search fallback, album formats, numbering, cover art + lyrics (LRCLIB) embedding, zip writer
-src/               UI: index.html, styles.css, renderer.js
-stems.js           Stem splitter's signal processing (Demucs and MDX-Net); stems-worker.js runs the model (ONNX Runtime)
-scripts/setup.js   Downloads yt-dlp, Deno and the converter engines
-scripts/pack-extension.js  Packs the Firefox extension into dist/nabbit-firefox.xpi
-scripts/import-presets.js  Converts a File Converter Settings.xml into Nabbit presets
+downloader/        yt-dlp details, format choices, YouTube Music, SoundCloud, tags and covers, playlist converter
+apps/              The list for the Apps page (catalog.json)
+themes/, cosmetics/  Built-in themes, and Nabbit's clothes and pets
+extension/         Browser extension, for Firefox and Chrome
+vsthost/, net-helper/, keyhook/  The optional helper programs (each has a README)
+workers/           Nabbit's small Cloudflare servers: film and TV details, shared Nabbit looks
+scripts/           Setup, packing and releasing
+demo/              The browser demo's sample data (npm run demo builds docs/demo)
+docs/              This guide, screenshots and the website; ROADMAP_PROMPT.md is the original build plan
 test/              Unit tests (npm test)
 vendor/, bin/      Downloaded engines (not in git)
-ROADMAP_PROMPT.md  Master prompt for building the app out in phases
 ```
+
+Files to double-click: `start.bat` runs Nabbit from this folder, `build.bat` builds the installer, `release.bat` posts a release, `release-watch.bat` waits for one to be asked for.
 
 ## License
 

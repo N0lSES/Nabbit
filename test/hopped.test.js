@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const H = require('../hopped');
+const H = require('../lib/player/hopped');
 
 const at = (iso) => Date.parse(iso);
 const E = (iso, s, title, artist, extra = {}) => ({ t: at(iso), s, title, artist, album: extra.album || '', genre: extra.genre || '', key: extra.key || `p:C:\\${title}.flac`, src: extra.src || 'local', thumb: extra.thumb || '' });

@@ -9,7 +9,7 @@ const path = require('path');
 const root = path.join(__dirname, '..');
 const files = [
   ...fs.readdirSync(root).filter((f) => f.endsWith('.js')),
-  ...['downloader', 'converter', 'src'].flatMap((d) => fs.readdirSync(path.join(root, d)).filter((f) => f.endsWith('.js')).map((f) => `${d}/${f}`)),
+  ...['downloader', 'converter', 'src', ...fs.readdirSync(path.join(root, 'lib')).map((d) => `lib/${d}`)].flatMap((d) => fs.readdirSync(path.join(root, d)).filter((f) => f.endsWith('.js')).map((f) => `${d}/${f}`)),
 ];
 
 test('no file declares the same top-level function twice', () => {

@@ -1,7 +1,7 @@
 // Your Nabbit account: names, passwords (only a hash kept), the lock's waits, Soulseek's answers.
 const test = require('node:test');
 const assert = require('node:assert');
-const A = require('../account');
+const A = require('../lib/system/account');
 
 test('usernames and passwords', () => {
   assert.deepEqual(A.cleanUser('  matt  '), { user: 'matt' });

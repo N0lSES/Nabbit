@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const D = require('../drop-detect');
-const P = require('../player-core');
+const D = require('../lib/audio/drop-detect');
+const P = require('../lib/player/player-core');
 
 // A song: bass at b for each [seconds, b] part, fed every 50 ms; when it fires (s) or null.
 function run(parts, d = D.create()) {

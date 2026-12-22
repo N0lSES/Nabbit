@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const BD = require('../src/badge-dance');
-const gif = require('../badge-gif');
+const gif = require('../lib/social/badge-gif');
 
 test('every style loops with whole frames', () => {
   for (const s of BD.STYLES) {

@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const crypto = require('crypto');
-const S = require('../songid');
+const S = require('../lib/services/songid');
 
 test('AudD answers', () => {
   assert.deepStrictEqual(S.parseAudd({ status: 'success', result: null }), { none: true });

@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const crypto = require('crypto');
-const LF = require('../lastfm');
-const P = require('../player-core');
+const LF = require('../lib/services/lastfm');
+const P = require('../lib/player/player-core');
 
 test('signature: name+value sorted, format left out, secret on the end, MD5', () => {
   const sig = LF.sign({ method: 'auth.getSession', token: 'abc', api_key: 'k', format: 'json' }, 'sec');
@@ -79,7 +79,7 @@ test('an artist from Last.fm (the artist panel)', () => {
 });
 
 test('track.getInfo: description, tags, counts, your plays and love', () => {
-  const { parseLastfmTrack } = require('../lastfm');
+  const { parseLastfmTrack } = require('../lib/services/lastfm');
   const t = parseLastfmTrack({ track: { name: 'Song', artist: { name: 'Band' }, album: { title: 'LP' }, listeners: '1234', playcount: '99999', userplaycount: '42', userloved: '1', duration: '215000',
     toptags: { tag: [{ name: 'house' }, { name: 'seen live' }, { name: 'deep' }] }, wiki: { summary: 'A <b>great</b> song. <a href="https://www.last.fm/x">Read more on Last.fm</a>.' }, url: 'https://www.last.fm/music/Band/_/Song' } });
   assert.deepStrictEqual(t, { title: 'Song', artist: 'Band', album: 'LP', listeners: 1234, plays: 99999, yourPlays: 42, loved: true, tags: ['house', 'deep'], about: 'A great song.', duration: 215, url: 'https://www.last.fm/music/Band/_/Song' });

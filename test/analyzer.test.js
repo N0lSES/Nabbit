@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const A = require('../analyzer');
+const A = require('../lib/audio/analyzer');
 const { song } = require('./synth');
 
 test('key, tempo and tuning of synthetic songs', () => {

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const Q = require('../slsk-search');
+const Q = require('../lib/services/slsk-search');
 
 const f = (file, size, o = {}) => { const name = file.split('\\').pop(); return { file, name, size, ext: name.split('.').pop().toLowerCase(), ...o }; };
 

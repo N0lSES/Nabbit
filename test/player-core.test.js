@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const P = require('../player-core');
-const L = require('../library');
+const P = require('../lib/player/player-core');
+const L = require('../lib/player/library');
 
 test('times: short, long and days', () => {
   assert.strictEqual(P.fmtTime(187), '3:07');
@@ -223,7 +223,7 @@ test('DJ key shift with the pitch shifter: the key decides the shift, the tempo 
 });
 
 test('playlists keep streamed songs with their details', () => {
-  const PC = require('../player-core');
+  const PC = require('../lib/player/player-core');
   let pl = PC.newPlaylist('Mix', ['C:\\\\Music\\\\a.flac']);
   pl = PC.addSongs(pl, [{ url: 'https://music.youtube.com/watch?v=abcdefghijk', title: 'Odo', artist: 'Ado', duration: 210.4, thumbnail: 'https://i.ytimg.com/x.jpg', artistLinks: [{ name: 'Ado', url: 'https://music.youtube.com/channel/x' }] }, { url: 'javascript:alert(1)', title: 'no' }]);
   assert.deepEqual(pl.items, ['C:\\\\Music\\\\a.flac', 'https://music.youtube.com/watch?v=abcdefghijk']);
@@ -238,7 +238,7 @@ test('playlists keep streamed songs with their details', () => {
 });
 
 test('playlists: your own cover is kept, and can be taken off', () => {
-  const PC = require('../player-core');
+  const PC = require('../lib/player/player-core');
   const pl = PC.setCover(PC.newPlaylist('Mix', []), 'c123');
   assert.equal(PC.normalizePlaylists([pl])[0].cover, 'c123');
   assert.equal('cover' in PC.normalizePlaylists([PC.setCover(pl, '')])[0], false);

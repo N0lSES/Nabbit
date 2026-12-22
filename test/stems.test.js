@@ -2,7 +2,7 @@
 // iSTFT, chunking and overlap-add must give the mix back exactly.
 const test = require('node:test');
 const assert = require('node:assert');
-const S = require('../stems');
+const S = require('../lib/audio/stems');
 
 function song(sec, seed = 1) {
   const n = Math.round(sec * S.SR), L = new Float32Array(n), R = new Float32Array(n);

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const T = require('../trimmer');
+const T = require('../lib/tools/trimmer');
 
 test('reads the tracks from ffprobe', () => {
   const p = T.parseProbe({

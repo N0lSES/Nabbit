@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const C = require('../compressor');
+const C = require('../lib/tools/compressor');
 
 test('kinds of file', () => {
   assert.strictEqual(C.kindOf('C:\\a\\clip.MP4'), 'video');

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const L = require('../library');
+const L = require('../lib/player/library');
 
 const probe = (tags, extra = {}) => ({
   streams: [{ codec_type: 'audio', codec_name: 'flac', sample_rate: '44100', channels: 2, bits_per_raw_sample: '16', ...extra.stream }],

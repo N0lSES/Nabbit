@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const L = require('../lights');
+const L = require('../lib/system/lights');
 
 test('lights: GameSense address and events', () => {
   assert.equal(L.gsAddress('{"address":"127.0.0.1:51248","encryptedAddress":"x"}'), 'http://127.0.0.1:51248');

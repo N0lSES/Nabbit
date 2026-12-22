@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const S = require('../shellmenu');
+const S = require('../lib/system/shellmenu');
 
 const presets = [
   { name: 'To Mp3', outputType: 'mp3', inputTypes: ['mp4', 'wav'] },

@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const S = require('../spotify');
-const W = require('../spotify-walk');
+const S = require('../lib/services/spotify');
+const W = require('../lib/services/spotify-walk');
 
 const ID = (n) => `${n}`.padEnd(22, 'A');
 

@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createBridge, hash } = require('../bridge');
+const { createBridge, hash } = require('../lib/system/bridge');
 
 const PORT = 47960 + Math.floor(Math.random() * 30);
 const base = `http://127.0.0.1:${PORT}`;

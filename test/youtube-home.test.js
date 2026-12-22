@@ -1,8 +1,8 @@
 // youtube-home.js's pure parts (following, the feed, what to let go) and video-player.js's movieOf.
 const test = require('node:test');
 const assert = require('node:assert');
-const Y = require('../youtube-home.js');
-const { movieOf } = require('../video-player.js');
+const Y = require('../lib/video/youtube-home.js');
+const { movieOf } = require('../lib/video/video-player.js');
 
 test('what a link to follow is', () => {
   assert.deepStrictEqual(Y.followKind('https://www.youtube.com/channel/UC1234567890123456789012'), { kind: 'channel', id: 'UC1234567890123456789012' });

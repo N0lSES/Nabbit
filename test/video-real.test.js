@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const V = require('../video-player.js');
+const V = require('../lib/video/video-player.js');
 
 const bin = (mod, name) => {
   try { const m = require(mod); const p = typeof m === 'string' ? m : m.path; if (p && fs.existsSync(p)) return p; } catch { /* not installed */ }

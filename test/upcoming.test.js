@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const up = require('../upcoming');
+const up = require('../lib/player/upcoming');
 
 const A = '11111111-1111-1111-1111-111111111111', B = '22222222-2222-2222-2222-222222222222';
 

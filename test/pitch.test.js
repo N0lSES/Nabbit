@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { PitchShifter, fft } = require('../pitch');
+const { PitchShifter, fft } = require('../lib/audio/pitch');
 
 const SR = 44100;
 const sine = (f, n, a = 0.5) => Float32Array.from({ length: n }, (_, i) => a * Math.sin((2 * Math.PI * f * i) / SR));
@@ -83,7 +83,7 @@ test('pitch: a chord stays a chord (each note moved)', () => {
 });
 
 // ---------- WSOLA ----------
-const { Wsola } = require('../pitch');
+const { Wsola } = require('../lib/audio/pitch');
 test('wsola: on at 1, the same sound exactly, 4096 samples later', () => {
   const ws = new Wsola(2);
   ws.setOn(true);
@@ -109,7 +109,7 @@ test('wsola: moves the pitch by semitones, keeping the level and the length', ()
 });
 
 // ---------- Pro, Mono, Resynth, Chord ----------
-const { Psola, Resynth, makeEngine } = require('../pitch');
+const { Psola, Resynth, makeEngine } = require('../lib/audio/pitch');
 // A voice-like sound: a 150 Hz pulse train through two resonances (formants at 700 and 1200 Hz).
 function vowel(f0, n) {
   const y = new Float32Array(n);
@@ -201,7 +201,7 @@ function pitchTrack(y, from, to) {
   }
   return out;
 }
-const { yin } = require('../pitch');
+const { yin } = require('../lib/audio/pitch');
 test('mono: follows a sung note with vibrato without octave jumps or dropouts', () => {
   const x = sung(150, 44100 * 4);
   for (const st of [3, -5, 7]) {
@@ -226,7 +226,7 @@ test('chord: each held note sung steadily from one voice (with vibrato in, stead
 });
 
 test('every engine takes every setting the player sends (as the worklet does) and keeps running', () => {
-  for (const a of Object.keys(require('../pitch').ALGOS)) {
+  for (const a of Object.keys(require('../lib/audio/pitch').ALGOS)) {
     const e = makeEngine(a);
     // What player-fx.js's pitch node does when it switches engine and when settings change.
     const extra = [{ formantRatio: 1, voices: null, targets: null, robotHz: 130.81 }, { formantRatio: 1.3, voices: [1, 1.5], targets: [220, 330], robotHz: 110 }, { formantRatio: 0.7, voices: null, targets: null, robotHz: 200 }];
@@ -254,7 +254,7 @@ test('live slicer: slice map keeps each hit as recorded; slice stretch fills the
   }
   const cuts = Array.from({ length: 7 }, (_, k) => (k + 1) * beat);
   const run = (mode, rate, secs, seekAt) => {
-    const s = new (require('../pitch').Slicer)(sr);
+    const s = new (require('../lib/audio/pitch').Slicer)(sr);
     s.setPcm(pcm); s.setSlices(cuts, mode); s.setClock(0, 0, rate, true);
     const B = 128, total = Math.round(secs * sr), L = new Float32Array(total), R = new Float32Array(total);
     for (let f = 0; f < total; f += B) {
@@ -284,7 +284,7 @@ test('live slicer: slice map keeps each hit as recorded; slice stretch fills the
 });
 
 test('time shaper one-shot (DJ brake): nothing before from, one cycle from there, then silence', () => {
-  const { delayAt, SHAPES, TimeShaper } = require('../pitch');
+  const { delayAt, SHAPES, TimeShaper } = require('../lib/audio/pitch');
   const g = { bpm: 120, offset: 0.1, from: 10, once: true }, sh = { ...SHAPES.tapestop, cycle: 4 };
   assert.strictEqual(delayAt(9.9, sh, g), 0);
   assert.ok(delayAt(11, sh, g) > 0 && delayAt(11.9, sh, g) > delayAt(11, sh, g));

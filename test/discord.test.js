@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { EventEmitter } = require('events');
-const D = require('../discord-rpc');
+const D = require('../lib/social/discord-rpc');
 
 test('discord pipe: frames go out and come back whole, even split', () => {
   const f = D.encode(D.OP.FRAME, { cmd: 'SET_ACTIVITY', n: 'é' });

@@ -2,7 +2,7 @@
 // backend in demo/demo.js with sample data and media. Run with `npm run demo` after changing the UI.
 //   docs/demo/index.html          the desktop page (demo/index.html) with the app window in a frame
 //   docs/demo/app/src/…           a copy of src/, plus demo.js, demo-data.js and demo/ (sample media)
-//   docs/demo/app/compressor.js, app/downloader/formats.js   the shared modules src/index.html loads
+//   docs/demo/app/*.js, app/downloader/formats.js   the shared modules src/index.html loads (from lib/)
 const fs = require('fs');
 const path = require('path');
 
@@ -30,14 +30,12 @@ const app = path.join(out, 'app');
 // The UI, without desktop-only files the browser can't use.
 copyDir(r('src'), path.join(app, 'src'), (n) => /\.ico$|^tray|^jobs\./.test(n));
 fs.mkdirSync(path.join(app, 'downloader'), { recursive: true });
-fs.copyFileSync(r('compressor.js'), path.join(app, 'compressor.js'));
-fs.copyFileSync(r('slsk-search.js'), path.join(app, 'slsk-search.js'));
-fs.copyFileSync(r('slsk-inputs.js'), path.join(app, 'slsk-inputs.js'));
-fs.copyFileSync(r('mastering.js'), path.join(app, 'mastering.js'));
-fs.copyFileSync(r('pitch.js'), path.join(app, 'pitch.js')); // DJ mode's pitch shifter (in the effects worklet)
-fs.copyFileSync(r('library.js'), path.join(app, 'library.js'));
-fs.copyFileSync(r('player-core.js'), path.join(app, 'player-core.js')); // Player mode's plain logic (times, waveform, playlists, plugin delay) // Player mode's library helpers // the Audio Tools' mastering chain (live preview)
-fs.copyFileSync(r('analyzer.js'), path.join(app, 'analyzer.js')); // the Audio Tools' key & BPM finder // the demo ranks its sample Soulseek answers with the real rules
+// The modules it shares with the main process (lib/), side by side in app/: the ones src/index.html loads,
+// and the rules the demo ranks its sample Soulseek answers with.
+const html = fs.readFileSync(r('src', 'index.html'), 'utf8');
+const shared = [...html.matchAll(/src="\.\.\/(lib\/[\w/-]+\.js)"/g)].map((m) => m[1]);
+for (const f of [...shared, 'lib/services/slsk-search.js', 'lib/services/slsk-inputs.js']) fs.copyFileSync(r(...f.split('/')), path.join(app, path.basename(f)));
+fs.writeFileSync(path.join(app, 'src', 'index.html'), html.replace(/src="\.\.\/lib\/[\w-]+\//g, 'src="../'));
 fs.copyFileSync(r('downloader', 'formats.js'), path.join(app, 'downloader', 'formats.js'));
 // The fake backend, its data and the sample media.
 fs.copyFileSync(r('demo', 'demo.js'), path.join(app, 'src', 'demo.js'));

@@ -6,8 +6,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const A = require('../apps.js');
-const { pack } = require('../theme-pack.js');
+const A = require('../lib/system/apps.js');
+const { pack } = require('../lib/system/theme-pack.js');
 
 const CATALOG = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'apps', 'catalog.json'), 'utf8'));
 const BUNDLE = 'Nabbit Streamtap.vst3';

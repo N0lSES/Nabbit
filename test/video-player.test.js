@@ -1,7 +1,7 @@
 // The Video section's playback plans (video-player.js).
 const test = require('node:test');
 const assert = require('node:assert');
-const V = require('../video-player.js');
+const V = require('../lib/video/video-player.js');
 
 const probe = (format, file, video, audio = [{ codec_type: 'audio', codec_name: 'aac' }], extra = {}) => V.probeInfo({
   format: { format_name: format, duration: '600', size: '1000' },

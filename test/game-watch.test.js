@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const G = require('../game-watch');
+const G = require('../lib/system/game-watch');
 
 test('game watch: tasklist and the registry read', () => {
   const csv = '"System Idle Process","0","Services","0","8 K"\r\n"eldenring.exe","4321","Console","1","2,100,000 K"\r\n"svchost.exe","900","Services","0","10 K"\r\n';

@@ -1,7 +1,7 @@
 // Rhythm: hits found where they are, and moved where the tempo / swing puts them, still sharp.
 const test = require('node:test');
 const assert = require('node:assert');
-const R = require('../rhythm');
+const R = require('../lib/audio/rhythm');
 
 const SR = 44100;
 // A drum loop: a hit (noise burst, 80 ms decay) every `every` seconds from `start`.
@@ -69,7 +69,7 @@ test('rhythm: tripletize moves the off-beat eighths to two thirds of the beat', 
   }
 });
 
-const { SHAPES } = require('../pitch');
+const { SHAPES } = require('../lib/audio/pitch');
 const shapeOf = (name, extra = {}) => ({ ...SHAPES[name], ...extra });
 // Frequency from zero crossings over [a, b) seconds.
 function hzAt(x, a, b) { let z = 0; const i0 = Math.round(a * SR), i1 = Math.round(b * SR); for (let i = i0 + 1; i < i1; i++) if (x[i - 1] < 0 && x[i] >= 0) z++; return z / (b - a); }

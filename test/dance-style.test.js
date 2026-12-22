@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { styleOf } = require('../dance-style');
+const { styleOf } = require('../lib/player/dance-style');
 
 test('dance style from the genre', () => {
   assert.strictEqual(styleOf('Heavy Metal'), 'headbang');

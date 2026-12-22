@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const ext = require('../extensions.js');
+const ext = require('../lib/system/extensions.js');
 
 test('plug-ins: every permission is described, and unknown ones are dropped', () => {
   for (const k of ['player', 'library', 'video', 'ui', 'style', 'audio', 'files', 'clipboard', 'links', 'notify', 'network', 'panel']) assert.ok(ext.PERMISSIONS[k], k);

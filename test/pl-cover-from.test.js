@@ -1,7 +1,7 @@
 // A playlist's cover taken from its album / playlist page keeps where it came from; your own doesn't.
 const test = require('node:test');
 const assert = require('node:assert');
-const PC = require('../player-core');
+const PC = require('../lib/player/player-core');
 
 test('setCover keeps coverFrom only for a picture from the page, and normalize keeps it', () => {
   const pl = PC.newPlaylist('X', []);

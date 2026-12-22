@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
-const ml = require('../music-layout');
+const ml = require('../lib/player/music-layout');
 
 const R = path.join('C:', 'Users', 'me', 'Music', 'Nabbit', 'Music');
 

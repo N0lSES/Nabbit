@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const D = require('../discord-bot');
+const D = require('../lib/social/discord-bot');
 
 // A fake gateway socket: records what Nabbit sends; the test plays Discord.
 function fakeWs() {
@@ -174,7 +174,7 @@ test('/setup: a Nabbits role and the three channels (kept if there), sync hidden
 });
 
 test('profile: the bio (level, top artist, since, files) and whose it is to rewrite', () => {
-  const fmtLong = require('../player-core').fmtLong;
+  const fmtLong = require('../lib/player/player-core').fmtLong;
   const bio = D.bioText({ owner: 'Chris', level: 12, topArtist: 'Radiohead', since: Date.UTC(2025, 2, 15), files: { albums: 1329, songs: 10775, bytes: 346.9e9, secs: 26 * 86400 + 9 * 3600 + 30 }, fmtLong });
   assert.match(bio, /^⭐ Level 12\n🔥 Top artist this week: Radiohead\n/);
   assert.match(bio, /🎧 Listening with Nabbit since March 2025/);
@@ -196,7 +196,7 @@ test('profile: pixel pictures for the GIFs are checked', () => {
   // And the GIF it makes is one (64 colours: 6-bit codes).
   const pal = Array.from({ length: 63 }, (_, i) => `#${(i * 4).toString(16).padStart(2, '0')}2040`);
   const f = Buffer.from(Array.from({ length: 64 * 32 }, (_, i) => i % 64));
-  const gif = require('../badge-gif').encode({ w: 64, h: 32, pal, frames: [f, f], delays: [10, 10], scale: 2 });
+  const gif = require('../lib/social/badge-gif').encode({ w: 64, h: 32, pal, frames: [f, f], delays: [10, 10], scale: 2 });
   assert.strictEqual(gif.slice(0, 6).toString(), 'GIF89a');
   assert.strictEqual(gif.readUInt16LE(6), 128);
 });

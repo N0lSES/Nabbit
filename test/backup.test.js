@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const B = require('../backup');
+const B = require('../lib/system/backup');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nbk-'));
 

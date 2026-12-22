@@ -2,7 +2,7 @@
 // No questions asked: it commits and pushes what's changed, then creates release v<version> (or updates
 // it, if it's there already) with the installer, latest.yml (for Nabbit's updater) and both browser
 // extensions, and the notes from CHANGELOG.md's section for this version. Needs Git and the GitHub CLI
-// (gh), signed in once (github-publish.bat does that).
+// (gh), signed in once (scripts\github-publish.bat does that).
 const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
@@ -91,8 +91,8 @@ function main() {
 
   // gh and its sign-in.
   run('gh', ['--version'], { quiet: true });
-  if (run('gh', ['auth', 'status'], { quiet: true, ok: true }).status !== 0) throw new Error('The GitHub CLI isn\'t signed in: run "gh auth login" once (or github-publish.bat).');
-  if (!fs.existsSync(path.join(ROOT, '.git'))) throw new Error('This folder isn\'t on GitHub yet: run github-publish.bat once.');
+  if (run('gh', ['auth', 'status'], { quiet: true, ok: true }).status !== 0) throw new Error('The GitHub CLI isn\'t signed in: run "gh auth login" once (or scripts\\github-publish.bat).');
+  if (!fs.existsSync(path.join(ROOT, '.git'))) throw new Error('This folder isn\'t on GitHub yet: run scripts\\github-publish.bat once.');
 
   const dist = path.join(ROOT, 'dist');
   const files = assetsFor(fs.existsSync(dist) ? fs.readdirSync(dist).map((f) => path.join(dist, f)) : [], version);

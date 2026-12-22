@@ -4,7 +4,7 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 const C = require('../converter/chain');
-const S = require('../shellmenu');
+const S = require('../lib/system/shellmenu');
 const all = require('../converter/presets').loadPresets(fs.mkdtempSync(path.join(os.tmpdir(), 'nabbit-chain-test-')));
 
 const labels = (ext) => C.routes(all, ext).map(C.label);

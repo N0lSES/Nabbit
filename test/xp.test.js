@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const xp = require('../xp');
+const xp = require('../lib/system/xp');
 
 test('levels', () => {
   assert.deepStrictEqual(xp.levelOf(0), { level: 1, into: 0, need: 100 });

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const C = require('../charts');
+const C = require('../lib/player/charts');
 
 const at = (y, m, d = 5) => new Date(y, m, d, 12).getTime();
 const play = (t, artist, title, album = 'LP') => ({ t, s: 200, title, artist, album, key: `${artist}|${title}`, src: 'local' });

@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
-const S = require('../slsk');
+const S = require('../lib/services/slsk');
 const { Writer, Reader, frame32, frame8, takeFrame } = S;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

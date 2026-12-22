@@ -1,7 +1,7 @@
 // av-align.js: a song lined up with its music video's sound (a different intro, a skit, a cut).
 const test = require('node:test');
 const assert = require('node:assert');
-const A = require('../av-align.js');
+const A = require('../lib/audio/av-align.js');
 
 const rate = 11025;
 let seed = 1;

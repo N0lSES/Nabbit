@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const P = require('../src/eq-presets');
-const M = require('../mastering');
+const M = require('../lib/audio/mastering');
 
 test('eq presets: apply into the same bands, and know them again', () => {
   const bands = M.normalize(null).eq.bands;

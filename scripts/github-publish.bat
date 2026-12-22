@@ -1,9 +1,9 @@
 @echo off
 rem Puts Nabbit on GitHub: makes this folder a git repository, commits everything .gitignore allows,
 rem creates a PRIVATE repository on your account and pushes. Needs Git and the GitHub CLI (gh).
-rem Usage: github-publish.bat [name] [public]
+rem Usage: scripts\github-publish.bat [name] [public]
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0.."
 set NAME=%~1
 if "%NAME%"=="" set NAME=nabbit
 set VIS=--private

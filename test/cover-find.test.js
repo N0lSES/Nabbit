@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const cf = require('../cover-find');
+const cf = require('../lib/player/cover-find');
 
 test('query: first artist and the album, editions dropped', () => {
   assert.strictEqual(cf.query({ artist: 'Glass Harbor; Studio B', album: 'Tidewater (Deluxe Edition)' }), 'Glass Harbor Tidewater');

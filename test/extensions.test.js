@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const X = require('../extensions');
+const X = require('../lib/system/extensions');
 
 test('extensions: plug-in manifests', () => {
   const m = X.pluginManifest({ id: 'Sleep-Timer', name: 'Sleep timer', permissions: ['player', 'sources', 'filesystem', 'player'] }, 'x');

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const T = require('../takeout');
+const T = require('../lib/player/takeout');
 
 test('Takeout CSV: quotes, commas and line breaks inside fields', () => {
   assert.deepStrictEqual(T.csv('a,"b,c","d ""e"""\r\n1,"two\nlines",3'), [['a', 'b,c', 'd "e"'], ['1', 'two\nlines', '3']]);
