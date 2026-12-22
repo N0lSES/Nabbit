@@ -3628,6 +3628,7 @@
       $('lp-seek').value = String(d ? Math.round((barTime() / d) * 1000) : 0);
     }
     $('lp-t1').textContent = fmtTime(d);
+    $('lp-t0').dataset.w = fmtTime(d).replace(/\d/g, '0'); // (as wide as it gets in this song: the pixel font's 1 is narrow, and the waveform moved with it)
     drawWave();
   }
 

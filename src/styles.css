@@ -1819,6 +1819,8 @@ body.mode-video .vp { display: flex; }
 .lp-ico .i-x, .lp-ico.muted .i-wave { display: none; }
 .lp-ico.muted .i-x { display: inline; }
 .lp-time { display: flex; align-items: center; gap: 10px; width: min(620px, 100%); font: 9px var(--pixel); color: var(--muted); }
+#lp-t0, #lp-t1 { flex: none; }
+#lp-t0::after { content: attr(data-w); display: block; height: 0; overflow: hidden; visibility: hidden; }
 .lp-time input { flex: 1; height: 22px; margin: 0; }
 .lp-bar-right { display: flex; align-items: center; gap: 6px; flex: none; min-width: 240px; justify-content: flex-end; }
 .lp-bar-right > * { flex: none; } /* (the volume slider never squeezed: the bar's right side is as wide as its buttons, --rw) */
