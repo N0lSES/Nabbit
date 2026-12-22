@@ -1,6 +1,5 @@
-Nabbit net-helper build Tue 12/15/2026  1:25:30.44 
+Nabbit net-helper build Tue 12/22/2026 14:29:47.05 
 go version go1.27.4 windows/amd64
-go: downloading tailscale.com v1.106.6
-go: downloading github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
-go: upgraded tailscale.com v1.106.5 => v1.106.6
+go: downloading tailscale.com v1.106.7
+go: upgraded tailscale.com v1.106.6 => v1.106.7
 OK 
