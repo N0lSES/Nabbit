@@ -28,6 +28,7 @@
     const wrap = document.createElement('span');
     wrap.className = 'dd';
     wrap.dataset.for = sel.id || '';
+    if (!sel.parentNode) return; // (taken off the page again already)
     sel.parentNode.insertBefore(wrap, sel);
     wrap.append(sel);
     sel.classList.add('dd-native');

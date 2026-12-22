@@ -242,7 +242,7 @@
       return { v: 2, bpm: 138, offset: 0.42, conf: 0.9, key: k[1], camelot: k[0], keyConf: 0.6, start: 0.05, end: 62.5, duration: 62.7, env, low: env };
     },
     wavePeaksStream: async () => Array.from({ length: 1200 }, (_, i) => 0.3 + 0.5 * Math.abs(Math.sin(i / 23))),
-    fxSource: async () => `${await (await fetch('../mastering.js')).text()}\n${await (await fetch('../player-core.js')).text()}\n${await (await fetch('../pitch.js')).text()}`,
+    fxSource: async () => `${await (await fetch('../mastering.js')).text()}\n${await (await fetch('../fx-more.js')).text()}\n${await (await fetch('../player-core.js')).text()}\n${await (await fetch('../pitch.js')).text()}`,
     vstInfo: async () => ({ host: false, dirs: ['C:\\Program Files\\Common Files\\VST3'], plugins: [{ name: 'Demo Reverb', path: 'C:\\Program Files\\Common Files\\VST3\\Demo Reverb.vst3' }, { name: 'Demo Tape', path: 'C:\\Program Files\\Common Files\\VST3\\Demo Tape.vst3' }] }),
     vstAddFolder: async () => null,
     vstStart: async () => ({ ok: false, error: "The plugin host isn't built yet (see vsthost\\README.md)." }),

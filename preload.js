@@ -337,6 +337,7 @@ contextBridge.exposeInMainWorld('api', {
   cosmeticsList: () => ipcRenderer.invoke('cosmetics-list'),
   libPictures: (p) => ipcRenderer.invoke('lib-pictures', p),
   libPicture: (p, ref, size) => ipcRenderer.invoke('lib-picture', p, ref, size),
+  extPluginImport: (file) => ipcRenderer.invoke('ext-plugin-import', file),
   extMakeExample: (kind, vars) => ipcRenderer.invoke('ext-make-example', kind, vars),
   onExtTheme: (cb) => ipcRenderer.on('ext-theme', (_e, t) => cb(t)),
   extThemeRead: (id) => ipcRenderer.invoke('ext-theme-read', id),

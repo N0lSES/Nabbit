@@ -24,25 +24,46 @@
     master: 'The Audio Tools chain at its preset: Stereo → Spectral compressor → EQ → Clipper',
     vst: 'Your VST3 effects, in their own windows',
   };
+  // The extra ones (fx-more.js: Tape machine, Bitcrush, MP3 crunch; and plug-ins' effects), in the chain only
+  // once added: 'x:tape', or 'x:<plug-in>/<effect>'. Their settings are in fx.xp, their names (for one whose
+  // plug-in isn't on) in fx.xn.
+  const X = window.NabbitFxMore || { LIST: [], get: () => null, values: () => ({}), readEffect: () => null };
+  const plugFx = new Map(); // '<plug-in>/<effect>' → { id, name, what, params, presets, plugin, pluginName, open(port, rate) }
+  const MAX_X = 12;
+  const isX = (k) => typeof k === 'string' && /^x:[\w.-]{1,64}(\/[\w-]{1,40})?$/.test(k);
+  const xdef = (k) => (isX(k) ? plugFx.get(k.slice(2)) || (k.includes('/') ? null : X.get(k.slice(2))) : null);
+  const nameOf = (k) => { if (!isX(k)) return NAMES[k]; const d = xdef(k); return d ? d.name : (fx.xn && fx.xn[k.slice(2)]) || k.split('/').pop().replace('x:', ''); };
+  // A kept chain → its order (Nabbit's own always there), what's on, and the extras' settings.
+  function readChain(o) {
+    const order = [], on = {}, xp = {}, xn = {};
+    for (const k of Array.isArray(o.order) ? o.order : []) if ((k in NAMES || (isX(k) && order.filter(isX).length < MAX_X)) && !order.includes(k)) order.push(k);
+    for (const k of Object.keys(NAMES)) if (!order.includes(k)) order.push(k);
+    for (const k of order) {
+      on[k] = !!(o.on && o.on[k]);
+      if (!isX(k)) continue;
+      const ref = k.slice(2), v = o.xp && o.xp[ref], keep = {};
+      for (const [a, b] of Object.entries(v && typeof v === 'object' ? v : {}).slice(0, 16)) if (/^[\w-]{1,40}$/.test(a) && (typeof b === 'number' ? Number.isFinite(b) : typeof b === 'string' && b.length < 80)) keep[a] = b;
+      xp[ref] = keep;
+      if (o.xn && typeof o.xn[ref] === 'string') xn[ref] = o.xn[ref].slice(0, 40);
+    }
+    return { order, on, xp, xn };
+  }
   const KEY = 'nabbit.lpFx';
   function fresh() {
     const d = M.normalize(null);
-    return { order: ['stereo', 'eq', 'master', 'vst'], on: { stereo: false, eq: false, master: false, vst: false }, stereo: d.stereo, eq: d.eq, plugins: [], open: null, limit: { on: false, ceiling: -1, release: 80 } };
+    return { xp: {}, xn: {}, order: ['stereo', 'eq', 'master', 'vst'], on: { stereo: false, eq: false, master: false, vst: false }, stereo: d.stereo, eq: d.eq, plugins: [], open: null, limit: { on: false, ceiling: -1, release: 80 } };
   }
   let fx = fresh();
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (s) {
       const n = M.normalize({ stereo: s.stereo, eq: s.eq });
-      const order = Array.isArray(s.order) ? s.order.filter((k) => k in NAMES) : [];
-      for (const k of Object.keys(NAMES)) if (!order.includes(k)) order.push(k);
-      const on = {};
-      for (const k of Object.keys(NAMES)) on[k] = !!(s.on && s.on[k]);
+      const { order, on, xp, xn } = readChain(s);
       const plugins = (Array.isArray(s.plugins) ? s.plugins : []).filter((p) => p && typeof p.path === 'string')
         .map((p, i) => ({ id: Number(p.id) || i + 1, path: p.path, name: String(p.name || p.path), on: p.on !== false, comp: p.comp || '', ctrl: p.ctrl || '' }));
       const lm = s.limit || {};
       const limit = { on: !!lm.on, ceiling: Math.min(0, Math.max(-12, Number(lm.ceiling) || -1)), release: Math.min(1000, Math.max(10, Number(lm.release) || 80)) };
-      fx = { order, on, stereo: n.stereo, eq: n.eq, plugins, open: s.open || null, limit };
+      fx = { order, on, xp, xn, stereo: n.stereo, eq: n.eq, plugins, open: s.open || null, limit };
     }
   } catch { /* defaults */ }
   let saveTimer = 0;
@@ -50,7 +71,7 @@
   // A playlist's own effects (while one of its songs plays): yours are kept aside, and come back after.
   // Changes made meanwhile are that playlist's (overlayEdit), not yours.
   let mine = null, overlayEdit = null, overlayT = 0, presetName = '';
-  const pick = (f) => JSON.parse(JSON.stringify({ order: f.order, on: f.on, stereo: f.stereo, eq: f.eq, limit: f.limit }));
+  const pick = (f) => JSON.parse(JSON.stringify({ order: f.order, on: f.on, xp: f.xp, xn: f.xn, stereo: f.stereo, eq: f.eq, limit: f.limit }));
   const save = () => {
     if (mine) { clearTimeout(overlayT); overlayT = setTimeout(() => { if (mine && overlayEdit) overlayEdit(pick(fx)); }, 400); return; }
     clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250);
@@ -58,7 +79,10 @@
   // Closing Nabbit doesn't lose the last few changes.
   window.addEventListener('beforeunload', () => { if (mine) Object.assign(fx, mine); if (saveTimer || mine) saveNow(); });
   const pluginsOn = () => fx.plugins.filter((p) => p.on);
-  const chainOn = () => ['stereo', 'eq', 'master'].some((k) => fx.on[k]) || (fx.on.vst && pluginsOn().length > 0);
+  const xOn = () => fx.order.filter((k) => isX(k) && fx.on[k] && xdef(k));
+  const plainOn = () => ['stereo', 'eq', 'master'].some((k) => fx.on[k]) || xOn().length > 0;
+  const chainOn = () => plainOn() || (fx.on.vst && pluginsOn().length > 0);
+  const onNames = () => [...fx.order.filter((k) => fx.on[k] && (k !== 'vst' || pluginsOn().length) && (!isX(k) || xdef(k))).map(nameOf), ...(fx.limit.on ? ['Output limiter'] : [])];
   const anyOn = () => chainOn() || fx.limit.on;
 
   // ---------- Audio ----------
@@ -87,13 +111,46 @@ class NabbitFx extends AudioWorkletProcessor {
     this.master = new M.Chain(sampleRate, M.normalize(null));
     // Plugins: player-core.js's HostDelay (blocks out to the host, back a few blocks later; grows when late).
     this.hd = new globalThis.PlayerCore.HostDelay(B);
-    this.stAt = 0;
+    this.stAt = 0; this.xAt = 0;
+    this.xi = {}; // the extra effects in use: ref → { e } (Nabbit's own) or { hd, port } (a plug-in's: its worker answers)
     this.send = (seq, L, R) => this.port.postMessage({ seq, L, R }, [L.buffer, R.buffer]);
     this.port.onmessage = (e) => {
       const m = e.data;
       if (m.fx) { this.s = m.fx; this.eq.set(m.fx.eq); if (this.vst !== !!m.vst) { this.vst = !!m.vst; this.hd.reset(); } }
       else if (m.back) this.hd.receive(m.seq, m.L, m.R);
+      if (m.fx) this.extras(m.fx.x || {});
+      if (m.xport) this.plug(m.xport, m.port);
+      if (m.xdrop) this.drop(m.xdrop);
     };
+  }
+  extras(x) {
+    for (const r of Object.keys(this.xi)) if (!x[r]) { if (this.xi[r].hd) this.xi[r].hd.reset(); else delete this.xi[r]; }
+    for (const r of Object.keys(x)) {
+      if (r.includes('/')) { const i = this.xi[r]; if (i) i.port.postMessage({ p: x[r] }); continue; }
+      const d = globalThis.NabbitFxMore.get(r);
+      if (!d) continue;
+      if (!this.xi[r]) this.xi[r] = { e: d.make(sampleRate) };
+      this.xi[r].e.set(x[r]);
+    }
+  }
+  plug(r, port) {
+    this.drop(r);
+    const hd = new globalThis.PlayerCore.HostDelay(B, { startBlocks: 4 });
+    const i = this.xi[r] = { hd, port, send: (seq, L, R) => port.postMessage({ seq, L, R }, [L.buffer, R.buffer]) };
+    port.onmessage = (e) => {
+      const m = e.data;
+      if (!m || !(m.L instanceof Float32Array) || !(m.R instanceof Float32Array) || m.L.length !== B || m.R.length !== B) return;
+      for (const c of [m.L, m.R]) for (let k = 0; k < B; k++) { const v = c[k]; if (!(v > -1.5 && v < 1.5)) c[k] = v >= 1.5 ? 1.5 : v <= -1.5 ? -1.5 : 0; }
+      hd.receive(m.seq, m.L, m.R);
+    };
+    if (this.s && this.s.x && this.s.x[r]) port.postMessage({ p: this.s.x[r] });
+  }
+  drop(r) { const i = this.xi[r]; if (i && i.port) { i.port.onmessage = null; i.port.close(); } delete this.xi[r]; }
+  extra(r, L, R, n) {
+    const i = this.xi[r];
+    if (!i) return;
+    if (i.e) { try { i.e.process(L, R, n); } catch { delete this.xi[r]; } return; }
+    i.hd.process(L, R, n, currentTime, i.send);
   }
   process(inputs, outputs) {
     const L = outputs[0][0], R = outputs[0][1] || outputs[0][0];
@@ -111,12 +168,22 @@ class NabbitFx extends AudioWorkletProcessor {
       else if (k === 'eq') this.eq.process([L, R], n);
       else if (k === 'master') this.master.process(L, R, n);
       else if (k === 'vst' && this.vst) this.hd.process(L, R, n, currentTime, this.send);
+      else if (k[1] === ':') this.extra(k.slice(2), L, R, n);
     }
     // And if the chain itself ever goes bad, it starts afresh instead of staying broken.
     if (!Number.isFinite(L[0] + L[n - 1] + R[0] + R[n - 1])) {
       L.fill(0); R.fill(0);
       this.eq = new M.Eq(sampleRate, 2); if (s.eq) this.eq.set(s.eq);
       this.master = new M.Chain(sampleRate, M.normalize(null));
+      for (const r of Object.keys(this.xi)) if (this.xi[r].e) delete this.xi[r];
+      this.extras(s.x || {});
+    }
+    // How the plug-ins' effects keep up, once a second.
+    if (currentTime - this.xAt > 1) {
+      this.xAt = currentTime;
+      let any = null;
+      for (const r of Object.keys(this.xi)) { const i = this.xi[r]; if (i.hd && s.on['x:' + r]) { (any = any || {})[r] = { ...i.hd.st, delay: i.hd.delay / sampleRate }; i.hd.st.late = 0; i.hd.st.sent = 0; } }
+      if (any) this.port.postMessage({ xs: any });
     }
     if (this.vst && currentTime - this.stAt > 0.5) {
       this.stAt = currentTime;
@@ -356,15 +423,81 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     if (beatAn) last.connect(beatAn);
     if (visTap) last.connect(visTap);
   }
+  // ---- Plug-ins' effects ----
+  // Each runs in its plug-in's own worker (nothing of Nabbit's in reach): blocks of sound go there and back
+  // on a line of their own between the audio thread and the worker. One that can't keep up, or throws, is
+  // turned off; the song just plays without it.
+  const ports = new WeakMap(); // a chain → the plug-in effects it has a line to
+  const xDelay = new WeakMap(); // a chain → { ref: seconds }
+  const slow = new Map(); // ref → seconds it's been too slow
+  const xParams = () => Object.fromEntries(xOn().map((k) => [k.slice(2), X.values(xdef(k).params, fx.xp[k.slice(2)])]));
+  function openPorts(nd) {
+    if (!ports.has(nd)) ports.set(nd, new Set());
+    const have = ports.get(nd);
+    for (const k of xOn()) {
+      const ref = k.slice(2), d = plugFx.get(ref);
+      if (!d || have.has(ref)) continue;
+      const ch = new MessageChannel();
+      have.add(ref);
+      d.open(ch.port1, ctx.sampleRate);
+      nd.port.postMessage({ xport: ref, port: ch.port2 }, [ch.port2]);
+    }
+  }
+  const chains = () => [node, ...[...vids.values()].map((v) => v.node)].filter(Boolean);
+  function xStats(nd, xs) {
+    xDelay.set(nd, Object.fromEntries(Object.entries(xs).map(([r, v]) => [r, v.delay])));
+    for (const [r, v] of Object.entries(xs)) {
+      const bad = v.sent > 20 && v.late > v.sent * 0.25;
+      slow.set(r, bad ? (slow.get(r) || 0) + 1 : 0);
+      if (slow.get(r) >= 4) plugFail(r, 'was too slow and made the music crackle');
+    }
+  }
+  function plugFail(ref, why) {
+    const d = plugFx.get(ref);
+    if (!d || !fx.on[`x:${ref}`]) return;
+    slow.delete(ref);
+    fx.on[`x:${ref}`] = false;
+    d.trouble = why;
+    changed(); paintIfOpen();
+    if (window.Player && window.Player.toast) window.Player.toast(`${d.name} is off: it ${why}.`);
+    if (d.onTrouble) d.onTrouble(why);
+  }
+  // How late the extras make the sound (seconds).
+  function xLate(nd) {
+    let t = 0;
+    for (const k of xOn()) { const d = xdef(k), r = k.slice(2); t += plugFx.has(r) ? (xDelay.get(nd) || {})[r] || (4 * BLOCK) / ctx.sampleRate : d.latency(ctx.sampleRate) / ctx.sampleRate; }
+    return t;
+  }
   // The settings, to the worklet.
   function tell() {
     if (limNode) limNode.port.postMessage({ limit: fx.limit });
     vidTell();
     if (!node) return;
-    node.port.postMessage({ fx: { order: fx.order, on: fx.on, stereo: fx.stereo, eq: fx.eq }, vst: vstLive() && !vstOwner });
+    openPorts(node);
+    node.port.postMessage({ fx: { order: fx.order, on: fx.on, stereo: fx.stereo, eq: fx.eq, x: xParams() }, vst: vstLive() && !vstOwner });
   }
   // The play bar's volume (player-mode.js calls this): true when it's applied here, after the effects.
   window.PlayerFx = {
+    /** A plug-in's effect (extensions-ui.js), there to be added: def (fx-more.js readEffect) + { open(port, rate) }. */
+    addPluginEffect(plugin, pluginName, def, open, onTrouble) {
+      const ref = `${plugin}/${def.id}`;
+      this.dropPluginEffect(ref);
+      plugFx.set(ref, { ...def, plugin, pluginName, open, onTrouble, trouble: '' });
+      if (fx.order.includes(`x:${ref}`)) fx.xn[ref] = def.name;
+      changed(true); paintIfOpen();
+      return ref;
+    },
+    /** Its plug-in stopped: kept in the chain, silent, until it's on again. */
+    dropPluginEffect(ref) {
+      if (!plugFx.delete(ref)) return;
+      for (const nd of chains()) { const p = ports.get(nd); if (p && p.delete(ref)) nd.port.postMessage({ xdrop: ref }); }
+      changed(true); paintIfOpen();
+    },
+    effectTrouble: (ref) => (plugFx.get(ref) || {}).trouble || '',
+    effectFailed: (ref, why) => plugFail(ref, why),
+    /** Puts an effect in the chain (at its end), on and open. */
+    addEffect(ref) { return addX(ref); },
+    inChain: (ref) => fx.order.includes(`x:${ref}`),
     // A video element's sound through the effects: → { on(bool), volume(0 … 1), get on, summary() },
     // or null when Web Audio can't start. The element's own volume is left at 1 (its volume is here).
     async video(el) {
@@ -378,6 +511,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       v.notify = () => { for (const f of v.fns) { try { f(); } catch { /* theirs */ } } };
       v.node.port.onmessage = (e) => {
         const m = e.data;
+        if (m.xs) { const was = v.on ? xLate(v.node) : 0; xStats(v.node, m.xs); if (v.on && Math.abs(xLate(v.node) - was) > 0.005) v.notify(); return; }
         if (m.stats) {
           if (vstOwner !== v) return;
           Object.assign(stats, m.stats);
@@ -397,7 +531,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
         // isn't playing).
         delay() {
           if (!v.on) return 0;
-          let d = fx.on.master ? 2048 / ctx.sampleRate : 0;
+          let d = (fx.on.master ? 2048 / ctx.sampleRate : 0) + xLate(v.node);
           if (vstLive() && (vstOwner === v || (!vstOwner && !playingNow()))) d += v.pdelay || (6 * BLOCK) / ctx.sampleRate;
           return d;
         },
@@ -427,12 +561,9 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       if (snap) {
         if (!mine) mine = pick(fx);
         const n = M.normalize({ stereo: snap.stereo, eq: snap.eq });
-        const order = Array.isArray(snap.order) ? snap.order.filter((k) => k in NAMES) : fx.order;
-        for (const k of Object.keys(NAMES)) if (!order.includes(k)) order.push(k);
-        const on = {};
-        for (const k of Object.keys(NAMES)) on[k] = !!(snap.on && snap.on[k]);
+        const { order, on, xp, xn } = readChain({ ...snap, order: Array.isArray(snap.order) ? snap.order : Object.keys(NAMES) });
         const lm = snap.limit || {};
-        Object.assign(fx, { order, on, stereo: n.stereo, eq: n.eq, limit: { on: !!lm.on, ceiling: Math.min(0, Math.max(-12, Number(lm.ceiling) || -1)), release: Math.min(1000, Math.max(10, Number(lm.release) || 80)) } });
+        Object.assign(fx, { order, on, xp, xn, stereo: n.stereo, eq: n.eq, limit: { on: !!lm.on, ceiling: Math.min(0, Math.max(-12, Number(lm.ceiling) || -1)), release: Math.min(1000, Math.max(10, Number(lm.release) || 80)) } });
         overlayEdit = onEdit; presetName = name;
       } else {
         if (!mine) return;
@@ -660,6 +791,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       let d = ctx.baseLatency || 0;
       const on = (k) => fx.on[k];
       if (on('master')) d += 2048 / ctx.sampleRate;
+      d += xLate(node);
       if (on('vst') && vstLive() && !vstOwner) d += stats.delay || (6 * BLOCK) / ctx.sampleRate;
       return d;
     },
@@ -726,12 +858,13 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   function vidTell() {
     for (const v of vids.values()) {
       v.lim.port.postMessage({ limit: fx.limit });
-      v.node.port.postMessage({ fx: { order: fx.order, on: fx.on, stereo: fx.stereo, eq: fx.eq }, vst: vstLive() && vstOwner === v });
+      openPorts(v.node);
+      v.node.port.postMessage({ fx: { order: fx.order, on: fx.on, stereo: fx.stereo, eq: fx.eq, x: xParams() }, vst: vstLive() && vstOwner === v });
     }
   }
   function vidRoute() {
     for (const v of vids.values()) {
-      const chain = ['stereo', 'eq', 'master'].some((k) => fx.on[k]) || (fx.on.vst && pluginsOn().length > 0 && vstOwner === v);
+      const chain = plainOn() || (fx.on.vst && pluginsOn().length > 0 && vstOwner === v);
       const way = !v.on ? 'none' : `${chain ? 'c' : ''}${fx.limit.on ? 'l' : ''}`;
       if (way === v.routedAs) continue;
       v.routedAs = way;
@@ -744,7 +877,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   }
   // (what the video panel's "Sound effects" row shows)
   const vidSummary = () => {
-    const names = [...fx.order.filter((k) => fx.on[k] && (k !== 'vst' || pluginsOn().length)).map((k) => NAMES[k]), ...(fx.limit.on ? ['Output limiter'] : [])];
+    const names = onNames();
     return names.length ? names.join(' → ') : 'none turned on';
   };
   for (const m of mediaEls) for (const ev of ['play', 'playing', 'pause', 'ended']) m.addEventListener(ev, () => { if (m === media) sync(); });
@@ -1060,6 +1193,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   let procAt = 0, procOrder = 0; // the host's last report (time) and how many plugins it's running
   function onWorklet(e) {
     const m = e.data;
+    if (m.xs) { xStats(node, m.xs); return; }
     if (m.stats) { if (!vstOwner) Object.assign(stats, m.stats); return; }
     toHost(m, node);
   }
@@ -1130,14 +1264,14 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     save();
   }, 30000);
 
-  function changed() {
+  function changed(quiet = false) {
     if (anyOn()) ensureAudio();
     route();
     if (ctx && fx.on.vst && pluginsOn().length && (host.state === 'off')) startHost();
     sendOrder();
     btn.classList.toggle('on', anyOn());
-    btn.title = anyOn() ? `Effects: ${[...fx.order.filter((k) => fx.on[k] && (k !== 'vst' || pluginsOn().length)).map((k) => NAMES[k]), ...(fx.limit.on ? ['Output limiter'] : [])].join(' → ')}` : 'Effects';
-    save();
+    btn.title = anyOn() ? `Effects: ${onNames().join(' → ')}` : 'Effects';
+    if (!quiet) save();
     for (const v of vids.values()) v.notify();
   }
 
@@ -1346,12 +1480,14 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       const sw = el('button', 'lp-fx-sw', fx.on[k] ? 'On' : 'Off');
       sw.type = 'button';
       sw.setAttribute('aria-pressed', String(fx.on[k]));
-      sw.setAttribute('aria-label', `${NAMES[k]} on`);
-      sw.addEventListener('click', () => { fx.on[k] = !fx.on[k]; changed(); paint(); });
-      const label = k === 'vst' && fx.plugins.length ? `${NAMES[k]} · ${fx.plugins.length}` : NAMES[k];
+      sw.setAttribute('aria-label', `${nameOf(k)} on`);
+      sw.addEventListener('click', () => { fx.on[k] = !fx.on[k]; { const d = xdef(k); if (d && d.trouble) d.trouble = ''; } changed(); paint(); });
+      const d = xdef(k), gone = isX(k) && !d;
+      if (gone) sw.disabled = true;
+      const label = k === 'vst' && fx.plugins.length ? `${NAMES[k]} · ${fx.plugins.length}` : nameOf(k);
       const name = el('button', 'lp-fx-name', label);
       name.type = 'button';
-      name.title = HINTS[k];
+      name.title = isX(k) ? (d ? d.what : 'Its plug-in isn’t on') : HINTS[k];
       const hasBody = k !== 'master';
       if (hasBody) name.addEventListener('click', () => { fx.open = fx.open === k ? null : k; save(); paint(); });
       else name.classList.add('flat');
@@ -1359,21 +1495,91 @@ registerProcessor('nabbit-time', NabbitTimeNode);
         const b = el('button', 'lp-fx-mv', d < 0 ? '↑' : '↓');
         b.type = 'button';
         b.disabled = d < 0 ? i === 0 : i === fx.order.length - 1;
-        b.setAttribute('aria-label', `Move ${NAMES[k]} ${d < 0 ? 'up' : 'down'}`);
+        b.setAttribute('aria-label', `Move ${nameOf(k)} ${d < 0 ? 'up' : 'down'}`);
         b.addEventListener('click', () => { const j = i + d; [fx.order[i], fx.order[j]] = [fx.order[j], fx.order[i]]; changed(); paint(); });
         return b;
       };
-      top.append(sw, name, mv(-1), mv(1));
+      top.append(sw, name);
+      if (isX(k) && k.includes('/')) top.append(el('span', 'lp-fx-tag', 'Plug-in'));
+      top.append(mv(-1), mv(1));
       li.append(top);
       if (k === 'master') li.append(el('p', 'lp-fx-note', HINTS.master));
       if (hasBody && fx.open === k) {
         const body = el('div', 'lp-fx-body');
-        body.append(k === 'stereo' ? stereoBody() : k === 'eq' ? eqBody() : vstBody());
+        body.append(isX(k) ? xBody(k) : k === 'stereo' ? stereoBody() : k === 'eq' ? eqBody() : vstBody());
         li.append(body);
       }
       list.append(li);
     });
-    pop.append(list, limitBox());
+    pop.append(list, limitBox(), adder());
+  }
+  // ---- The extra effects: one picked from the list goes in the chain ----
+  function addX(ref) {
+    const d = xdef(`x:${ref}`), k = `x:${ref}`;
+    if (!d) return false;
+    if (!fx.order.includes(k)) {
+      if (fx.order.filter(isX).length >= MAX_X) return false;
+      fx.order.push(k);
+      fx.xp[ref] = X.values(d.params, null);
+      fx.xn[ref] = d.name;
+    }
+    fx.on[k] = true; fx.open = k; d.trouble = '';
+    changed(); paintIfOpen();
+    return true;
+  }
+  function adder() {
+    const sel = el('select', 'lp-fx-sel lp-fx-more');
+    sel.setAttribute('aria-label', 'Add an effect');
+    const own = X.LIST.filter((d) => !fx.order.includes(`x:${d.id}`)), theirs = [...plugFx].filter(([ref]) => !fx.order.includes(`x:${ref}`));
+    const none = new Option(own.length || theirs.length ? '+ Add an effect…' : 'Every effect is in the chain', '');
+    sel.append(none);
+    sel.disabled = !(own.length || theirs.length);
+    const group = (label, list) => { if (!list.length) return; const g = el('optgroup'); g.label = label; for (const [ref, d] of list) { const o = new Option(d.name, ref); o.title = d.what || ''; g.append(o); } sel.append(g); };
+    group('Nabbit', own.map((d) => [d.id, d]));
+    group('Plug-ins', theirs);
+    sel.addEventListener('change', () => { if (sel.value) { addX(sel.value); paint(); } });
+    const box = el('div', 'lp-fx-adder');
+    box.append(sel);
+    return box;
+  }
+  function xBody(k) {
+    const f = document.createDocumentFragment(), ref = k.slice(2), d = xdef(k);
+    const out = el('button', 'lp-fx-out', 'Take out');
+    out.type = 'button';
+    out.title = 'Takes it out of the chain (it goes back in the list)';
+    out.addEventListener('click', () => { fx.order = fx.order.filter((x) => x !== k); delete fx.on[k]; delete fx.xp[ref]; delete fx.xn[ref]; if (fx.open === k) fx.open = null; changed(); paint(); });
+    const foot = el('div', 'lp-fx-foot');
+    if (!d) { foot.append(el('span', '', 'Its plug-in isn’t on (Settings → Plug-ins & themes).'), out); f.append(foot); return f; }
+    const vals = () => (fx.xp[ref] = X.values(d.params, fx.xp[ref]));
+    vals();
+    if (d.trouble) f.append(el('p', 'lp-fx-note err', `Turned off: it ${d.trouble}. Turn it on to try again.`));
+    const names = Object.keys(d.presets), chips = el('div', 'lp-fx-cuts');
+    const mark = () => { for (const c of chips.children) c.classList.toggle('on', d.params.every((p) => X.values(d.params, d.presets[c.textContent])[p.key] === fx.xp[ref][p.key])); };
+    for (const n of names) {
+      const c = el('button', 'lp-fx-chip', n);
+      c.type = 'button';
+      c.addEventListener('click', () => { fx.xp[ref] = X.values(d.params, d.presets[n]); changed(); paint(); });
+      chips.append(c);
+    }
+    if (names.length) { f.append(chips); mark(); }
+    for (const p of d.params) {
+      if (p.options) {
+        const row = el('label', 'lp-fx-sl lp-fx-op'), s = el('select', 'lp-fx-sel');
+        for (const o of p.options) s.append(new Option(o.label, o.value));
+        s.value = vals()[p.key];
+        s.addEventListener('change', () => { fx.xp[ref][p.key] = s.value; changed(); mark(); });
+        row.append(el('span', '', p.label), s);
+        f.append(row);
+      } else {
+        const dp = Math.min(3, (String(p.step).split('.')[1] || '').length);
+        const row = slider(p.label, p.min, p.max, p.step, () => vals()[p.key], (x) => { fx.xp[ref][p.key] = x; mark(); }, (x) => `${x.toFixed(dp)}${p.unit}`, p.default);
+        row.classList.add('lp-fx-wide');
+        f.append(row);
+      }
+    }
+    foot.append(el('span', '', d.pluginName ? `From ${d.pluginName}` : ref === 'mp3' ? 'From Poop Deck, after the Maim plug-in' : d.what), out);
+    f.append(foot);
+    return f;
   }
   // The output limiter: not in the chain's order (it's always last, after every effect).
   let grEl = null, grBar = null, grHold = 0;
@@ -1440,5 +1646,5 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.classList.contains('hidden')) toggle(false); });
   window.addEventListener('resize', () => { if (!pop.classList.contains('hidden')) place(); });
   btn.classList.toggle('on', anyOn());
-  btn.title = anyOn() ? `Effects: ${[...fx.order.filter((k) => fx.on[k] && (k !== 'vst' || pluginsOn().length)).map((k) => NAMES[k]), ...(fx.limit.on ? ['Output limiter'] : [])].join(' → ')}` : 'Effects';
+  btn.title = anyOn() ? `Effects: ${onNames().join(' → ')}` : 'Effects';
 })();

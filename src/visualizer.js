@@ -269,7 +269,10 @@
     pick.replaceChildren();
     if (!defs.size) { pick.append(h('option', null, 'No visualizers yet')); pick.disabled = true; return; }
     pick.disabled = false;
-    for (const d of defs.values()) { const o = h('option', null, d.name); o.value = d.id; pick.append(o); }
+    // (plug-ins' in a group of their own, first)
+    const own = [...defs.values()].filter((d) => !d.plugin), theirs = [...defs.values()].filter((d) => d.plugin);
+    const add = (to, list) => { for (const d of list) { const o = h('option', null, d.name); o.value = d.id; if (d.plugin) o.title = `From ${d.plugin}`; to.append(o); } };
+    if (theirs.length) { const a = h('optgroup'), b = h('optgroup'); a.label = 'From your plug-ins'; b.label = 'Nabbit'; add(a, theirs); add(b, own); pick.append(a, b); } else add(pick, own);
     pick.value = cur ? cur.id : '';
   }
   function open() {
@@ -1398,6 +1401,12 @@
       fillPick();
       if (box && (!cur || cur.id === d.id)) use(d.id);
       return true;
+    },
+    /** Takes one away (its plug-in stopped); if it's showing, the first one shows instead. */
+    unregister(id) {
+      if (!defs.delete(id)) return;
+      if (box && cur && cur.id === id) use([...defs.keys()][0]);
+      fillPick();
     },
     get list() { return [...defs.values()].map((d) => ({ id: d.id, name: d.name })); },
     open, close, toggle,

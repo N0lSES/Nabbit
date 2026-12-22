@@ -827,7 +827,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
 
       <div class="set-group" id="st-px">
         <h2>Plug-ins &amp; themes</h2>
-        <p class="hint small">Themes recolour Nabbit; plug-ins add commands and pages. Each lives in a folder of its own: drop one into the folder, then Reload. Plug-ins run walled off from your files and from Nabbit itself, and only do what you allow when you turn them on.</p>
+        <p class="hint small">Themes recolour Nabbit; plug-ins add effects, visualizers, commands and pages. Each lives in a folder of its own: drop one into the folder, then Reload. Plug-ins run walled off from your files and from Nabbit itself, and only do what you allow when you turn them on.</p>
         <div class="st-px-pick">
           <label><span>Theme <span class="st-ai-tag hidden" id="st-px-ai" title="Made with AI (it says so in its theme.json)">✦ AI-made</span></span>
             <select id="st-px-theme"><option value="">Nabbit (built in)</option></select>
@@ -848,8 +848,14 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <div class="st-ext-plugins" id="st-px-plugins"></div>
         <div class="row st-ext-btns">
           <button type="button" class="ghost small" id="st-px-plugdir">Plug-ins folder</button>
-          <button type="button" class="ghost small" id="st-px-mkplug" title="Writes the Sleep timer example into your plug-ins folder">Add the example plug-in</button>
+          <button type="button" class="ghost small" id="st-px-addplug" title="Add a plug-in someone sent you (.nabbitplugin or .zip)">Add a plug-in file…</button>
           <button type="button" class="ghost small" id="st-px-reload">Reload</button>
+        </div>
+        <div class="row st-ext-btns st-ext-own">
+          <span class="hint small">Make your own from an example:</span>
+          <button type="button" class="ghost small" id="st-px-mkfx" title="Next door: music through a wall. Writes it into your plug-ins folder, to change as you like">Effect</button>
+          <button type="button" class="ghost small" id="st-px-mkvis" title="Tunnel. Writes it into your plug-ins folder, to change as you like">Visualizer</button>
+          <button type="button" class="ghost small" id="st-px-mkplug" title="Sleep timer. Writes it into your plug-ins folder, to change as you like">Page</button>
         </div>
       </div>
 
@@ -1665,6 +1671,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="../lib/audio/analyzer.js"></script>
   <script src="editor.js"></script>
   <script src="../lib/audio/mastering.js"></script>
+  <script src="../lib/audio/fx-more.js"></script>
   <script src="../lib/player/player-core.js"></script>
   <script src="../lib/audio/av-align.js"></script>
   <script src="eq-editor.js"></script>
@@ -1733,6 +1740,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="person-mask.js"></script>
   <script src="visualizers/milkdrop.js"></script>
   <script src="visualizers/nation.js"></script>
+  <script src="visualizers/burrow.js"></script>
   <script src="../lib/audio/drop-detect.js"></script>
   <script src="drop-throw.js"></script>
   <script src="lastfm-ui.js"></script>

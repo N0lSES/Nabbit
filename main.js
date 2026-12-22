@@ -5895,10 +5895,10 @@ ipcMain.handle('pl-set', (_e, list) => {
   moveFile(tmp, plFile());
   return clean;
 });
-// The effects' AudioWorklet is built from these (mastering.js's stages, player-core.js's plugin delay).
+// The effects' AudioWorklet is built from these (mastering.js's stages, player-core.js's plugin delay, the extra effects).
 ipcMain.handle('fx-source', () => {
   if (!masteringSrc) masteringSrc = fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'mastering.js'), 'utf8');
-  return `${masteringSrc}\n${fs.readFileSync(path.join(__dirname, 'lib', 'player', 'player-core.js'), 'utf8')}\n${fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'pitch.js'), 'utf8')}`;
+  return `${masteringSrc}\n${fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'fx-more.js'), 'utf8')}\n${fs.readFileSync(path.join(__dirname, 'lib', 'player', 'player-core.js'), 'utf8')}\n${fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'pitch.js'), 'utf8')}`;
 });
 // Dragging the playing song out of the play bar: the file itself (its cover as the drag picture).
 ipcMain.on('lib-drag', (e, p, cover) => {
@@ -8527,16 +8527,37 @@ ipcMain.handle('ext-theme-import', async (_e, file) => {
   if (!/\.(nabbittheme|zip)$/i.test(file) || !isFile(file)) throw new Error('That isn’t a theme file.');
   return importTheme(file);
 });
+// A plug-in someone sent you: a zip with its plugin.json and script (in a folder or not). Off until you turn it on.
+ipcMain.handle('ext-plugin-import', async (_e, file) => {
+  if (typeof file !== 'string' || !file) {
+    const r = await dialog.showOpenDialog(win, { title: 'Add a plug-in', properties: ['openFile'], filters: [{ name: 'Nabbit plug-in', extensions: ['nabbitplugin', 'zip'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    file = r.filePaths[0];
+  }
+  if (!/\.(nabbitplugin|zip)$/i.test(file) || !isFile(file)) throw new Error('That isn’t a plug-in file.');
+  if (fs.statSync(file).size > 20 * 1024 * 1024) throw new Error('That plug-in is too big (20 MB at most).');
+  const { manifest, files } = ext.readPluginZip(require('./lib/system/theme-pack').unzip(fs.readFileSync(file), { files: 200, each: 10 * 1024 * 1024, total: 30 * 1024 * 1024 }, 'plug-in'));
+  const dir = path.join(extDir('plugins'), manifest.id);
+  if (fs.existsSync(dir)) {
+    const { response } = await dialog.showMessageBox(win, { type: 'question', buttons: ['Cancel', 'Replace it'], defaultId: 1, cancelId: 0, message: `You have ${manifest.name} already.`, detail: `Replace its files with version ${manifest.version}? It will be off until you turn it on again.` });
+    if (response !== 1) return null;
+  }
+  // (new files may ask for more than you allowed before)
+  const all = { ...pluginsOn() }; delete all[manifest.id]; writeSettings({ pluginsOn: all });
+  for (const f of files) { const to = path.join(dir, ...f.name.split('/')); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, f.data); }
+  return { id: manifest.id, name: manifest.name };
+});
 // Writes an example: the Sleep timer plug-in, or a theme of the colours you see now (vars from the page).
 ipcMain.handle('ext-make-example', (_e, kind, vars = {}) => {
   const base = extDir(kind);
-  let name = kind === 'themes' ? 'my-theme' : 'sleep-timer';
-  for (let n = 2; fs.existsSync(path.join(base, name)); n++) name = `${kind === 'themes' ? 'my-theme' : 'sleep-timer'}-${n}`;
+  const example = ext.EXAMPLES[typeof vars === 'string' ? vars : 'timer'] || ext.EXAMPLES.timer, first = kind === 'themes' ? 'my-theme' : JSON.parse(example['plugin.json']).id;
+  let name = first;
+  for (let n = 2; fs.existsSync(path.join(base, name)); n++) name = `${first}-${n}`;
   const dir = path.join(base, name);
   fs.mkdirSync(dir, { recursive: true });
-  const files = kind === 'themes' ? ext.exampleTheme(Object.fromEntries(Object.entries(vars || {}).filter(([k]) => ext.THEME_VARS.includes(k)).map(([k, v]) => [k, String(v).slice(0, 60)]))) : ext.EXAMPLE_PLUGIN;
+  const files = kind === 'themes' ? ext.exampleTheme(Object.fromEntries(Object.entries(vars || {}).filter(([k]) => ext.THEME_VARS.includes(k)).map(([k, v]) => [k, String(v).slice(0, 60)]))) : example;
   let text = files['plugin.json'] || '';
-  if (kind !== 'themes' && name !== 'sleep-timer') text = text.replace('"id": "sleep-timer"', `"id": "${name}"`);
+  if (kind !== 'themes' && name !== first) text = text.replace(`"id": "${first}"`, `"id": "${name}"`);
   for (const [f, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), f === 'plugin.json' ? text : body);
   if (kind !== 'themes') shell.openPath(dir); // a theme opens in the theme editor instead
   return { folder: name };

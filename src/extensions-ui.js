@@ -26,7 +26,8 @@
 
   // ---------- Plug-ins ----------
   const BOOT = `
-const __p = new Map(); let __n = 0; const __on = {}; const __cmd = {}; let __src = null; const __cv = new Map();
+const __p = new Map(); let __n = 0; const __on = {}; const __cmd = {}; let __src = null; const __cv = new Map(); const __fx = new Map(); const __vis = new Map(); const __show = new Map(); let __song = {};
+const __plain = (o) => JSON.parse(JSON.stringify(o));
 const __call = (op, args = []) => new Promise((res, rej) => { const id = ++__n; __p.set(id, { res, rej }); postMessage({ t: 'call', id, op, args }); });
 self.onmessage = (e) => {
   const m = e.data || {};
@@ -34,6 +35,52 @@ self.onmessage = (e) => {
   else if (m.t === 'event') { for (const fn of __on[m.name] || []) { try { fn(m.data); } catch (err) { console.error(err); } } }
   else if (m.t === 'command') { const fn = __cmd[m.id]; if (fn) { try { fn(); } catch (err) { console.error(err); } } }
   else if (m.t === 'canvas') { const w = __cv.get(m.id); if (w) { __cv.delete(m.id); w({ canvas: m.canvas, ctx: m.canvas.getContext('2d'), scale: m.scale || 1 }); } }
+  else if (m.t === 'fx-open') {
+    // An effect's line to the audio thread: blocks of sound in, changed, and back.
+    const d = __fx.get(m.id), port = m.port; if (!d) return;
+    let p = {}, fx = null;
+    const bad = (err) => { fx = null; postMessage({ t: 'fx-error', id: m.id, error: String((err && err.message) || err) }); };
+    try { fx = typeof d.make === 'function' ? d.make(m.rate) : d; if (!fx || typeof fx.process !== 'function') throw new Error('It has no process(L, R, n, p).'); } catch (err) { bad(err); }
+    port.onmessage = (ev) => {
+      const b = ev.data;
+      if (b.p) { p = b.p; if (fx && fx.set) { try { fx.set(p); } catch (err) { bad(err); } } return; }
+      if (fx) { try { fx.process(b.L, b.R, b.L.length, p); } catch (err) { bad(err); } }
+      port.postMessage({ seq: b.seq, L: b.L, R: b.R }, [b.L.buffer, b.R.buffer]);
+    };
+  }
+  else if (m.t === 'vis-open') {
+    const d = __vis.get(m.id); if (!d) return;
+    const kind = d.context === 'webgl' || d.context === 'webgl2' ? d.context : '2d';
+    const v = { canvas: m.canvas, ctx: m.canvas.getContext(kind), width: m.canvas.width, height: m.canvas.height, dpr: m.dpr || 1, params: m.p, state: {} };
+    v.gl = kind === '2d' ? null : v.ctx;
+    __show.set(m.key, { d, v });
+    try { if (d.setup) d.setup(v); } catch (err) { postMessage({ t: 'vis-done', key: m.key, error: String((err && err.message) || err) }); }
+  }
+  else if (m.t === 'vis-close') { const x = __show.get(m.key); __show.delete(m.key); if (x && x.d.dispose) { try { x.d.dispose(x.v); } catch (_) {} } }
+  else if (m.t === 'vis-draw') {
+    const x = __show.get(m.key); if (!x) return;
+    let error = '';
+    try {
+      const { d, v } = x, a = m.a;
+      v.params = m.p;
+      if (v.canvas.width !== m.w || v.canvas.height !== m.h) { v.canvas.width = v.width = m.w; v.canvas.height = v.height = m.h; if (d.resize) d.resize(v); }
+      if (m.song) __song = m.song;
+      a.song = __song;
+      a.bins = (n, lo = 30, hi = 16000) => {
+        n = Math.max(1, Math.min(1024, n | 0));
+        const out = new Float32Array(n), S = a.spectrum, hz = a.sampleRate / 2 / S.length;
+        for (let i = 0; i < n; i++) {
+          const f0 = lo * Math.pow(hi / lo, i / n) / hz, f1 = lo * Math.pow(hi / lo, (i + 1) / n) / hz;
+          if (f1 - f0 < 1) { const k = Math.min(S.length - 2, Math.floor(f0)), t = Math.min(1, f0 - k); out[i] = S[k] * (1 - t) + S[k + 1] * t; continue; }
+          let top = 0; for (let k = Math.floor(f0); k < Math.min(S.length, Math.ceil(f1)); k++) if (S[k] > top) top = S[k];
+          out[i] = top;
+        }
+        return out;
+      };
+      d.draw(v, a, m.p);
+    } catch (err) { error = String((err && err.message) || err); }
+    postMessage({ t: 'vis-done', key: m.key, error });
+  }
   else if (m.t === 'sources-query') {
     Promise.resolve().then(() => (__src ? __src(m.query) : []))
       .then((items) => postMessage({ t: 'sources-reply', reqId: m.reqId, items: Array.isArray(items) ? items : [] }))
@@ -45,6 +92,16 @@ const nabbit = Object.freeze({
   command(id, title, fn) { __cmd[String(id)] = fn; postMessage({ t: 'command', id: String(id), title: String(title || id) }); },
   panel(id, title) { postMessage({ t: 'panel', id: String(id), title: String(title || id) }); },
   render(id, html) { postMessage({ t: 'render', id: String(id), html: String(html == null ? '' : html) }); },
+  effect(d) {
+    if (!d || typeof d !== 'object' || (typeof d.make !== 'function' && typeof d.process !== 'function')) throw new Error('nabbit.effect needs { id, name, make(sampleRate) }.');
+    __fx.set(String(d.id), d);
+    postMessage({ t: 'effect', def: __plain({ id: String(d.id), name: d.name, what: d.what, params: d.params, presets: d.presets }) });
+  },
+  visualizer(d) {
+    if (!d || typeof d !== 'object' || typeof d.draw !== 'function') throw new Error('nabbit.visualizer needs { id, name, draw(v, a, p) }.');
+    __vis.set(String(d.id), d);
+    postMessage({ t: 'visualizer', def: __plain({ id: String(d.id), name: d.name, description: d.description, params: d.params }) });
+  },
   toast(text) { postMessage({ t: 'toast', text: String(text) }); },
   player: Object.freeze({ pause: () => __call('pause'), resume: () => __call('resume'), next: () => __call('next'), previous: () => __call('previous'), now: () => __call('now'),
     toggle: () => __call('toggle'), seek: (t) => __call('seek', [t]), time: () => __call('time'), volume: (v) => __call('volume', [v]), song: () => __call('song'), lyrics: () => __call('lyrics'),
@@ -75,7 +132,7 @@ for (const k of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'indexed
 self.importScripts = () => { throw new Error('Plug-ins load no other scripts.'); };
 `;
   const running = new Map(); // id → { worker, manifest, commands: Map, panels: Map(id → { title, html }), errors }
-  const NEED = { pause: 'player', resume: 'player', next: 'player', previous: 'player', now: 'player', fetch: 'network', toast: 'notify', panel: 'panel', render: 'panel', sources: 'sources' };
+  const NEED = { pause: 'player', resume: 'player', next: 'player', previous: 'player', now: 'player', fetch: 'network', toast: 'notify', panel: 'panel', render: 'panel', sources: 'sources', effect: 'effect', visualizer: 'visualizer' };
   const nowInfo = () => {
     const P = window.Player;
     const t = P && P.nowInfo;
@@ -90,7 +147,7 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     let worker;
     try { worker = new Worker(url, { name: `plugin:${id}` }); } catch (e) { URL.revokeObjectURL(url); return errText(e); }
     URL.revokeObjectURL(url);
-    const p = { worker, manifest: m, commands: new Map(), panels: new Map(), sourcesReady: false, sourceReqs: new Map(), error: '' };
+    const p = { worker, manifest: m, commands: new Map(), panels: new Map(), sourcesReady: false, sourceReqs: new Map(), error: '', effects: new Map(), visualizers: new Map(), shows: new Map() };
     running.set(id, p);
     const may = (op) => !NEED[op] || m.permissions.includes(NEED[op]);
     const reply = (msg, value, error) => worker.postMessage({ t: 'reply', id: msg.id, value, error });
@@ -121,6 +178,20 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
         }
         return;
       }
+      if (msg.t === 'effect') {
+        if (!may('effect') || !window.PlayerFx || p.effects.size >= 12) return;
+        try {
+          const d = window.NabbitFxMore.readEffect(msg.def);
+          const ref = window.PlayerFx.addPluginEffect(id, m.name, d, (port, rate) => worker.postMessage({ t: 'fx-open', id: d.id, port, rate }, [port]), () => paintSettings());
+          p.effects.set(d.id, { ref, name: d.name });
+          if (addNext === id) window.PlayerFx.addEffect(ref);
+        } catch (err) { p.error = errText(err); }
+        paintSoon();
+        return;
+      }
+      if (msg.t === 'fx-error') { const x = p.effects.get(msg.id); if (x) window.PlayerFx.effectFailed(x.ref, `stopped with an error (${String(msg.error).slice(0, 120)})`); return; }
+      if (msg.t === 'visualizer') { if (may('visualizer') && p.visualizers.size < 12) { addVisualizer(id, p, msg.def); paintSoon(); } return; }
+      if (msg.t === 'vis-done') { const x = p.shows.get(msg.key); if (x) x(String(msg.error || '')); return; }
       if (msg.t === 'toast') { if (may('toast')) toast(`${m.name}: ${String(msg.text).slice(0, 200)}`); return; }
       if (msg.t === 'sources-ready') { if (may('sources')) p.sourcesReady = true; return; }
       if (msg.t === 'sources-reply') {
@@ -156,6 +227,44 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     };
     return '';
   }
+  // What a running plug-in has added: "1 effect: Tape. 2 visualizers: A, B."
+  function addsLine(r) {
+    if (!r) return null;
+    const say = (n, one, many, names) => (n ? `${n} ${n === 1 ? one : many}: ${names.join(', ')}` : '');
+    const parts = [say(r.effects.size, 'effect', 'effects', [...r.effects.values()].map((x) => x.name)), say(r.visualizers.size, 'visualizer', 'visualizers', [...r.visualizers.values()]), say(r.panels.size, 'page', 'pages', [...r.panels.values()].map((x) => x.title))].filter(Boolean);
+    return parts.length ? h('p', { className: 'hint small st-ext-adds', textContent: `Adds ${parts.join(' · ')}` }) : null;
+  }
+  // Turning one on: what it will be able to do, and what it can't. → { add } or null (Cancel).
+  function askTurnOn(p) {
+    return new Promise((resolve) => {
+      const can = p.permissions || [], from = document.activeElement;
+      const back = h('div', { className: 'pg-dlg-back' });
+      const box = h('div', { className: 'pg-dlg st-ext-ask', role: 'dialog' });
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby', 'st-ext-ask-t');
+      const done = (v) => { back.remove(); if (from && from.focus) from.focus(); resolve(v); };
+      const add = h('input', { type: 'checkbox', checked: true });
+      const cannot = ['open your files by itself', !can.includes('network') && 'go on the internet', !can.includes('effect') && 'change your sound', 'touch other plug-ins or Nabbit itself'].filter(Boolean);
+      const no = h('button', { type: 'button', className: 'ghost', textContent: 'Cancel', onclick: () => done(null) });
+      const yes = h('button', { type: 'button', className: 'primary', textContent: 'Turn on', onclick: () => done({ add: can.includes('effect') && add.checked }) });
+      box.append(
+        h('h2', { id: 'st-ext-ask-t', textContent: `Turn on ${p.name}?` }),
+        h('p', { className: 'hint small', textContent: [`Version ${p.version}`, p.author && `by ${p.author}`].filter(Boolean).join(', ') }),
+        h('h3', { textContent: 'It will be able to' }), h('ul', {}, ...p.permissionText.map((t) => h('li', { textContent: t }))),
+        h('h3', { textContent: 'It can’t' }), h('p', { textContent: `${cannot.slice(0, -1).join(', ')} or ${cannot[cannot.length - 1]}.`.replace(/^./, (c) => c.toUpperCase()) }));
+      if (can.includes('effect')) box.append(h('label', { className: 'check' }, add, ' Add its effect to my chain now'));
+      if (can.includes('network') && (can.includes('effect') || can.includes('library'))) box.append(h('p', { className: 'hint small', textContent: 'It can use the internet, so only turn it on if you trust who made it.' }));
+      box.append(h('div', { className: 'row st-ext-ask-b' }, no, yes));
+      back.append(box);
+      back.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.stopPropagation(); done(null); }
+        if (e.key === 'Tab') { const all = [...box.querySelectorAll('input, button')], i = all.indexOf(document.activeElement), j = e.shiftKey ? i - 1 : i + 1; if (j < 0 || j >= all.length) { e.preventDefault(); all[(j + all.length) % all.length].focus(); } }
+      });
+      back.addEventListener('pointerdown', (e) => { if (e.target === back) done(null); });
+      document.body.append(back);
+      yes.focus();
+    });
+  }
   function stopPlugin(id) {
     const p = running.get(id);
     if (!p) return;
@@ -163,8 +272,54 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     p.sourceReqs.clear();
     try { p.worker.terminate(); } catch { /* gone */ }
     running.delete(id);
+    for (const x of p.effects.values()) window.PlayerFx.dropPluginEffect(x.ref);
+    for (const v of p.visualizers.keys()) if (window.Visualizer) window.Visualizer.unregister(v);
     if (window.PluginHost) window.PluginHost.stop(id);
     paintMenu();
+  }
+  let addNext = '', soon = 0; // a plug-in just turned on whose effect goes straight in the chain
+  const paintSoon = () => { clearTimeout(soon); soon = setTimeout(paintSettings, 60); };
+  // A plug-in's visualizer: a canvas here that its worker draws on, sent the sound each frame. The next frame
+  // waits until the last is drawn, so a slow one is only slow itself; one that stops answering is stopped.
+  let visN = 0;
+  function addVisualizer(id, p, def) {
+    const VZ = window.Visualizer;
+    if (!VZ || !def || !/^[\w-]{1,40}$/.test(String(def.id))) return;
+    let hash = 0;
+    for (const c of `${id}/${def.id}`) hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0;
+    const vid = `p-${hash.toString(36)}-${def.id}`.slice(0, 40);
+    const params = (Array.isArray(def.params) ? def.params.slice(0, 40) : []).filter((x) => x && ['int', 'range', 'color', 'toggle', 'select'].includes(x.type));
+    const name = String(def.name || def.id).slice(0, 60);
+    const ok = VZ.register({
+      id: vid, name, plugin: p.manifest.name, description: String(def.description || '').slice(0, 300), context: 'dom', params,
+      setup(v) {
+        const s = v.state, c = document.createElement('canvas');
+        c.style.cssText = 'width:100%;height:100%;display:block';
+        c.width = Math.max(1, v.width); c.height = Math.max(1, v.height);
+        v.el.append(c);
+        s.key = ++visN; s.sent = 0; s.beat = 0; s.song = '';
+        p.shows.set(s.key, (error) => { s.sent = 0; if (error) { s.dead = true; v.note(`${name} stopped: ${error.slice(0, 200)}`); } });
+        const off = c.transferControlToOffscreen();
+        p.worker.postMessage({ t: 'vis-open', id: String(def.id), key: s.key, canvas: off, dpr: v.dpr, p: { ...v.params } }, [off]);
+      },
+      draw(v, a, prm) {
+        const s = v.state, now = performance.now();
+        if (s.dead) return;
+        s.beat = Math.max(s.beat, a.beat || 0);
+        if (s.sent) {
+          if (now - s.sent > 6000) { s.dead = true; v.note(`${name} stopped answering, so its plug-in is off. Reload plug-ins to try it again.`); const pl = running.get(id); stopPlugin(id, true); if (pl) toast(`${pl.manifest.name} stopped answering`); }
+          return;
+        }
+        s.sent = now;
+        const song = a.song || {}, key = `${song.title}|${song.artist}|${song.album}`;
+        const m = { t: 'vis-draw', key: s.key, w: Math.max(1, v.width), h: Math.max(1, v.height), p: { ...prm }, a: { time: a.time, dt: a.dt, playing: a.playing, sampleRate: a.sampleRate, spectrum: a.spectrum, wave: a.wave, left: a.left, right: a.right, level: a.level, bass: a.bass, mid: a.mid, treble: a.treble, beat: s.beat } };
+        if (key !== s.song) { s.song = key; m.song = { title: song.title || '', artist: song.artist || '', album: song.album || '' }; }
+        s.beat = 0;
+        p.worker.postMessage(m);
+      },
+      dispose(v) { p.shows.delete(v.state.key); try { p.worker.postMessage({ t: 'vis-close', key: v.state.key }); } catch { /* stopped */ } },
+    });
+    if (ok) p.visualizers.set(vid, name);
   }
   let srcReqSeq = 0;
   function hasSources() {
@@ -383,10 +538,14 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
       const r = running.get(p.id);
       const on = h('input', { type: 'checkbox', checked: !!p.enabled, disabled: !!p.error });
       on.onchange = async () => {
+        let add = false;
         if (on.checked && p.permissionText.length) {
-          const ok = window.confirm(`Turn on “${p.name}”${p.author ? ` by ${p.author}` : ''}?\n\nIt will be able to:\n• ${p.permissionText.join('\n• ')}\n\nOnly turn on plug-ins you trust.`);
-          if (!ok) { on.checked = false; return; }
+          const r = await askTurnOn(p);
+          if (!r) { on.checked = false; return; }
+          add = r.add;
         }
+        addNext = add ? p.id : '';
+        if (addNext) setTimeout(() => { if (addNext === p.id) addNext = ''; }, 3000);
         await api.extPluginEnable(p.id, on.checked);
         if (on.checked) { const err = await startPlugin(p.id); if (err) toast(`${p.name}: ${err}`); } else stopPlugin(p.id);
         paintSettings();
@@ -394,7 +553,9 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
       box.append(h('div', { className: 'st-ext-p' },
         h('label', { className: 'check' }, on, h('b', { textContent: p.name }), h('span', { className: 'st-ext-v', textContent: [p.version && `v${p.version}`, p.author].filter(Boolean).join(' · ') })),
         p.description ? h('p', { className: 'hint small', textContent: p.description }) : null,
-        p.permissionText && p.permissionText.length ? h('p', { className: 'hint small st-ext-perm', textContent: `Can: ${p.permissionText.join('; ')}` }) : null,
+        addsLine(r),
+        p.permissionText && p.permissionText.length ? h('details', { className: 'st-ext-perm' }, h('summary', { textContent: 'What it can do' }), ...p.permissionText.map((t) => h('p', { className: 'hint small', textContent: t }))) : null,
+        ...(r ? [...r.effects.values()].map((x) => { const why = window.PlayerFx.effectTrouble(x.ref); return why ? h('p', { className: 'hint small st-ext-err', textContent: `${x.name} was turned off: it ${why}.` }) : null; }) : []),
         p.error ? h('p', { className: 'hint small st-ext-err', textContent: `Can't be used: ${p.error}` }) : null,
         r && r.error ? h('p', { className: 'hint small st-ext-err', textContent: `Stopped with an error: ${r.error}` }) : null,
         p.enabled && window.PluginHost ? window.PluginHost.settingsUi(p) : null));
@@ -412,7 +573,8 @@ self.importScripts = () => { throw new Error('Plug-ins load no other scripts.');
     };
     $('st-px-themes').onclick = () => api.extOpenFolder('themes');
     $('st-px-plugdir').onclick = () => api.extOpenFolder('plugins');
-    $('st-px-mkplug').onclick = async () => { await api.extMakeExample('plugins'); paintSettings(); };
+    for (const [b, which] of [['st-px-mkfx', 'effect'], ['st-px-mkvis', 'visualizer'], ['st-px-mkplug', 'timer']]) if ($(b)) $(b).onclick = async () => { await api.extMakeExample('plugins', which); paintSettings(); };
+    if ($('st-px-addplug')) $('st-px-addplug').onclick = async () => { try { const r = await api.extPluginImport(); if (r) toast(`${r.name} added. Turn it on below.`); } catch (e) { toast(errText(e)); } paintSettings(); };
     $('st-px-mktheme').onclick = async () => {
       const cs = getComputedStyle(document.body), vars = {};
       for (const k of ['--bg', '--panel', '--panel-2', '--line', '--line-strong', '--text', '--muted', '--hover', '--active', '--accent', '--on-accent', '--red', '--on-red', '--ok', '--err']) { const v = cs.getPropertyValue(k).trim(); if (v) vars[k] = v; }
