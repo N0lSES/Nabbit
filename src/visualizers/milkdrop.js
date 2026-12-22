@@ -176,7 +176,7 @@
           v.redefine(shape);
           v.setMany(vals);
         } else if (m.type === 'missing') s.show(s.pickNext(true), 0);
-        else if (m.type === 'error') { v.note(`MilkDrop stopped: ${String(m.message).split('\n')[0]}`); console.error('[milkdrop]', m.message); }
+        else if (m.type === 'error') { v.note(/createFramebuffer|getContext|webgl/i.test(m.message) ? 'MilkDrop needs WebGL 2, and this PC\'s graphics aren\'t giving it one right now. Restarting Nabbit or updating the graphics driver usually helps.' : `MilkDrop stopped: ${String(m.message).split('\n')[0]}`); console.error('[milkdrop]', m.message); }
       };
       addEventListener('message', s.onMsg);
       s.sendOpts = () => { const q = QUALITY[v.params.quality] || QUALITY.normal; s.post({ type: 'opts', opts: { meshWidth: q[0], meshHeight: q[1], fxaa: v.params.fxaa } }); };

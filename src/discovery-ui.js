@@ -603,7 +603,7 @@
     if (start === 'scratch') return;
     if (!lfm || !lfm.on) { ui.lf.append(h('span', { className: 'dc-lfoff', textContent: 'Last.fm: set it up in Settings → Last.fm to map your scrobbles too' })); return; }
     const since = lfm.since ? ` since ${new Date(lfm.since * 1000).getFullYear()}` : '';
-    ui.lf.append(h('span', { className: 'dc-lfme', textContent: `Last.fm · ${lfm.user}${lfm.scrobbles ? ` · ${n0(lfm.scrobbles)} scrobbles${since}` : ''}${lfm.artists ? ` · ${n0(lfm.artists)} artists` : ''}` }));
+    ui.lf.append(h('span', { className: 'dc-lfme', textContent: `Last.fm · ${lfm.user}${lfm.scrobbles ? ` · ${n0(lfm.scrobbles)} scrobbles${since}` : ''}${lfm.artists ? ` · ${n0(lfm.artists)} artists` : ''}${lfm.own ? ' · counted by Nabbit' : ''}`, title: lfm.own ? 'Last.fm now only shares your history with apps when your account has Last.fm Pro, so this is from the plays Nabbit keeps.' : '' }));
     const seg = h('span', { className: 'tm-seg dc-period', role: 'radiogroup', ariaLabel: 'Top artists over' });
     for (const [v, label] of PERIODS) {
       const b = h('button', { type: 'button', className: 'chip' + (v === period ? ' active' : ''), textContent: label, title: `Your top Last.fm artists over ${label === 'All time' ? 'all time' : `the last ${label.toLowerCase()}`}` });

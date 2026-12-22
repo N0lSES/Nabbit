@@ -87,3 +87,17 @@ test('track.getInfo: description, tags, counts, your plays and love', () => {
   assert.strictEqual(bare.yourPlays, null); assert.strictEqual(bare.loved, null); assert.strictEqual(bare.about, null);
   assert.strictEqual(parseLastfmTrack({ error: 6 }), null);
 });
+
+test('Last.fm wants Pro (error 33): said plainly, not asked again; scrobbling carries on', async () => {
+  const L = require('../lib/services/lastfm'), os = require('os'), path = require('path'), fs = require('fs');
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nabbit-lf-')), 'q.json'), asked = [];
+  const lf = L.createLastfm({ queueFile: f, openUrl() {}, setSession() {}, getKeys: () => ({ key: 'k', secret: 's', sk: 'x', user: 'me' }),
+    fetch: async (url, o) => { const m = new URLSearchParams(o.body || url.split('?')[1]).get('method'); asked.push(m); return { status: 200, json: async () => (m === 'track.scrobble' ? { scrobbles: {} } : { error: 33, message: 'Pro Required' }) }; } });
+  await assert.rejects(lf.topArtists('7day'), (e) => e.code === 33 && /Scrobbling still works/.test(e.message));
+  await assert.rejects(lf.similar('X'), /Last\.fm Pro/);
+  assert.strictEqual(await lf.love({ artist: 'A', title: 'B', duration: 200 }, true), false);
+  assert.deepStrictEqual(asked, ['user.getTopArtists'], 'asked once');
+  lf.scrobble({ artist: 'A', title: 'B', duration: 200 }, 1700000000);
+  await lf.flush();
+  assert.deepStrictEqual([asked.at(-1), lf.pendingCount()], ['track.scrobble', 0]);
+});

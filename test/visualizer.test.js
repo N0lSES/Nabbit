@@ -67,7 +67,7 @@ test('the MilkDrop frame: its script matches the hash its page allows', () => {
   const fs = require('node:fs');
   const crypto = require('node:crypto');
   const html = fs.readFileSync(require('node:path').join(__dirname, '..', 'src', 'milkdrop.html'), 'utf8');
-  const code = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
+  const code = /<script>([\s\S]*?)<\/script>/.exec(html)[1].replace(/\r\n/g, '\n'); // (as a browser reads it)
   const hash = crypto.createHash('sha256').update(code).digest('base64');
   assert.ok(html.includes(`'sha256-${hash}'`), 'edit the script → update the hash in its Content-Security-Policy');
   assert.ok(!/allow-same-origin/.test(fs.readFileSync(require('node:path').join(__dirname, '..', 'src', 'visualizers', 'milkdrop.js'), 'utf8')), 'the frame stays sealed');

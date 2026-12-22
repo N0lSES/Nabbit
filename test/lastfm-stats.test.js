@@ -53,3 +53,10 @@ test('last.fm stats: the numbers', () => {
   assert.equal(h[0].s, 210);
   assert.equal(L.stats(st, { from: Date.UTC(2030, 0, 1) }).empty, true);
 });
+
+test('last.fm stats: top artists since a time, from what\'s kept', () => {
+  const S = require('../lib/services/lastfm-stats'), st = S.emptyStore('me');
+  S.addRows(st, [[100, 'A'], [200, 'B'], [300, 'B'], [400, 'A'], [500, 'A']].map(([t, artist]) => ({ t, artist, track: 'x', album: '', image: '' })));
+  assert.deepStrictEqual(S.topArtists(st).map((a) => [a.name, a.plays]), [['A', 3], ['B', 2]]);
+  assert.deepStrictEqual(S.topArtists(st, 300000).map((a) => [a.name, a.plays]), [['A', 2], ['B', 1]]);
+});

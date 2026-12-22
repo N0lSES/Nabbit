@@ -126,3 +126,16 @@ test('explicit songs: iTunes advisory tag, or (Explicit) in the title', () => {
   assert.strictEqual(L.trackFromProbe('a.mp3', probe({ title: 'Song (Explicit)' })).explicit, true);
   assert.strictEqual(L.trackFromProbe('a.mp3', probe({ title: 'Song' })).explicit, false);
 });
+
+test('no tags: names from the file, without its track number', () => {
+  const L = require('../lib/player/library.js');
+  const f = (n, tags = {}) => { const t = L.trackFromProbe(`C:\\Music\\${n}.mp3`, { streams: [{ codec_type: 'audio' }], format: { tags } }); return [t.track, t.artist, t.title]; };
+  assert.deepStrictEqual(f('04 Some Band - A Loose One'), [4, 'Some Band', 'A Loose One']);
+  assert.deepStrictEqual(f('12 - Song'), [12, '', 'Song']);
+  assert.deepStrictEqual(f('3. Song'), [3, '', 'Song']);
+  assert.deepStrictEqual(f('01-Song'), [1, '', 'Song']);
+  assert.deepStrictEqual(f('50 Cent - In Da Club'), [0, '50 Cent', 'In Da Club']);
+  assert.deepStrictEqual(f('10 Years - Wasteland'), [0, '10 Years', 'Wasteland']);
+  assert.deepStrictEqual(f('311 - Down'), [0, '311', 'Down']);
+  assert.deepStrictEqual(f('04 Some Band - X', { title: 'Real', artist: 'Name', track: '7/9' }), [7, 'Name', 'Real']);
+});

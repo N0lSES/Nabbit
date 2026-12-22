@@ -30,6 +30,7 @@ function errLog(msg) {
     fs.appendFileSync(f, `[${new Date().toISOString()}] ${line}${again}\n`);
   } catch { /* not kept */ }
 }
+app.setMaxListeners(40); // (many parts tidy up as Nabbit quits)
 process.on('unhandledRejection', (e) => errLog(`Main: ${(e && e.stack) || e}`));
 process.on('uncaughtExceptionMonitor', (e) => errLog(`Main crashed: ${(e && e.stack) || e}`));
 {
@@ -406,7 +407,9 @@ function createWindow() {
   win.webContents.on('console-message', (e, level, message, line, src) => {
     const lv = e && e.level !== undefined ? e.level : level;
     if (!(lv === 'error' || lv === 3)) return;
-    errLog(`${(e && e.message) || message} (${String((e && e.sourceId) || src || '').split('/').pop()}:${(e && e.lineNumber) || line || ''})`);
+    const text = String((e && e.message) || message);
+    if (/^ResizeObserver loop|odml\.pa\.googleapis\.com/.test(text)) return; // (harmless: a layout settling, and MediaPipe's usage counter, which Nabbit blocks)
+    errLog(`${text} (${String((e && e.sourceId) || src || '').split('/').pop()}:${(e && e.lineNumber) || line || ''})`);
   });
   win.webContents.on('render-process-gone', (_e, d) => errLog(`Window crashed: ${d && d.reason}`));
   win.setMenuBarVisibility(false);
@@ -8774,8 +8777,20 @@ ipcMain.handle('disc-lastfm', async (_e, period = '6month') => {
   const lf = getLastfm();
   if (!lf.canRead() || !lf.user()) return { on: false };
   const p = ['overall', '12month', '6month', '3month', '1month', '7day'].includes(period) ? period : '6month';
-  const [me, top] = await Promise.all([lf.userInfo().catch(() => null), lf.topArtists(p, 40)]);
-  return { on: true, period: p, ...(me || { user: lf.user() }), top };
+  try {
+    const [me, top] = await Promise.all([lf.userInfo().catch(() => null), lf.topArtists(p, 40)]);
+    return { on: true, period: p, ...(me || { user: lf.user() }), top };
+  } catch (e) {
+    if (e.code !== 33) throw e;
+    // Last.fm wants Pro for this now: counted from the scrobbles kept here (Last.fm stats), else what Nabbit has played.
+    const since = { '12month': 365, '6month': 183, '3month': 92, '1month': 31, '7day': 7 }[p], from = since ? Date.now() - since * 864e5 : 0;
+    const st = lfsLoad(lfsUser());
+    if (st && st.rows.length) return { on: true, period: p, own: true, user: lf.user(), scrobbles: st.rows.length, artists: st.artists.length, since: st.oldest, top: lfs.topArtists(st, from, 40) };
+    const n = new Map();
+    let plays = 0;
+    for (const y of histYears()) if (!from || y >= new Date(from).getFullYear()) for (const x of histRead(y)) { const a = x.t >= from && hopped.firstArtist(x.artist); if (a) { n.set(a, (n.get(a) || 0) + 1); plays++; } }
+    return { on: true, period: p, own: true, user: lf.user(), scrobbles: plays, artists: n.size, since: 0, top: [...n].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([name, c]) => ({ name, plays: c, url: null })) };
+  }
 });
 
 // ---------- Streaming (the music player; streamer.js) ----------
@@ -12216,7 +12231,8 @@ function radioLog(line) {
 }
 ipcMain.handle('ytm-radio', async (_e, song = {}) => {
   try {
-    const out = await radioFor(song);
+    let out = await radioFor(song);
+    if (!out.items.length && song.url && song.title) out = await radioFor({ ...song, url: null }); // (that upload has none: the song itself, by name)
     radioLog(`"${String(song.title || '').slice(0, 80)}" ${song.url ? 'by link' : 'by name'} → ${out.items.length} songs${out.seed ? ` (from ${out.seed})` : ' (not found on YouTube Music)'}`);
     return out;
   } catch (e) { radioLog(`"${String(song.title || '').slice(0, 80)}" failed: ${e.message}`); throw e; }
@@ -12673,6 +12689,7 @@ async function lfsPage(user, params) {
     try { j = res.json ? await res.json() : null; } catch { j = null; }
     if (j && j.error) {
       if (j.error === 6) throw new Error(`There's no Last.fm user called ${user}.`);
+      if (j.error === 33) { getLastfm().needsPro(true); throw new Error(require('./lib/services/lastfm').PRO); }
       if (j.error === 17) throw new Error(`${user}'s listening history is private on Last.fm.`);
       if (j.error === 10 || j.error === 26) throw new Error('Last.fm didn’t accept your API key (Settings → Last.fm).');
     }
@@ -12785,7 +12802,7 @@ ipcMain.handle('lastfm-plays-of', (_e, artist, title) => {
 // What's new in your Last.fm history (only once it's been fetched in full, so this stays light).
 async function lfsCatchUp() {
   const user = lfsUser();
-  if (!user || !readSettings().lastfmKey || lfsJob) return;
+  if (!user || !readSettings().lastfmKey || lfsJob || getLastfm().needsPro()) return;
   const st = lfsLoad(user);
   if (!st.rows.length || !st.done) return;
   const from = st.newest + 1, to = Math.floor(Date.now() / 1000);
@@ -12805,7 +12822,9 @@ async function lfLovedAll(user) {
   for (let page = 1, pages = 1; page <= pages && page <= 30; page++) {
     const q = new URLSearchParams({ method: 'user.getlovedtracks', user, limit: '1000', page: String(page), api_key: key, format: 'json' });
     const res = await net.fetch(`https://ws.audioscrobbler.com/2.0/?${q}`, { headers: { 'User-Agent': 'Nabbit' }, signal: AbortSignal.timeout(30000) });
-    const r = lfsync.parseLoved(await res.json());
+    const j = await res.json();
+    if (j && j.error === 33) { getLastfm().needsPro(true); throw new Error(require('./lib/services/lastfm').PRO); }
+    const r = lfsync.parseLoved(j);
     pages = r.pages;
     out.push(...r.rows);
   }
@@ -12818,6 +12837,7 @@ function lfLoveSync({ manual = false } = {}) {
     const user = dec(s.lastfmSk) ? s.lastfmUser : '';
     if (!manual && s.lastfmLoveSync === false) return lfLoveInfo;
     if (!s.lastfmKey || !user) { if (manual) throw new Error('Sign in to Last.fm first (Settings → Last.fm).'); return lfLoveInfo; }
+    if (!manual && getLastfm().needsPro()) return lfLoveInfo;
     try {
       const loved = await lfLovedAll(user);
       const L = libLoad();
