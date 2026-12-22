@@ -8,7 +8,7 @@
     "setup": "node scripts/setup.js",
     "start": "electron .",
     "postinstall": "install-electron",
-    "dist": "electron-builder --win",
+    "dist": "electron-builder --win && node scripts/build-update.js",
     "setup:force": "node scripts/setup.js --force",
     "test": "node --test \"test/*.test.js\"",
     "pack:ext": "node scripts/pack-extension.js",
@@ -30,6 +30,7 @@
   "build": {
     "appId": "com.nabbit.app",
     "productName": "Nabbit",
+    "afterPack": "./scripts/after-pack.js",
     "files": [
       "*.js",
       "converter/**/*",

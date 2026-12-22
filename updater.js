@@ -28,11 +28,23 @@ function fromRelease(r) {
   const exe = assets.find((a) => /setup.*\.exe$/i.test(a.name)) || assets.find((a) => /\.exe$/i.test(a.name) && !/uninstall|portable/i.test(a.name));
   if (!exe || !/^https:\/\//.test(exe.browser_download_url || '')) return null;
   const yml = assets.find((a) => /^latest\.yml$/i.test(a.name));
+  // The small update, when the release has one: its update.json says which base it fits (smallFor).
+  const json = assets.find((a) => /^update\.json$/i.test(a.name));
+  const small = assets.find((a) => /^nabbit.update.*\.exe$/i.test(a.name));
   return {
     version, name: String(r.name || `Nabbit ${version}`), notes: String(r.body || '').slice(0, 4000), page: String(r.html_url || ''),
     installer: { name: exe.name, url: exe.browser_download_url, size: Number(exe.size) || 0 },
     checksums: yml && /^https:\/\//.test(yml.browser_download_url || '') ? yml.browser_download_url : null,
+    small: json && small && /^https:\/\//.test(json.browser_download_url || '') && /^https:\/\//.test(small.browser_download_url || '') ? { name: small.name, url: small.browser_download_url, size: Number(small.size) || 0, json: json.browser_download_url } : null,
   };
+}
+/** The small update for a Nabbit on this base (its resources/base.txt) → { name, url, size, sha512 }, or null:
+ *  it doesn't fit (or can't be checked), so the full Setup. json: the release's update.json. */
+function smallFor(info, json, base) {
+  const s = info && info.small;
+  if (!s || !json || !/^[0-9a-f]{32}$/.test(String(base || '')) || json.base !== base || json.version !== info.version) return null;
+  if (!/^[A-Za-z0-9+/]{86}==$/.test(String(json.sha512 || '')) || (s.size && json.size !== s.size)) return null;
+  return { name: s.name, url: s.url, size: s.size || json.size, sha512: json.sha512 };
 }
 /** electron-builder's latest.yml → the sha512 (base64) it lists for this file, or null. */
 function sha512For(yml, fileName) {
@@ -46,4 +58,4 @@ function sha512For(yml, fileName) {
   return p && s && norm(p[1]) === norm(fileName) ? s[1] : null;
 }
 
-module.exports = { parseVersion, newer, fromRelease, sha512For };
+module.exports = { parseVersion, newer, fromRelease, smallFor, sha512For };

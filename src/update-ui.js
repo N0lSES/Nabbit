@@ -25,7 +25,7 @@
     if (note) {
       note.textContent = st.error ? st.error
         : st.state === 'checking' ? 'Checking…'
-          : avail ? `Nabbit ${st.version} is out (you have ${st.current}).`
+          : avail ? `Nabbit ${st.version} is out (you have ${st.current}).${st.size ? ` ${st.small ? 'Small update' : 'Full download'}: ${mb(st.size)}.` : ''}`
             : dl ? `Downloading ${mb(st.got)}${st.total ? ` of ${mb(st.total)}` : ''}…`
               : inst ? 'Installing: Nabbit closes and opens again.'
                 : st.state === 'none' ? `You have the newest version (${st.current}).` : `Version ${st.current}.`;
@@ -70,7 +70,7 @@
       card.append(list);
       if (lines.length > MAX) card.append(h('div', 'upd-c-more', `…and ${lines.length - MAX} more on the release page`));
     }
-    card.append(h('div', 'upd-c-foot', st.canInstall ? 'Click to update: Nabbit closes and opens again by itself.' : 'Click to open the release page.'));
+    card.append(h('div', 'upd-c-foot', st.canInstall ? `Click to update${st.size ? ` (${mb(st.size)})` : ''}: Nabbit closes and opens again by itself.` : 'Click to open the release page.'));
   }
   function showCard() {
     if (!st || st.state !== 'available') return;

@@ -13942,7 +13942,7 @@ ipcMain.handle('whats-new', (_e, force = false) => {
 ipcMain.handle('whats-new-seen', () => { writeSettings({ whatsNewSeen: app.getVersion() }); return true; });
 const updView = () => ({ current: app.getVersion(), state: upd.state, version: upd.info ? upd.info.version : null, name: upd.info ? upd.info.name : null,
   notes: upd.info ? upd.info.notes : '', page: upd.info ? upd.info.page : '', got: upd.got, total: upd.total, error: upd.error, checkedAt: upd.checkedAt,
-  auto: readSettings().updateCheck !== false, canInstall: app.isPackaged && process.platform === 'win32' });
+  auto: readSettings().updateCheck !== false, canInstall: app.isPackaged && process.platform === 'win32', size: upd.info ? (upd.info.use || upd.info.installer).size : 0, small: !!(upd.info && upd.info.use) });
 const updTell = () => send('update-state', updView());
 async function updCheck(manual = false) {
   if (!manual && readSettings().updateCheck === false) return updView();
@@ -13955,6 +13955,13 @@ async function updCheck(manual = false) {
     else {
       const info = updater.fromRelease(await res.json());
       upd = { ...upd, info: info && updater.newer(info.version, app.getVersion()) ? info : null };
+      // The small update instead of the Setup, when it fits this Nabbit (same engines: resources/base.txt).
+      if (upd.info && upd.info.small && readSettings().updateFull !== upd.info.version) {
+        try {
+          const base = fs.readFileSync(path.join(process.resourcesPath, 'base.txt'), 'utf8').trim();
+          upd.info.use = updater.smallFor(upd.info, await (await net.fetch(upd.info.small.json, { signal: AbortSignal.timeout(20000) })).json(), base);
+        } catch { /* the Setup */ }
+      }
       upd.state = upd.info ? 'available' : 'none';
     }
   } catch (e) { upd.state = 'error'; upd.error = `Couldn't check for updates: ${e.message}`; }
@@ -13972,14 +13979,15 @@ ipcMain.handle('update-install', async () => {
   if (!app.isPackaged || process.platform !== 'win32') { shell.openExternal(info.page || `https://github.com/${UPDATE_REPO}/releases/latest`); return updView(); }
   if (upd.state === 'downloading' || upd.state === 'installing') return updView();
   const dir = path.join(app.getPath('temp'), 'nabbit-update');
-  const file = path.join(dir, info.installer.name.replace(/[^\w .-]/g, '_'));
+  const small = info.use || null, get = small || info.installer;
+  const file = path.join(dir, get.name.replace(/[^\w .-]/g, '_'));
   const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
-  upd.state = 'downloading'; upd.got = 0; upd.total = info.installer.size; upd.error = ''; updTell();
+  upd.state = 'downloading'; upd.got = 0; upd.total = get.size; upd.error = ''; updTell();
   showSplash({ mode: 'update', version: info.version, message: `Updating to v${info.version}…`, detail: 'Connecting to GitHub Releases…', percent: 0, stage: 'CONNECTING', error: false });
   if (win && !win.isDestroyed() && win.isVisible()) win.hide();
   try {
     fs.mkdirSync(dir, { recursive: true });
-    const res = await net.fetch(info.installer.url, { headers: { 'User-Agent': `Nabbit/${app.getVersion()}` } });
+    const res = await net.fetch(get.url, { headers: { 'User-Agent': `Nabbit/${app.getVersion()}` } });
     if (!res.ok || !res.body) throw new Error(`the download answered ${res.status}`);
     upd.total = Number(res.headers.get('content-length')) || upd.total;
     const hash = crypto.createHash('sha512');
@@ -13998,9 +14006,9 @@ ipcMain.handle('update-install', async () => {
       }
     }
     await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
-    if (info.installer.size && upd.got !== info.installer.size) throw new Error('the download was cut short');
+    if (get.size && upd.got !== get.size) throw new Error('the download was cut short');
     // Checked against the release's own list, when it has one.
-    if (info.checksums) {
+    if (small) { if (small.sha512 !== hash.digest('base64')) throw new Error("the download doesn't match the release (try again)"); } else if (info.checksums) {
       setSplash({ mode: 'update', version: info.version, message: `Verifying Nabbit v${info.version}…`, detail: 'Checking SHA-512 signature…', percent: 100, stage: 'VERIFYING' });
       const yml = await (await net.fetch(info.checksums, { signal: AbortSignal.timeout(20000) })).text().catch(() => '');
       const want = updater.sha512For(yml, info.installer.name);
@@ -14009,7 +14017,9 @@ ipcMain.handle('update-install', async () => {
     upd.state = 'installing'; updTell();
     setSplash({ mode: 'update', version: info.version, message: `Installing Nabbit v${info.version}…`, detail: 'Nabbit will close and reopen automatically.', percent: 100, stage: 'INSTALLING' });
     // Quietly, then Nabbit opens again (the installer's --force-run).
-    spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    // (The small one is told where Nabbit is: NSIS wants /D= last and without quotes.)
+    if (small) spawn(file, ['/S', `/D=${path.dirname(process.execPath)}`], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref();
+    else spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     setTimeout(() => { quitting = true; app.quit(); }, 800);
   } catch (e) {
     try { fs.rmSync(file, { force: true }); } catch { /* gone */ }
@@ -14019,7 +14029,16 @@ ipcMain.handle('update-install', async () => {
   }
   return updView();
 });
+// The small update couldn't be put in (scripts/build-update.js opened Nabbit again): the full Setup for this one.
+let smallFailed = process.argv.includes('--small-update-failed');
 app.whenReady().then(() => {
+  if (smallFailed) setTimeout(async () => {
+    smallFailed = false;
+    await updCheck(true).catch(() => {});
+    if (!upd.info) return;
+    writeSettings({ updateFull: upd.info.version });
+    upd.info.use = null; upd.error = 'The small update couldn\'t be put in. Update again to use the full one.'; updTell();
+  }, 4000);
   // A finished update's installer, left in temp: removed.
   try { fs.rmSync(path.join(app.getPath('temp'), 'nabbit-update'), { recursive: true, force: true }); } catch { /* in use */ }
   setTimeout(() => updCheck().catch(() => {}), 60000);

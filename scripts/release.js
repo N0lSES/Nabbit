@@ -28,7 +28,10 @@ function assetsFor(files, version) {
   const v = String(version).replace(/\./g, '\\.');
   const exe = has(new RegExp(`setup.*${v}\\.exe$`, 'i'));
   if (!exe.length) throw new Error(`The installer for ${version} isn't in dist\\ (build it first: build.bat).`);
-  return [...exe, ...has(new RegExp(`setup.*${v}\\.exe\\.blockmap$`, 'i')), ...has(/^latest\.yml$/i), ...has(/^nabbit-firefox\.xpi$/i), ...has(/^nabbit-chrome\.zip$/i)];
+  // The small update and its update.json, when this build made them (both or neither).
+  const up = has(new RegExp(`^nabbit update ${v}\\.exe$`, 'i')), json = has(/^update\.json$/i);
+  const small = up.length && json.length ? [...up, ...json] : [];
+  return [...exe, ...has(new RegExp(`setup.*${v}\\.exe\\.blockmap$`, 'i')), ...has(/^latest\.yml$/i), ...small, ...has(/^nabbit-firefox\.xpi$/i), ...has(/^nabbit-chrome\.zip$/i)];
 }
 
 function run(cmd, args, { quiet = false, ok = false } = {}) {

@@ -28,3 +28,14 @@ test('updater: the checksum electron-builder lists', () => {
   assert.strictEqual(U.sha512For(yml, 'Other.exe'), null);
   assert.strictEqual(U.sha512For(yml, 'Nabbit.Setup.0.3.0.exe'), 'AbC123==');
 });
+test('updater: the small update, only for a Nabbit on the same base, and only when it can be checked', () => {
+  const base = 'a'.repeat(32), sha512 = `${'A'.repeat(86)}==`, url = 'https://github.com/x/';
+  const assets = [{ name: 'Nabbit.Setup.0.9.1.exe', size: 9e8, browser_download_url: `${url}s.exe` }, { name: 'Nabbit.Update.0.9.1.exe', size: 14, browser_download_url: `${url}u.exe` }, { name: 'update.json', browser_download_url: `${url}update.json` }];
+  const u = U.fromRelease({ tag_name: 'v0.9.1', assets });
+  assert.strictEqual(u.installer.name, 'Nabbit.Setup.0.9.1.exe', 'the Setup is still the installer');
+  const json = { version: '0.9.1', base, size: 14, sha512 };
+  assert.deepStrictEqual(U.smallFor(u, json, base), { name: 'Nabbit.Update.0.9.1.exe', url: `${url}u.exe`, size: 14, sha512 });
+  for (const [j, b] of [[json, 'b'.repeat(32)], [json, ''], [{ ...json, version: '0.9.0' }, base], [{ ...json, sha512: '' }, base], [{ ...json, size: 15 }, base], [null, base]]) assert.strictEqual(U.smallFor(u, j, b), null);
+  assert.strictEqual(U.fromRelease({ tag_name: 'v0.9.1', assets: assets.slice(0, 2) }).small, null);
+  assert.strictEqual(U.smallFor(U.fromRelease({ tag_name: 'v0.9.1', assets: assets.slice(0, 1) }), json, base), null);
+});
