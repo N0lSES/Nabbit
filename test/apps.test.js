@@ -176,3 +176,16 @@ test('apps: one with its own itch.io page: only matt_404\'s pages, shown without
   await assert.rejects(w.call('apps-install', link.id), /own page/);
   await assert.rejects(w.call('apps-remove', link.id), /own page/);
 });
+
+test('apps: a program kept in Nabbit\'s own repository: its own release, by tag', () => {
+  const a = A.readCatalog(CATALOG).find((x) => x.id === 'nabbit-bot');
+  assert.strictEqual(a.kind, 'program');
+  const as = { tag_name: a.release, assets: [{ name: a.asset, size: 5, digest: `sha256:${'a'.repeat(64)}`, browser_download_url: `https://github.com/N0lSES/Nabbit/releases/download/${a.release}/${a.asset}` }] };
+  assert.strictEqual(A.readRelease(as, a).version, a.release.replace('bot-v', ''));
+  assert.strictEqual(A.readRelease({ ...as, tag_name: 'v0.9.0' }, a), null); // (Nabbit itself)
+  assert.strictEqual(require('../nabbit-bot/package.json').version, a.release.replace('bot-v', ''));
+  assert.deepStrictEqual(A.readCatalog({ apps: [{ ...CATALOG.apps.find((x) => x.id === 'nabbit-bot'), release: '../x' }] }), []);
+  // zipped smaller, it unpacks the same
+  const files = A.filesFrom(pack([{ name: a.exe, data: Buffer.alloc(9000, 'MZ'), deflate: true }]), a);
+  assert.strictEqual(files[0].data.length, 9000);
+});

@@ -9929,11 +9929,14 @@ async function dbotRecapCheck() {
 // Nabbit closing (or the bot turned off): the cards say Offline. Quitting waits for that (3 s at most).
 let dbotQuitDone = false;
 app.on('before-quit', (e) => {
-  if (dbotQuitDone || !dbot || dbotStatus.state !== 'online' || (!Object.keys(readSettings().dbotCards || {}).length && !dbotTog)) return;
+  const cards = !!dbot && dbotStatus.state === 'online' && (!!Object.keys(readSettings().dbotCards || {}).length || !!dbotTog);
+  if (dbotQuitDone || (!cards && !dbotKeeper.there)) return;
   e.preventDefault();
   dbotQuitDone = true;
   clearTimeout(dbotCardTimer);
-  Promise.race([Promise.all([dbotTogEnd('closed'), Promise.resolve(dbotCardBusy).then(() => dbotCardsNow(true))]), new Promise((r) => setTimeout(r, 3000))]).catch(() => {}).finally(() => app.quit());
+  Promise.race([cards ? Promise.all([dbotTogEnd('closed'), Promise.resolve(dbotCardBusy).then(() => dbotCardsNow(true))]) : null, new Promise((r) => setTimeout(r, 3000))]).catch(() => {})
+    .then(() => { if (dbot) dbot.stop(); return dbotKeeper.bye(); }) // (Nabbit Bot, when it runs, takes over)
+    .catch(() => {}).finally(() => app.quit());
 });
 // Asking the player something (bot-actions.js): → its answer, or null after 10 s.
 const dbotAsks = new Map();
@@ -10928,7 +10931,42 @@ const dbotHandlers = {
     await ctx.reply({ embeds: [{ title: dbotLib.botName(a && a.user), description: `${playing}\n\nRunning on ${a && a.user ? `${a.user}'s` : 'its owner\'s'} PC, online while Nabbit is open.${ctx.isOwner ? '\n*(You own this one: the music commands, as they come, are yours.)*' : ''}`, color: 0xd93636, footer: { text: `Nabbit ${app.getVersion()}` } }] }, { ephemeral: !ctx.guildId });
   },
 };
+// Nabbit Bot (bot-keeper.js; its program is nabbit-bot/, from Toolbox → Apps) keeps the bot online while
+// Nabbit is closed. It's told what it needs for that: the token, who's who, what was played last.
+let dbotRecapKept = { at: 0, v: null };
+const dbotKeeper = require('./lib/social/bot-keeper').createKeeper({
+  dir: path.join(app.getPath('appData'), 'Nabbit', 'Bot'), fetch: (u, o) => fetch(u, o),
+  ready: () => !!win && !win.isDestroyed() && !win.webContents.isLoading() && process.uptime() > 12,
+  about: async (closing) => {
+    const s = readSettings(), token = s.dbotToken ? dec(s.dbotToken) : '';
+    if (!token) return null;
+    const hidden = dbotHidden(), n = nowState, a = acctRead(), to = Date.now();
+    if (closing || to - dbotRecapKept.at > 30 * 60000) { try { dbotRecapKept = { at: to, v: dbotRecapNow(to - 7 * 86400000, to) }; } catch { /* the one before */ } }
+    return {
+      token, owner: (a && a.user) || '', version: app.getVersion(), off: !s.dbotOn, hidden, requests: s.dbotRequests || 'ask',
+      last: !hidden && n && n.has && n.title ? { title: n.title, artist: n.artist, album: n.album, at: to } : null,
+      recap: dbotRecapKept.v, servers: s.dbotServers || {}, cards: Object.fromEntries(Object.entries(s.dbotCards || {}).map(([g, c]) => [g, { ch: c.ch, msg: c.msg }])),
+      done: s.dbotDone || null, nabbitGuild: s.dbotNabbitGuild || null, commands: dbotLib.COMMANDS,
+      exe: { file: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()] },
+    };
+  },
+  // Songs asked for while Nabbit was closed: the same cards as any other request.
+  onAsked: async (list) => {
+    for (const x of list) {
+      const rid = ++dbotReqN;
+      dbotReqs.set(rid, { user: x.user, q: x.q, at: Date.now(), tell: () => {} });
+      const found = await dbotAsk('find', { q: x.q });
+      if (win && !win.isDestroyed()) win.webContents.send('dbot-request', { rid, user: x.user, q: x.q, found });
+    }
+  },
+  // /play while Nabbit was closed opened it: now the song (its answer on Discord says so).
+  onPlay: async ({ q, hook }) => {
+    const got = await dbotAsk('find-play', { q, how: 'play' }, 30000);
+    if (dbot && hook && hook.appId && hook.token) dbotReqTell({ hook }, got ? `▶️ Playing ${songLine(got)}${got.local ? '' : ' *(YouTube Music)*'}` : `🤷 Couldn't find “${q.slice(0, 100)}”.`);
+  },
+});
 async function dbotStart() {
+  await dbotKeeper.start(); // (Nabbit Bot lets go of it first)
   dbotStop();
   const s = readSettings();
   const token = dec(s.dbotToken);
@@ -11009,6 +11047,8 @@ ipcMain.handle('dbot-invite', () => { const id = dbotStatus.appId || dbotLib.idF
 ipcMain.handle('dbot-remove', async () => {
   if (dbot) { try { await dbot.removeCommands(); } catch { /* offline */ } }
   dbotStop();
+  dbotKeeper.stop();
+  await dbotKeeper.forget();
   writeSettings({ dbotToken: '', dbotOn: false, dbotDone: null });
   dbotStatus = { state: 'off', error: null, checks: {} };
   dbotTell();
@@ -13232,7 +13272,10 @@ ytHome = require('./lib/video/youtube-home.js').setup({
 // Movies & TV: TMDB for what films and shows are, your own files and media server for playing them.
 const moviesTv = require('./lib/video/movies-tv.js').setup({ app, ipcMain, net, enc, dec, open: secretOpen });
 // Nabbit's apps (Toolbox → Apps): small programs of its own, each from its own repository's releases.
-require('./lib/system/apps.js').setup({ app, ipcMain, net, shell, execFile, send: (ch, d) => send(ch, d) });
+require('./lib/system/apps.js').setup({ app, ipcMain, net, shell, execFile, send: (ch, d) => send(ch, d),
+  // Nabbit Bot runs in the background: closed while it's updated (then started again) or removed
+  isOpen: (id) => id === 'nabbit-bot' && dbotKeeper.running(), close: async (id, gone) => { if (id === 'nabbit-bot') await dbotKeeper.quit(gone); },
+  reopen: (id, exe) => { if (id === 'nabbit-bot') spawn(exe, ['--quiet'], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); } });
 const { vpLib, videoMoves, ytMovingSet } = require('./lib/video/video-main.js')({
   app, ipcMain, dialog, FFMPEG, FFPROBE, bgSpawn, downloadDir, isFile, uniquePath, libKnown, libLoad, libSave, win: () => win,
   net,

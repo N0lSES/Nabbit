@@ -1,0 +1,45 @@
+name: nabbit-bot
+
+# Builds Nabbit Bot (nabbit-bot/) on Windows and tries it. A new version in nabbit-bot/package.json is posted as
+# its own release, bot-v<version>, which Toolbox → Apps installs (apps/catalog.json says which). Nabbit's own
+# release stays the repository's latest.
+on:
+  push:
+    branches: [main]
+    paths: ["nabbit-bot/**", lib/social/discord-bot.js, .github/workflows/bot.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Files as they are in the repository
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build
+        run: node nabbit-bot/build.js
+      - name: Try it
+        run: node nabbit-bot/smoke.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nabbit-Bot-win64
+          path: dist-bot/Nabbit-Bot-win64.zip
+      - name: Release
+        if: github.ref == 'refs/heads/main'
+        run: |
+          TAG="bot-v$(node -p "require('./nabbit-bot/package.json').version")"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG is out already: nothing posted."; exit 0; fi
+          gh release create "$TAG" dist-bot/Nabbit-Bot-win64.zip --title "Nabbit Bot ${TAG#bot-v}" --notes-file nabbit-bot/README.md --target "$GITHUB_SHA" --latest=false

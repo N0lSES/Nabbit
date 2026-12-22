@@ -1,0 +1,8 @@
+{
+  "name": "nabbit-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Keeps your Nabbit's Discord bot online while Nabbit is closed",
+  "main": "main.js",
+  "license": "MIT"
+}

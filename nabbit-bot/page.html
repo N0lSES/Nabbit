@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nabbit Bot</title>
+<link rel="icon" href="/icon.png">
+<style>
+:root{color-scheme:dark;--bg:#0c0c0c;--panel:#151514;--line:#3a3a38;--text:#e9e9e6;--muted:#9c9c98;--red:#ff2a1f;--onred:#fff;--err:#ff5a4f;--ok:#4cc38a}
+@media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#e8e8e5;--panel:#f3f3f1;--line:#b9b9b6;--text:#0e0e0e;--muted:#5e5e5e;--red:#c9190f;--err:#c62828;--ok:#1b7a48}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 "Space Mono",Consolas,Menlo,monospace}
+main{max-width:640px;margin:0 auto;padding:48px 20px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:28px}
+header img{width:44px;height:44px;image-rendering:pixelated}
+h1{font-size:22px;margin:0;letter-spacing:.02em}
+section{border:1px solid var(--line);background:var(--panel);padding:18px 20px;margin-bottom:16px}
+h2{font-size:14px;margin:0 0 8px}
+p{margin:0 0 10px}p:last-child{margin:0}
+.m{color:var(--muted)}
+#line{font-size:17px;display:flex;gap:10px;align-items:baseline;margin-bottom:6px}
+#dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--muted)}
+#dot.on{background:var(--ok)}#dot.bad{background:var(--err)}
+label.t{display:flex;gap:12px;padding:8px 0;cursor:pointer;align-items:flex-start}
+label.t input{margin:4px 0 0;width:16px;height:16px;accent-color:var(--red);flex:none}
+label.t span span{display:block;color:var(--muted);font-size:12.5px}
+button,input[type=password]{font:inherit;padding:9px 14px;border:1px solid var(--line);background:transparent;color:inherit;border-radius:0}
+button{cursor:pointer}button:hover{border-color:var(--text)}
+button.p{background:var(--red);border-color:var(--red);color:var(--onred)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+form{display:flex;gap:8px;flex-wrap:wrap}form input{flex:1;min-width:200px}
+ul{margin:0;padding-left:18px}li{overflow-wrap:anywhere}
+summary{cursor:pointer}
+details[open] summary{margin-bottom:10px}
+#err{color:var(--err)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <header><img src="/icon.png" alt=""><div><h1>Nabbit Bot</h1><div class="m" id="ver"></div></div></header>
+  <section aria-live="polite"><div id="line"><i id="dot"></i><b id="what">Looking…</b></div><p class="m" id="more"></p><p id="err" role="alert" hidden></p></section>
+  <section id="opts">
+    <label class="t"><input type="checkbox" id="on"><span>Keep my bot online while Nabbit is closed</span></label>
+    <label class="t" id="auto-l"><input type="checkbox" id="autostart"><span>Start with Windows</span></label>
+    <label class="t"><input type="checkbox" id="canOpen"><span>Let <b>/play</b> open Nabbit<span>Only from your own Discord account, and only on this PC.</span></span></label>
+  </section>
+  <section id="asked" hidden><h2>Song requests waiting</h2><ul id="list"></ul><p class="m">Nabbit shows them the next time it's open.</p></section>
+  <section>
+    <details id="tok"><summary>Use a bot token by hand</summary>
+      <p class="m">Not needed if your bot is set up in Nabbit: it passes the token on by itself. The token is kept encrypted by Windows, for your account only.</p>
+      <form id="f"><input type="password" id="token" aria-label="Bot token" placeholder="Bot token" autocomplete="off" spellcheck="false"><button class="p">Save</button></form>
+      <p style="margin-top:10px"><button id="forget" type="button">Forget the token</button></p>
+    </details>
+  </section>
+  <p class="m">You can close this page: the bot keeps running. <button id="quit" type="button">Quit Nabbit Bot</button></p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id), key = location.hash.slice(1);
+let gone = false;
+async function api(what, body) {
+  let r;
+  try { r = await fetch('/api/' + what, { method: 'POST', headers: { 'X-Nabbit-Bot': key }, body: JSON.stringify(body || {}) }); } catch { throw new Error('Nabbit Bot isn’t running. Open it again.'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Something went wrong.');
+  return j;
+}
+const WHY = { 'bad-token': 'Discord doesn’t accept this token any more. Set the bot up again in Nabbit (Settings → Discord bot), or paste a new one below.' };
+function show(s) {
+  const online = s.state === 'online', bad = !s.nabbitOpen && s.state === 'error';
+  $('ver').textContent = 'v' + s.version;
+  $('dot').className = online || s.nabbitOpen ? 'on' : bad ? 'bad' : '';
+  $('what').textContent = !s.on || (s.offInNabbit && !s.nabbitOpen) ? 'Turned off' : s.nabbitOpen ? 'Nabbit is open' : !s.hasToken ? 'Waiting for your bot' : online ? (s.name || 'Your bot') + ' is online' : bad ? 'Your bot couldn’t connect' : 'Connecting…';
+  $('more').textContent = !s.on ? 'Your bot is only online while Nabbit is open.' : s.offInNabbit ? 'The bot is turned off in Nabbit (Settings → Discord bot).' : s.nabbitOpen ? 'Nabbit is running your bot. This takes over when you close it.' : !s.hasToken ? 'Open Nabbit with its Discord bot on (Settings → Discord bot) and it connects by itself.' : online ? 'Nabbit is closed, so this is answering, in ' + s.guilds + (s.guilds === 1 ? ' server.' : ' servers.') : bad ? (WHY[s.error] || s.error || '') : '';
+  for (const k of ['on', 'autostart', 'canOpen']) if (document.activeElement !== $(k)) $(k).checked = s[k];
+  $('auto-l').hidden = !s.windows;
+  $('asked').hidden = !s.asked.length;
+  $('list').replaceChildren(...s.asked.map((x) => { const li = document.createElement('li'); li.textContent = x.q + ' (' + x.user + ')'; return li; }));
+  $('forget').hidden = !s.hasToken;
+}
+const fail = (e) => { $('err').textContent = e ? e.message : ''; $('err').hidden = !e; };
+async function look() { if (gone) return; try { show(await api('state')); if (/isn’t running/.test($('err').textContent)) fail(); } catch (e) { $('dot').className = 'bad'; $('what').textContent = 'Not running'; $('more').textContent = ''; fail(e); } }
+for (const k of ['on', 'autostart', 'canOpen']) $(k).onchange = async () => { const v = $(k).checked; $(k).blur(); fail(); try { show(await api('set', { [k]: v })); } catch (e) { fail(e); } };
+$('f').onsubmit = async (e) => { e.preventDefault(); fail(); const t = $('token').value; if (!t.trim()) return; try { show(await api('set', { token: t })); $('token').value = ''; $('tok').open = false; } catch (x) { fail(x); } };
+$('forget').onclick = async () => { fail(); try { show(await api('set', { token: '' })); } catch (x) { fail(x); } };
+$('quit').onclick = async () => { try { await api('quit'); gone = true; $('dot').className = ''; $('what').textContent = 'Closed'; $('more').textContent = 'Your bot is only online while Nabbit is open. You can close this page.'; $('opts').hidden = true; } catch (x) { fail(x); } };
+look(); setInterval(() => { if (!document.hidden) look(); }, 3000);
+</script>
+</body>
+</html>

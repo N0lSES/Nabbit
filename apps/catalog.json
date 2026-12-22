@@ -31,6 +31,23 @@
         "Press Generate, and Re-roll any cut you don't like.",
         "Press Render this poop to save the MP4."
       ]
+    },
+    {
+      "id": "nabbit-bot",
+      "name": "Nabbit Bot",
+      "tagline": "Keeps your Nabbit's Discord bot online while Nabbit is closed",
+      "description": "Your Discord bot normally goes offline when you close Nabbit. Nabbit Bot takes over while it's closed: it answers commands, keeps song requests for you until you're back, and /play opens Nabbit on this PC. When Nabbit opens, it steps aside. It's your same bot, with no second one to set up.",
+      "repo": "N0lSES/Nabbit",
+      "folder": "nabbit-bot",
+      "kind": "program",
+      "release": "bot-v1.0.0",
+      "asset": "Nabbit-Bot-win64.zip",
+      "exe": "Nabbit Bot.exe",
+      "after": [
+        "Turn on your Discord bot in Nabbit first (Settings → Discord bot), if you haven't yet.",
+        "Press Open: its page opens in your browser and connects to Nabbit within a few seconds.",
+        "Turn on Start with Windows there to have it running all the time."
+      ]
     }
   ]
 }
