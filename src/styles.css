@@ -5483,25 +5483,36 @@ button.mtv-ep-pic:focus-visible { outline: none; border-color: var(--text); }
 /* ---------- Toolbox → Apps (src/apps-ui.js) ---------- */
 .na-badge { min-width: 16px; padding: 1px 4px; background: var(--red); color: #fff; font: 600 9px var(--mono); text-align: center; letter-spacing: 0; }
 .na-badge.hidden { display: none; }
-.na-list { display: grid; gap: 14px; }
-.na-card { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 18px; padding: 16px; border: 1px solid var(--line); background: var(--panel); }
-.na-pic { align-self: start; border: 1px solid var(--line); background: #0c0c0c; overflow: hidden; }
-.na-pic img { display: block; width: 100%; height: auto; }
-.na-pic .na-logo { width: 96px; margin: 26px auto; }
-.na-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
-.na-top h2 { margin: 0; color: var(--text); font: 600 17px var(--mono); letter-spacing: 0; text-transform: none; }
-.na-top h2::before, .na-top h2::after { content: none; display: none; }
-.na-state { color: var(--muted); font: 11px var(--mono); }
+.na-list { border-top: 1px solid var(--line); }
+.na-card { border: 1px solid var(--line); border-top: 0; background: var(--panel); }
+.na-row { display: flex; align-items: center; gap: 12px; padding-right: 12px; }
+.na-row:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.na-t { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 0 10px 12px; border: 0; background: none; color: var(--text); font: 12px var(--mono); text-align: left; cursor: pointer; }
+.na-t:focus-visible { outline: 1px solid var(--text); outline-offset: -2px; }
+.na-chev { flex: none; width: 0; height: 0; border: 4px solid transparent; border-left: 6px solid currentColor; border-right: 0; opacity: .7; transition: rotate .12s; }
+.na-t[aria-expanded="true"] .na-chev { rotate: 90deg; }
+.na-thumb { flex: none; display: grid; place-items: center; width: 62px; height: 40px; border: 1px solid var(--line); background: #0c0c0c; overflow: hidden; }
+.na-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.na-thumb .na-logo { width: 26px; height: 26px; object-fit: contain; }
+.na-w { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.na-name { font: 600 14px var(--mono); }
+.na-tag { color: var(--muted); font: 11px/1.4 var(--mono); }
+.na-state { flex: none; color: var(--muted); font: 11px var(--mono); }
 .na-state.in { color: var(--text); }
 .na-state.upd { color: var(--red); }
-.na-tag { margin: 4px 0 0; font: 600 12px/1.5 var(--mono); }
-.na-desc { margin: 8px 0 0; max-width: 68ch; color: var(--muted); font: 12px/1.55 var(--mono); }
+.na-main { flex: none; }
+.na-main:empty { display: none; }
+.na-main button { margin: 0 !important; padding: 7px 12px; font-size: 11px; }
+.na-in { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 16px 18px; padding: 14px 16px 16px; border-top: 1px dashed var(--line); }
+.na-pic { display: block; align-self: start; border: 1px solid var(--line); background: #0c0c0c; overflow: hidden; }
+.na-pic img { display: block; width: 100%; height: auto; }
+.na-pic .na-logo { width: 96px; margin: 26px auto; }
+.na-desc { margin: 0; max-width: 68ch; color: var(--muted); font: 12px/1.55 var(--mono); }
 .na-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
-.na-acts button.primary { margin: 0; }
 .na-link { border: 0; background: none; padding: 4px 0; color: var(--muted); font: 11px var(--mono); cursor: pointer; }
 .na-link:hover, .na-link:focus-visible { color: var(--text); text-decoration: underline; outline: none; }
 .na-busy, .na-sub { color: var(--muted); font: 12px var(--mono); }
-.na-err { margin: 10px 0 0; color: var(--red); font: 12px/1.5 var(--mono); }
+.na-err { margin: 0; padding: 0 16px 12px 36px; color: var(--red); font: 12px/1.5 var(--mono); }
 .na-more { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 14px 26px; padding-top: 14px; border-top: 1px solid var(--line); }
 .na-after { font: 12px/1.55 var(--mono); }
 .na-after summary { cursor: pointer; }
@@ -5518,4 +5529,4 @@ button.mtv-ep-pic:focus-visible { outline: none; border-color: var(--text); }
 .na-tip.hidden { display: none; }
 .na-tip span { flex: 1 1 300px; }
 .na-foot { margin-top: 16px; }
-@media (max-width: 860px) { .na-card { grid-template-columns: 1fr; } .na-pic { max-width: 260px; } }
+@media (max-width: 860px) { .na-in { grid-template-columns: 1fr; } .na-pic { max-width: 260px; } .na-thumb { display: none; } }

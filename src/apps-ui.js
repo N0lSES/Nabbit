@@ -1,5 +1,5 @@
-// Toolbox → Apps: Nabbit's own small programs, each a card with what it does and Install / Update / Open /
-// Remove (apps.js does the work). A card can have a panel of its own while the app is installed: PANELS below.
+// Toolbox → Apps: Nabbit's own small programs, a list of rows that open, with Install / Update / Open /
+// Remove (apps.js does the work). An app can have a panel of its own while the app is installed: PANELS below.
 (() => {
   const api = window.api;
   const $ = (id) => document.getElementById(id);
@@ -89,57 +89,84 @@
     paint();
     try {
       const v = what === 'remove' ? await api.appsRemove(a.id) : await api.appsInstall(a.id);
-      if (what === 'install') justIn.add(a.id); else justIn.delete(a.id);
+      if (what === 'install') { justIn.add(a.id); setOpen(a.id, true); } else justIn.delete(a.id); // (its next steps showing)
       if (v) apps = apps.map((x) => (x.id === a.id ? v : x));
     } catch (e) { said.set(a.id, clean(e)); }
     busy.delete(a.id);
     paint();
   }
+  // Each app is a row (its picture, name, what it's for, its state and main button) that opens for the rest.
+  // Which ones are open is remembered.
+  let open = new Set();
+  try { open = new Set(JSON.parse(localStorage.getItem('nabbit.appsOpen') || '[]')); } catch { /* all closed */ }
+  const setOpen = (id, on) => { if (on) open.add(id); else open.delete(id); try { localStorage.setItem('nabbit.appsOpen', JSON.stringify([...open])); } catch { /* not kept */ } };
+  function picture(a, cls) {
+    const pic = h('span', cls);
+    const logo = () => { pic.textContent = ''; const i = h('img', 'na-logo'); i.alt = ''; i.src = 'assets/icon.png'; pic.append(i); };
+    if (a.picture) { const i = h('img'); i.alt = ''; i.onerror = logo; i.src = a.picture; pic.append(i); } else logo();
+    return pic;
+  }
   function card(a) {
     const el = h('article', 'na-card');
     el.dataset.app = a.id;
-    const pic = h('div', 'na-pic');
-    const logo = () => { pic.textContent = ''; const i = h('img', 'na-logo'); i.alt = ''; i.src = 'assets/icon.png'; pic.append(i); };
-    if (a.picture) { const i = h('img'); i.alt = `${a.name}'s window`; i.loading = 'lazy'; i.onerror = logo; i.src = a.picture; pic.append(i); } else logo();
-    const body = h('div', 'na-body');
-    const top = h('div', 'na-top');
-    top.append(h('h2', null, a.name));
-    const state = a.installed ? (a.update ? `v${a.latest} is out` : `Installed${a.version ? ` · v${a.version}` : ''}`) : a.latest ? `v${a.latest} · ${mb(a.size)}` : '';
-    if (state) top.append(h('span', `na-state${a.installed ? (a.update ? ' upd' : ' in') : ''}`, state));
-    body.append(top, h('p', 'na-tag', a.tagline), h('p', 'na-desc', a.description));
-    const acts = h('div', 'na-acts');
-    const now = busy.get(a.id);
-    if (now) acts.append(h('span', 'na-busy', now));
-    else if (!a.supported) acts.append(h('span', 'na-sub', 'For Windows.'));
-    else {
-      if (a.canOpen) acts.append(btn('primary', 'Open', () => api.appsOpen(a.id).catch((e) => { said.set(a.id, clean(e)); paint(); })));
-      if (!a.installed && a.latest) acts.append(btn('primary', 'Install', () => act(a, 'install')));
-      if (a.update) acts.append(btn(a.canOpen ? 'ghost' : 'primary', 'Update', () => act(a, 'update')));
-      if (a.installed) acts.append(btn('ghost', 'Remove', () => act(a, 'remove')));
-      if (!a.installed && !a.latest && !a.error) acts.append(h('span', 'na-sub', 'Not released yet.'));
-    }
-    if (a.notes) acts.append(btn('na-link', 'What\'s in it ↗', () => api.openExternal(a.notes)));
-    acts.append(btn('na-link', 'Code ↗', () => api.openExternal(a.page)));
-    body.append(acts);
-    const err = said.get(a.id) || (!a.latest ? a.error : '');
-    if (err) { const p = h('p', 'na-err', err); p.setAttribute('role', 'alert'); body.append(p); }
-    let stop = null, more = null;
-    if (a.installed && !now) {
-      more = h('div', 'na-more');
-      if (a.after.length) {
-        const d = h('details', 'na-after');
-        d.open = justIn.has(a.id);
-        const ol = h('ol');
-        for (const s of a.after) ol.append(h('li', null, s));
-        d.append(h('summary', null, justIn.has(a.id) ? 'Installed. Next:' : 'How to use it'), ol);
-        more.append(d);
+    const now = busy.get(a.id), err = said.get(a.id) || (!a.latest ? a.error : '');
+    const isOpen = open.has(a.id);
+    // The row
+    const row = h('div', 'na-row');
+    const t = h('button', 'na-t');
+    t.type = 'button';
+    t.setAttribute('aria-expanded', String(isOpen));
+    t.setAttribute('aria-controls', `na-in-${a.id}`);
+    const words = h('span', 'na-w');
+    words.append(h('b', 'na-name', a.name), h('span', 'na-tag', a.tagline));
+    const state = a.installed ? (a.update ? `v${a.latest} is out` : `Installed${a.version ? ` · v${a.version}` : ''}`) : a.latest ? `v${a.latest} · ${mb(a.size)}` : a.supported && !a.error ? 'Not released yet' : '';
+    t.append(h('i', 'na-chev'), picture(a, 'na-thumb'), words, h('span', `na-state${a.installed ? (a.update ? ' upd' : ' in') : ''}`, state));
+    const main = h('span', 'na-main');
+    if (now) main.append(h('span', 'na-busy', now));
+    else if (!a.supported) main.append(h('span', 'na-sub', 'For Windows'));
+    else if (!a.installed && a.latest) main.append(btn('primary', 'Install', () => act(a, 'install')));
+    else if (a.update) main.append(btn('primary', 'Update', () => act(a, 'update')));
+    else if (a.canOpen) main.append(btn('ghost', 'Open', () => openApp(a)));
+    row.append(t, main);
+    el.append(row);
+    if (err) { const p = h('p', 'na-err', err); p.setAttribute('role', 'alert'); el.append(p); }
+    // What it opens to: made when it's opened (a panel only looks things up while it's showing)
+    let inner = null, stop = null;
+    const fill = () => {
+      inner = h('div', 'na-in');
+      inner.id = `na-in-${a.id}`;
+      const body = h('div', 'na-body');
+      body.append(h('p', 'na-desc', a.description));
+      const acts = h('div', 'na-acts');
+      if (!now && a.supported && a.installed) {
+        if (a.canOpen && a.update) acts.append(btn('ghost', 'Open', () => openApp(a)));
+        acts.append(btn('ghost', 'Remove', () => act(a, 'remove')));
       }
-      if (PANELS[a.panel]) { const p = h('div', 'na-panel'); stop = PANELS[a.panel](p); more.append(p); }
-    }
-    el.append(pic, body);
-    if (more && more.childNodes.length) el.append(more);
-    return { el, stop };
+      if (a.notes) acts.append(btn('na-link', 'What\'s in it ↗', () => api.openExternal(a.notes)));
+      acts.append(btn('na-link', 'Code ↗', () => api.openExternal(a.page)));
+      body.append(acts);
+      inner.append(picture(a, 'na-pic'), body);
+      if (a.installed && !now) {
+        const more = h('div', 'na-more');
+        if (a.after.length) {
+          const d = h('details', 'na-after');
+          d.open = justIn.has(a.id);
+          const ol = h('ol');
+          for (const s of a.after) ol.append(h('li', null, s));
+          d.append(h('summary', null, justIn.has(a.id) ? 'Installed. Next:' : 'How to use it'), ol);
+          more.append(d);
+        }
+        if (PANELS[a.panel]) { const p = h('div', 'na-panel'); stop = PANELS[a.panel](p); more.append(p); }
+        if (more.childNodes.length) inner.append(more);
+      }
+      el.append(inner);
+    };
+    const empty = () => { if (stop) stop(); stop = null; if (inner) inner.remove(); inner = null; };
+    if (isOpen) fill();
+    t.onclick = () => { const on = !inner; setOpen(a.id, on); t.setAttribute('aria-expanded', String(on)); if (on) fill(); else empty(); };
+    return { el, stop: empty };
   }
+  const openApp = (a) => api.appsOpen(a.id).catch((e) => { said.set(a.id, clean(e)); paint(); });
   function paint() {
     for (const c of cards.values()) if (c.stop) c.stop();
     cards.clear();
