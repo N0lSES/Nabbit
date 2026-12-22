@@ -165,3 +165,14 @@ test('apps: Streamtap\'s panel: its status only counts while a DAW has it open',
   w.open = ['FL64.exe'];
   assert.match((await w.call('apps-streamtap')).status, /^Playing to/);
 });
+
+test('apps: one with its own itch.io page: only matt_404\'s pages, shown without asking GitHub, never installed from here', async (t) => {
+  const link = CATALOG.apps.find((a) => a.kind === 'link');
+  for (const page of ['https://evil.example/x', 'https://someone.itch.io/x', 'http://matt-404.itch.io/x', 'https://matt-404.itch.io.evil.example/x', 'javascript:alert(1)', '']) assert.deepStrictEqual(A.readCatalog({ apps: [{ ...link, page }] }), [], page);
+  const w = pc(t);
+  const a = (await w.call('apps-list')).find((x) => x.id === link.id);
+  assert.deepStrictEqual([a.page, a.installed, a.update, a.error, a.supported], [link.page, false, false, '', true]);
+  assert.ok(a.picture);
+  await assert.rejects(w.call('apps-install', link.id), /own page/);
+  await assert.rejects(w.call('apps-remove', link.id), /own page/);
+});

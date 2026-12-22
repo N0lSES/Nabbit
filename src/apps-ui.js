@@ -119,10 +119,12 @@
     t.setAttribute('aria-controls', `na-in-${a.id}`);
     const words = h('span', 'na-w');
     words.append(h('b', 'na-name', a.name), h('span', 'na-tag', a.tagline));
-    const state = a.installed ? (a.update ? `v${a.latest} is out` : `Installed${a.version ? ` · v${a.version}` : ''}`) : a.latest ? `v${a.latest} · ${mb(a.size)}` : a.supported && !a.error ? 'Not released yet' : '';
+    const link = a.kind === 'link';
+    const state = link ? 'On itch.io' : a.installed ? (a.update ? `v${a.latest} is out` : `Installed${a.version ? ` · v${a.version}` : ''}`) : a.latest ? `v${a.latest} · ${mb(a.size)}` : a.supported && !a.error ? 'Not released yet' : '';
     t.append(h('i', 'na-chev'), picture(a, 'na-thumb'), words, h('span', `na-state${a.installed ? (a.update ? ' upd' : ' in') : ''}`, state));
     const main = h('span', 'na-main');
     if (now) main.append(h('span', 'na-busy', now));
+    else if (link) main.append(btn('primary', 'Get it', () => api.openExternal(a.page)));
     else if (!a.supported) main.append(h('span', 'na-sub', 'For Windows'));
     else if (!a.installed && a.latest) main.append(btn('primary', 'Install', () => act(a, 'install')));
     else if (a.update) main.append(btn('primary', 'Update', () => act(a, 'update')));
@@ -143,10 +145,10 @@
         acts.append(btn('ghost', 'Remove', () => act(a, 'remove')));
       }
       if (a.notes) acts.append(btn('na-link', 'What\'s in it ↗', () => api.openExternal(a.notes)));
-      acts.append(btn('na-link', 'Code ↗', () => api.openExternal(a.page)));
+      acts.append(btn('na-link', link ? 'Its page ↗' : 'Code ↗', () => api.openExternal(a.page)));
       body.append(acts);
       inner.append(picture(a, 'na-pic'), body);
-      if (a.installed && !now) {
+      if ((a.installed || link) && !now) {
         const more = h('div', 'na-more');
         if (a.after.length) {
           const d = h('details', 'na-after');

@@ -7,6 +7,7 @@
 // Only repositories of Nabbit's own (OWNER) are accepted, whatever the list says.
 //
 // Kinds:
+//   link      one that lives on its own page (ITCH, below): the button opens the page, and nothing is installed from here
 //   vst3      a zip with a "<name>.vst3" folder → C:\Program Files\Common Files\VST3 (Windows asks for permission)
 //   portable  a zip with a program → %LOCALAPPDATA%\Nabbit Apps\<id> (no permission needed); "exe" is what Open runs
 const fs = require('fs');
@@ -16,6 +17,7 @@ const { unzip } = require('./theme-pack');
 const { newer, parseVersion } = require('./updater');
 
 const OWNER = 'N0lSES';
+const ITCH = /^https:\/\/matt-404\.itch\.io\/[a-z0-9_-]+$/; // the itch.io pages a "link" app can have: matt_404's own
 const CATALOG_URL = `https://raw.githubusercontent.com/${OWNER}/Nabbit/main/apps/catalog.json`;
 const LIMIT = { files: 5000, each: 300 * 1024 * 1024, total: 600 * 1024 * 1024 };
 const HOUR = 3600e3;
@@ -31,12 +33,13 @@ function readCatalog(json) {
     if (!a || typeof a !== 'object') continue;
     const id = str(a.id, 40), repo = str(a.repo, 100), kind = str(a.kind, 20);
     if (!/^[a-z][a-z0-9-]*$/.test(id) || out.some((x) => x.id === id)) continue;
-    if (!new RegExp(`^${OWNER}/[\\w.-]+$`).test(repo)) continue;
+    if (kind === 'link' ? !ITCH.test(str(a.page, 200)) : !new RegExp(`^${OWNER}/[\\w.-]+$`).test(repo)) continue;
     const app = {
       id, repo, kind, name: str(a.name, 60) || id, tagline: str(a.tagline, 160), description: str(a.description, 800), asset: plainName(a.asset),
-      picture: /^https:\/\/(github\.com|raw\.githubusercontent\.com)\//.test(str(a.picture, 400)) ? str(a.picture, 400) : '',
-      after: (Array.isArray(a.after) ? a.after : []).map((s) => str(s, 300)).filter(Boolean).slice(0, 8), panel: str(a.panel, 40), page: `https://github.com/${repo}`,
+      picture: /^https:\/\/(github\.com|raw\.githubusercontent\.com|img\.itch\.zone)\//.test(str(a.picture, 400)) ? str(a.picture, 400) : '',
+      after: (Array.isArray(a.after) ? a.after : []).map((s) => str(s, 300)).filter(Boolean).slice(0, 8), panel: str(a.panel, 40), page: kind === 'link' ? str(a.page, 200) : `https://github.com/${repo}`,
     };
+    if (kind === 'link') { app.repo = ''; app.panel = ''; out.push(app); continue; }
     if (!/\.zip$/i.test(app.asset)) continue;
     if (kind === 'vst3') { app.bundle = plainName(a.bundle); if (!/\.vst3$/i.test(app.bundle)) continue; }
     else if (kind === 'portable') { app.exe = plainName(a.exe); if (!/\.exe$/i.test(app.exe)) continue; }
@@ -156,13 +159,14 @@ function setup(ctx) {
   const busy = new Map(); // id → what's happening
   const say = (id, text) => { if (text) busy.set(id, text); else busy.delete(id); send('apps-progress', { id, text: text || '' }); };
   async function view(a, { force = false, quiet = false } = {}) {
+    if (a.kind === 'link') { const { asset, ...shown } = a; return { ...shown, installed: false, version: '', latest: '', size: 0, notes: '', error: '', update: false, canOpen: false, busy: '', supported: true }; }
     const here = installed(a);
     const r = quiet && !here ? { v: null, error: '' } : await release(a, force);
     const { bundle, exe, asset, ...shown } = a;
     return { ...shown, installed: !!here, version: here ? here.version : '', latest: r.v ? r.v.version : '', size: r.v ? r.v.size : 0, notes: r.v ? r.v.page : '', error: r.error,
       update: !!(here && r.v && (!here.version || newer(r.v.version, here.version))), canOpen: !!(here && a.kind === 'portable'), busy: busy.get(a.id) || '', supported: win };
   }
-  const byId = async (id) => { const a = (await catalog()).find((x) => x.id === id); if (!a) throw new Error('That app isn\'t in the list.'); return a; };
+  const byId = async (id) => { const a = (await catalog()).find((x) => x.id === id); if (!a) throw new Error('That app isn\'t in the list.'); if (a.kind === 'link') throw new Error(`${a.name} is on its own page.`); return a; };
 
   const run = (file, args, timeout = 0) => new Promise((resolve) => execFile(file, args, { windowsHide: true, timeout, maxBuffer: 4 << 20 }, (err, stdout) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, out: String(stdout || '') })));
   const asAdmin = (file, args) => run(path.join(sys('WindowsPowerShell'), 'v1.0', 'powershell.exe'), elevated(file, args));

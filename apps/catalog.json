@@ -16,6 +16,21 @@
         "In Discord, Go Live, pick your DAW and turn Sound on."
       ],
       "panel": "streamtap"
+    },
+    {
+      "id": "poop-deck",
+      "name": "Poop Deck",
+      "tagline": "Turns your clips into YouTube Poops",
+      "description": "Drop in your own videos, hit Generate and get a YouTube Poop. Re-roll the cuts you don't like, or take over in the Vegas-style editor and the audio editor. 106 effects, Sparta remixes driven by MIDI, and VEG replace for Sony Vegas projects. Free for Windows, with a lighter version that runs in your browser.",
+      "kind": "link",
+      "page": "https://matt-404.itch.io/poop-deck",
+      "picture": "https://img.itch.zone/aW1nLzMxODEzMzI0LnBuZw==/original/BX%2BLku.png",
+      "after": [
+        "Get the Setup or the Portable download from its itch.io page (Windows 10 or 11, 64-bit), or run the lighter version there in your browser.",
+        "Drag videos onto Sources, then press Transcribe all my sources.",
+        "Press Generate, and Re-roll any cut you don't like.",
+        "Press Render this poop to save the MP4."
+      ]
     }
   ]
 }
