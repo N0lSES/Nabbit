@@ -1746,15 +1746,8 @@ body.mode-video .vp { display: flex; }
 .lp-speed-on input { margin: 0; accent-color: var(--red); }
 .lp-speed-on em { margin-left: auto; font-style: normal; font: 11px var(--pixel); color: var(--text); }
 #lp-speed, #lp-pitch { width: 100%; margin: 2px 0 0; }
+#lp-speed:disabled, #lp-pitch:disabled { pointer-events: none; } /* (a right-click or the wheel there: to the box around it) */
 .lp-speed:not(.as-pitch) > #lp-pitch, .lp-speed:not(.as-pitch) > .lp-ends-p, .lp-speed.as-pitch > #lp-speed, .lp-speed.as-pitch > .lp-ends:not(.lp-ends-p) { display: none; }
-/* What the slider sets: Speed, Stretch or Pitch */
-.lp-sp-tabs { display: grid; grid-template-columns: repeat(3, auto); margin-bottom: 9px; border: 1px solid var(--line); }
-.lp-sp-tabs button { min-width: 0; margin: 0; padding: 5px 4px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--muted); font: 10.5px var(--mono); white-space: nowrap; cursor: pointer; }
-.lp-sp-tabs button:first-child { border-left: 0; }
-.lp-sp-tabs button:hover, .lp-sp-tabs button:focus-visible { background: var(--hover); color: var(--text); outline: none; }
-.lp-sp-tabs button.on { background: var(--text); color: var(--bg); }
-.lp-sp-tabs button:disabled { opacity: .5; cursor: default; }
-.lp-speed.in-bar .lp-sp-tabs { display: none; }
 .lp-ends { display: flex; justify-content: space-between; font-size: 9px; color: var(--line-strong); }
 .lp-next-name { flex: none; padding: 2px 16px 6px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lp-now-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; padding: 4px 16px 8px; overflow: hidden; }

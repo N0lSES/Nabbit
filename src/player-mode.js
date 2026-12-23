@@ -2609,17 +2609,17 @@
     saveSpeed();
     toast(Math.abs(x - 1) < 0.001 ? 'Stretch: 100 %' : `Stretch ${Math.round(x * 100)} %: ${x > 1 ? 'faster' : 'slower'}, same pitch`);
   }
-  // The slider's three settings (the buttons over it; a right-click goes round them). Speed and Stretch
+  // The slider's three settings: a right-click goes round them. Speed and Stretch
   // are the same rate heard differently, kept where it is; Pitch is on its own, on top of either.
   const sliderAs = () => (pitchView ? 'pitch' : sliderMode);
   function switchSlider(to = { speed: 'stretch', stretch: 'pitch', pitch: 'speed' }[sliderAs()]) {
     cancelAnimationFrame(speedGlide);
     if (to === 'pitch' && !shifterOK()) { toast('The pitch can\'t be changed right now'); return; }
-    if (!$('lp-speed-on').checked) { $('lp-speed-on').checked = true; $('lp-speed').value = '0'; $('lp-pitch').value = '0'; } // (off: from normal, not where it was)
     pitchView = to === 'pitch';
     if (!pitchView) sliderMode = to;
     applySpeed();
     saveSpeed();
+    toast({ speed: 'The slider is Speed: faster is higher, like a record (right-click for Stretch)', stretch: 'The slider is Stretch: faster or slower, same pitch (right-click for Pitch)', pitch: 'The slider is Pitch: higher or lower, same speed (right-click for Speed)' }[to]);
   }
   function setSemis(n) {
     $('lp-speed-on').checked = true;
@@ -3810,20 +3810,14 @@
     const st = Math.abs(semis - Math.round(semis)) < 0.02 && Math.round(semis) ? ` · ${semis > 0 ? '+' : ''}${Math.round(semis)} st` : '';
     const as = sliderAs(), isSt = sliderMode === 'stretch', n = semisSet();
     const semi = n ? `${n > 0 ? '+' : '−'}${Math.abs(n)}` : '';
-    if (!$('lp-speed-v').querySelector('input')) $('lp-speed-v').textContent = pitchView ? (semi ? `${semi} semitone${Math.abs(n) === 1 ? '' : 's'}` : 'as it is') : `${on ? Math.round((100 + pct) * 10) / 10 : 100}%${isSt ? '' : st}`;
+    if (!$('lp-speed-v').querySelector('input')) $('lp-speed-v').textContent = pitchView ? `${semi ? `${semi} semitone${Math.abs(n) === 1 ? '' : 's'}` : 'as it is'}${on && pct ? ` · ${Math.round((100 + pct) * 10) / 10}%` : ''}`
+      : `${on ? Math.round((100 + pct) * 10) / 10 : 100}%${isSt ? '' : st}${semi ? ` · pitch ${semi}` : ''}`; // (and the other one's, when it's doing something)
     $('lp-speed-v').title = pitchView ? 'Double-click to type it, in semitones' : 'Double-click to type the speed';
     // The label: what the slider sets.
     const lab = $('lp-speed-on').closest('label');
     const tn = lab && [...lab.childNodes].find((x) => x.nodeType === 3 && x.textContent.trim());
     if (tn) tn.textContent = ` ${{ speed: 'Speed', stretch: 'Stretch', pitch: 'Pitch' }[as]} `;
     if (lab) lab.classList.toggle('stretch', as === 'stretch');
-    for (const b of document.querySelectorAll('.lp-sp-tabs button')) {
-      const me = b.dataset.as === as, more = b.dataset.as === 'pitch' ? !me && semi : !me && as === 'pitch' && b.dataset.as === sliderMode && on && pct ? `${Math.round((100 + pct) * 10) / 10}%` : '';
-      b.classList.toggle('on', me);
-      b.setAttribute('aria-pressed', String(me));
-      b.disabled = !!along;
-      b.textContent = `${b.dataset.name}${more ? ` ${more}` : ''}`; // (the other one's, when it's doing something)
-    }
     const box = $('lp-speed').parentElement;
     box.classList.toggle('as-pitch', pitchView);
     $('lp-speed').title = isSt ? 'Stretch: faster or slower, the pitch kept. Right-click: Pitch · double-click: 100%' : 'Speed: like a record (faster is higher). Scroll for one semitone; right-click: Stretch · double-click: 100%';
@@ -3905,11 +3899,11 @@
     const sv = JSON.parse(localStorage.getItem(SPEED_KEY) || 'null');
     if (sv) { $('lp-speed-on').checked = !!sv.on; $('lp-speed').value = String(Number(sv.v) || 0); if (sv.mode === 'stretch') sliderMode = 'stretch'; $('lp-pitch').value = String(Number(sv.semis) || 0); pitchView = !!sv.pitch; }
   } catch { /* defaults */ }
-  for (const b of document.querySelectorAll('.lp-sp-tabs button')) b.addEventListener('click', () => { if (!held() && b.dataset.as !== sliderAs()) switchSlider(b.dataset.as); });
   $('lp-pitch').addEventListener('input', () => { applySpeed(); saveSpeed(); });
   $('lp-pitch').addEventListener('dblclick', () => { if (!held()) setSemis(0); });
   // Right-click the slider (or the % above it): Speed → Stretch → Pitch.
-  for (const id of ['lp-speed', 'lp-pitch', 'lp-speed-v']) $(id).addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); if (!held()) switchSlider(); });
+  // (anywhere on it, off too)
+  $('lp-speed').parentElement.addEventListener('contextmenu', (e) => { if (e.target.closest('.lp-speed-in')) return; e.preventDefault(); e.stopPropagation(); if (!held()) switchSlider(); });
   // Double-click the % to type it exactly (50–400 %; Enter sets it, Esc or clicking away leaves it).
   // (A click on the % doesn't switch Speed on and off: the double-click is for typing.)
   $('lp-speed-v').addEventListener('click', (e) => e.preventDefault());
