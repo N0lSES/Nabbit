@@ -3496,21 +3496,25 @@
     const dup = now - (lastBy[other][kind] || -1e9) < 500;
     return !dup;
   }
-  const once = (fn, kind = 'playpause') => (...a) => { anyKeyAt = performance.now(); if (!firstCopy(kind, 'win')) return; fn(...a); };
+  const once = (fn, kind = 'playpause') => (...a) => { anyKeyAt = performance.now(); if (!firstCopy(kind, 'win') || toVideo(kind)) return; fn(...a); };
+  // (a video of yours last played in the Video section: the keys are its, not the music's)
+  const toVideo = (k, x) => !!(window.VideoPlayer && window.VideoPlayer.mediaKey && window.VideoPlayer.mediaKey(k, x));
   function mediaSync() { // (a function declaration, its state on itself: paintBar may run before this line)
     const has = !!current || !!guest, playing = guest ? guest.playing() : has && !audio.paused;
-    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = !has ? 'none' : playing ? 'playing' : 'paused';
+    if ('mediaSession' in navigator && !(window.VideoPlayer && window.VideoPlayer.hasKeys && !playing)) navigator.mediaSession.playbackState = !has ? 'none' : playing ? 'playing' : 'paused';
     const k = `${has}|${playing}`;
     if (k === mediaSync.sent || !window.api.mediaState) return;
     mediaSync.sent = k;
+    if (playing && window.VideoPlayer && window.VideoPlayer.musicPlays && window.VideoPlayer.musicPlays() && current) mediaMeta(current);
     window.api.mediaState({ has, playing }).catch(() => {});
   }
   if (window.api.onMediaKey) {
     window.api.onMediaKey((k) => {
       keyAt = anyKeyAt = performance.now();
       // A double-press (show / hide Nabbit): the first press's play / pause put back, not a copy to drop.
-      if (k === 'playpause-undo') { lastBy.key.playpause = performance.now(); toggle(); return; }
+      if (k === 'playpause-undo') { lastBy.key.playpause = performance.now(); if (!toVideo('playpause')) toggle(); return; }
       if (['playpause', 'next', 'prev'].includes(k) && !firstCopy(k, 'key')) return;
+      if (['playpause', 'next', 'prev', 'stop'].includes(k) && toVideo(k)) return;
       if (k === 'playpause') toggle();
       else if (k === 'next') { if (current) skipNext(); }
       else if (k === 'prev') { if (current) prev(); }
@@ -3538,7 +3542,7 @@
     navigator.mediaSession.setActionHandler('pause', once(toggle));
     navigator.mediaSession.setActionHandler('nexttrack', once(skipNext, 'next'));
     navigator.mediaSession.setActionHandler('previoustrack', once(prev, 'prev'));
-    try { navigator.mediaSession.setActionHandler('seekto', (d) => seekTo(d.seekTime)); } catch { /* older */ }
+    try { navigator.mediaSession.setActionHandler('seekto', (d) => { if (!toVideo('seek', d.seekTime)) seekTo(d.seekTime); }); } catch { /* older */ }
   }
   // Settings live in the Toolbox: the gear switches to it first (then opens them as usual).
   // (Settings opens as a window over Player mode too: settings-nav.js)

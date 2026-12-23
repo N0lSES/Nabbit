@@ -236,6 +236,30 @@ function setFull(on) {
   }
   return !!fullBack;
 }
+// The video's mini player (src/video-player.js): where it was last, if that's still on a screen, else the
+// bottom right corner; as big as it was, in the video's own shape.
+let miniVid = null;
+const onScreen = (b) => { const a = require('electron').screen.getDisplayMatching(b).workArea; return b.x + b.width > a.x + 40 && b.x < a.x + a.width - 40 && b.y >= a.y - 10 && b.y < a.y + a.height - 40; };
+function miniVideoOptions(b) {
+  const a = require('electron').screen.getDisplayMatching(win.getBounds()).workArea;
+  const at = b && b.width && onScreen(b) ? { x: b.x, y: b.y, width: b.width, height: b.height } : { x: a.x + a.width - 480 - 24, y: a.y + a.height - 270 - 24, width: 480, height: 270 };
+  return { ...at, useContentSize: false, frame: false, alwaysOnTop: true, skipTaskbar: true, minimizable: false, maximizable: false, fullscreenable: false, minWidth: 280, minHeight: 158,
+    autoHideMenuBar: true, backgroundColor: '#000000', icon: path.join(__dirname, 'src', 'assets', 'icon.png'), webPreferences: { backgroundThrottling: false } };
+}
+ipcMain.handle('vp-mini', (_e, o = {}) => {
+  if (o && o.focus) showWindow();
+  const r = Number(o && o.ratio);
+  if (!miniVid || miniVid.isDestroyed() || !(r > 0.2 && r < 5)) return false;
+  // (the same area as before, its bottom right corner where it was)
+  const b = miniVid.getBounds(), a = require('electron').screen.getDisplayMatching(b).workArea;
+  let w = Math.max(280, Math.sqrt(b.width * b.height * r)), h = w / r;
+  if (h < 158) { h = 158; w = h * r; }
+  const k = Math.min(1, a.width / w, a.height / h);
+  w = Math.round(w * k); h = Math.round(h * k);
+  miniVid.setAspectRatio(r);
+  miniVid.setBounds({ x: Math.max(a.x, Math.min(b.x + b.width - w, a.x + a.width - w)), y: Math.max(a.y, Math.min(b.y + b.height - h, a.y + a.height - h)), width: w, height: h });
+  return true;
+});
 ipcMain.handle('win-control', (_e, action) => {
   if (!win || win.isDestroyed()) return null;
   if (action === 'min') win.minimize();
@@ -450,6 +474,8 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
     if (url === 'about:blank' && /^nabbit-pop-[a-z-]+$/.test(frameName || '')) {
       const b = (readSettings().popBounds || {})[frameName];
+      // (the video's mini player: small, no frame, on top of everything, in the corner)
+      if (frameName === 'nabbit-pop-video') return { action: 'allow', overrideBrowserWindowOptions: miniVideoOptions(b) };
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -469,6 +495,7 @@ function createWindow() {
   win.webContents.on('did-create-window', (child, { frameName }) => {
     if (!/^nabbit-pop-/.test(frameName || '')) return;
     pops.add(child);
+    if (frameName === 'nabbit-pop-video') { miniVid = child; child.on('closed', () => { if (miniVid === child) miniVid = null; }); }
     win.webContents.setBackgroundThrottling(false);
     child.setMenuBarVisibility(false);
     child.webContents.on('before-input-event', (e, input) => {

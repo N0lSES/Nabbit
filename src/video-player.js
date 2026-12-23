@@ -5,7 +5,7 @@
 // player and its controls, subtitles drawn over the picture, the A-B loop (→ the Trimmer), keys.
 (() => {
   const api = window.api;
-  // (the mini player: the player moved into its own small window; its parts are looked up there then)
+  // (the mini player: the controls moved into its own small window; its parts are looked up there then)
   let pipWin = null;
   const $ = (id) => document.getElementById(id) || (pipWin && pipWin.document.getElementById(id));
   if (!api || !api.vpOpen || !$('vp')) return;
@@ -19,6 +19,8 @@
   };
   const isVideo = (p) => /\.(mp4|m4v|mkv|webm|mov|avi|wmv|flv|ts|m2ts|mts|mpg|mpeg|ogv|3gp|vob|divx|f4v|asf)$/i.test(p || '');
 
+  // Where the player is: this page, or the mini player's window (what's focused there, clicks in it).
+  const here = () => stage.ownerDocument;
   // The player's icons (24×24 lines), set only when they change.
   const ICO = {
     back: 'M20 12H4M11 5l-7 7 7 7', play: 'F M6 3.5l14 8.5-14 8.5z', pause: 'F M6 4h4.5v16H6zM13.5 4H18v16h-4.5z',
@@ -26,6 +28,7 @@
     vol: 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12', low: 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7', mute: 'M4 9v6h4l5 4V5L8 9zM16.5 9.5l5 5M21.5 9.5l-5 5',
     subs: 'M3 5h18v14H3zM10.5 10.2a2.2 2.2 0 1 0 0 3.6M17.5 10.2a2.2 2.2 0 1 0 0 3.6', audio: 'M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4', speed: 'M4.5 18a9 9 0 1 1 15 0M12 14l4-5',
     eps: 'M4 6h11M4 12h11M4 18h7M17 13l5 3.5-5 3.5z', more: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', mini: 'M3 5h18v14H3zM12 12h6v4h-6z',
+    dock: 'M3 5h18v14H3zM15 9l-6 6M9 10.5V15h4.5',
     full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', unfull: 'M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5', close: 'M5 5l14 14M19 5L5 19', check: 'M4 12.5l5.5 5.5L20 6.5',
     home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', shows: 'M3 7h18v12H3zM8 3l4 4 4-4', videos: 'M3 5h18v14H3zM10 9l5 3-5 3z', mtv: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z',
     list: 'M6 4h12v16l-6-4.5L6 20z', history: 'M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4M12 8v4.5l3 2', search: 'M16 16l5 5M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z', dice: 'M4 4h16v16H4zM8.5 8.5v.1M15.5 8.5v.1M12 12v.1M8.5 15.5v.1M15.5 15.5v.1',
@@ -359,7 +362,7 @@
   function paintMeta() {
     const i = cur.info, v = i.video, e = epOf(cur.file), base = cur.file.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
     const sz = i.size ? (i.size >= 1e9 ? `${(i.size / 1e9).toFixed(2)} GB` : `${Math.round(i.size / 1e6)} MB`) : '';
-    $('vp-title').textContent = e ? e.show : (cur.yt && cur.yt.title) || i.title || (movieOf(cur) || {}).title || base;
+    $('vp-title').textContent = e ? e.show : (cur.yt && cur.yt.title) || (i.title || '').replace(/\.(mkv|mp4|m4v|avi|mov|webm)$/i, '') || (movieOf(cur) || {}).title || base;
     $('vp-sub').textContent = e ? `Season ${e.season}, episode ${e.ep}${e.ep2 ? `–${e.ep2}` : ''}${e.title ? `: ${e.title}` : ''}` : (cur.yt && cur.yt.channel) || '';
     // (what the file is: at the end of More)
     metaText = cur.follow ? '' : [v ? `${v.width}×${v.height}` : 'Sound only', v && v.fps ? `${Math.round(v.fps * 100) / 100} fps` : '', v && v.codec ? v.codec.toUpperCase().replace('HEVC', 'H.265').replace('H264', 'H.264') : '', sz].filter(Boolean).join(' · ');
@@ -609,7 +612,7 @@
     if (!box) return;
     box.querySelector('input[type=checkbox]').checked = sp.on;
     const r = box.querySelector('input[type=range]');
-    if (document.activeElement !== r || !r.matches(':active')) r.value = String(sp.v);
+    if (here().activeElement !== r || !r.matches(':active')) r.value = String(sp.v);
     r.disabled = !sp.on;
     box.querySelector('.vp-sp-name').textContent = sp.mode === 'stretch' ? 'Stretch' : 'Speed';
     box.querySelector('em').textContent = pctText();
@@ -723,6 +726,8 @@
     if (!cur || cur.ab[1] == null || !window.Trimmer) return;
     video.pause();
     const range = cur.ab.slice();
+    if (pipWin) dock(false);
+    if (api.vpMini) api.vpMini({ focus: true }).catch(() => {});
     if (window.NabbitMode) window.NabbitMode.set('toolbox');
     window.Trimmer.open(cur.file, range);
   }
@@ -732,7 +737,7 @@
   // filling it.
   const isFull = () => stage.classList.contains('vp-full');
   function full(on = !isFull()) {
-    if (pipWin) { pipWin.close(); if (!on) return; }
+    if (pipWin) { dock(true); if (!on) return; }
     stage.classList.toggle('vp-full', on);
     document.body.classList.toggle('vp-fullscreen', on);
     ico($('vp-full'), on ? 'unfull' : 'full');
@@ -812,7 +817,7 @@
     if (view === 'sfx') return [
       { label: 'Off', on: !sfxOn, fn: () => { setSfx(false); openSettings('sfx'); } },
       { label: 'On: the music player\'s effects', on: sfxOn, fn: () => { setSfx(true); openSettings('sfx'); } },
-      { label: 'Change the effects…', off: !sfxOn, fn: () => { const g = gear; closeSettings(); window.PlayerFx.openPanel(g); } },
+      ...(pipWin ? [] : [{ label: 'Change the effects…', off: !sfxOn, fn: () => { const g = gear; closeSettings(); window.PlayerFx.openPanel(g); } }]),
     ];
     if (view === 'about') {
       const y = cur.yt;
@@ -930,7 +935,7 @@
     else if (view === 'main') for (const t of [metaText, modeText]) if (t) m.append(h('div', 'vp-set-foot', t));
     for (const b of menuBtns()) { const on = b.dataset.menu === setPath[0]; b.classList.toggle('on', on); b.setAttribute('aria-expanded', String(on)); }
     idleShow();
-    if (fresh) setTimeout(() => addEventListener('pointerdown', outside, true));
+    if (fresh) { const w = here().defaultView; setTimeout(() => w.addEventListener('pointerdown', outside, true)); }
     (m.querySelector('.vp-set-row.on:not(:disabled)') || m.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
   }
   function closeSettings() {
@@ -940,11 +945,11 @@
     setPath = [];
     for (const b of menuBtns()) { b.classList.remove('on'); b.setAttribute('aria-expanded', 'false'); }
     if (!video.paused) idleArm();
-    removeEventListener('pointerdown', outside, true);
+    for (const w of [window, pipWin]) if (w) w.removeEventListener('pointerdown', outside, true);
   }
   function outside(e) { const m = stage.querySelector('.vp-set'); if (m && !m.contains(e.target) && !(e.target.closest && e.target.closest('.vp-b[data-menu], .dd-pop'))) { closeSettings(); menuShut = performance.now(); } }
   // (what it shows changed while it's open: painted again, the same view)
-  function repaintSettings() { if (setView) { const f = document.activeElement && stage.querySelector('.vp-set') && stage.querySelector('.vp-set').contains(document.activeElement) ? [...stage.querySelectorAll('.vp-set button')].indexOf(document.activeElement) : -1; openSettings(setView); if (f >= 0) stage.querySelectorAll('.vp-set button')[f]?.focus({ preventScroll: true }); } }
+  function repaintSettings() { if (setView) { const f = here().activeElement && stage.querySelector('.vp-set') && stage.querySelector('.vp-set').contains(here().activeElement) ? [...stage.querySelectorAll('.vp-set button')].indexOf(here().activeElement) : -1; openSettings(setView); if (f >= 0) stage.querySelectorAll('.vp-set button')[f]?.focus({ preventScroll: true }); } }
   for (const b of menuBtns()) b.onclick = () => { const same = setPath[0] === b.dataset.menu; closeSettings(); if (!same) openSettings(b.dataset.menu); };
   // In the panel: ↑ ↓ to move, → or Enter into a list, ← back, Esc closes.
   stage.addEventListener('keydown', (e) => {
@@ -954,10 +959,10 @@
     // [ ] and Backspace: the speed, here too (the slider moves with them)
     if (e.key === '[' || e.key === ']') { e.preventDefault(); e.stopPropagation(); stepSpeed(e.key === ']' ? 1 : -1); return; }
     if (e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); resetSpeed(); return; }
-    const bs = [...m.querySelectorAll('button:not(:disabled), input:not(:disabled)')], i = bs.indexOf(document.activeElement);
+    const bs = [...m.querySelectorAll('button:not(:disabled), input:not(:disabled)')], i = bs.indexOf(here().activeElement);
     if (e.target.matches('input[type=range]') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) { e.stopPropagation(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1)) % bs.length].focus(); }
-    else if (e.key === 'ArrowRight' && document.activeElement.querySelector('.vp-set-c')) { e.preventDefault(); document.activeElement.click(); }
+    else if (e.key === 'ArrowRight' && here().activeElement.querySelector('.vp-set-c')) { e.preventDefault(); here().activeElement.click(); }
     else if (e.key === 'ArrowLeft' && setBack()) { e.preventDefault(); openSettings(setBack()); }
     else if (e.key === 'Escape') { e.preventDefault(); if (setBack()) openSettings(setBack()); else { const b = menuBtns().find((x) => x.dataset.menu === setPath[0]) || gear; closeSettings(); b.focus(); } }
     else if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Tab') return;
@@ -968,7 +973,7 @@
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     if (e.target.matches('select, .dd *')) return;
     e.preventDefault(); e.stopPropagation();
-    const rs = [...$('vp-eps').querySelectorAll('.vp-ep-row')], i = rs.indexOf(document.activeElement), to = rs[Math.max(0, Math.min(rs.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
+    const rs = [...$('vp-eps').querySelectorAll('.vp-ep-row')], i = rs.indexOf(here().activeElement), to = rs[Math.max(0, Math.min(rs.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
     if (to) { to.focus({ preventScroll: true }); to.scrollIntoView({ block: 'nearest' }); }
   });
 
@@ -978,7 +983,7 @@
   const idleShow = () => { idleSet(false); clearTimeout(idleT); };
   const idleArm = () => { idleShow(); idleT = setTimeout(() => { if (!video.paused && !stage.querySelector('.vp-menu') && !epsOn && !stage.matches(':focus-within .vp-ctrl *') && !stage.querySelector('.vp-ctrl:hover, .vp-top:hover .vp-back:hover')) idleSet(true); }, 2500); };
   stage.addEventListener('pointermove', () => { if (!video.paused) idleArm(); else idleShow(); });
-  stage.addEventListener('pointerleave', () => { if (!video.paused && !setView && !epsOn) idleArm(); });
+  stage.addEventListener('pointerleave', () => { if (video.paused || setView || epsOn) return; if (pipWin) { clearTimeout(idleT); idleT = setTimeout(() => { if (!video.paused && !setView) idleSet(true); }, 500); } else idleArm(); });
   // The window's own buttons sit over the picture: light, and faded with the controls (main.js).
   let overWas = '';
   function overVideo() {
@@ -995,7 +1000,7 @@
   // (a video that isn't an episode: the others in its folder, by name)
   const epsFolder = () => (cur && !cur.follow && shows ? shows.rest.filter((f) => dirOf(f.file) === dirOf(cur.file)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : []);
   function toggleEps(on = !epsOn) {
-    if (on && $('vp-b-eps').classList.contains('hidden')) return;
+    if (on && (pipWin || $('vp-b-eps').classList.contains('hidden'))) return;
     const was = epsOn;
     epsOn = on;
     if (on) closeSettings();
@@ -1222,7 +1227,7 @@
     } else idleArm();
     placeGlow();
   }
-  $('vp-home-btn').onclick = () => { if (pipWin) pipWin.close(); goHome(true); };
+  $('vp-home-btn').onclick = () => goHome(true);
   // A 16:9 picture, asked for once it's about to scroll into sight.
   const picIO = new IntersectionObserver((ents) => {
     for (const en of ents) {
@@ -1767,7 +1772,7 @@
   }
 
   // ---------- Home: what to carry on with, big; then what you're in the middle of, your shows, what's new ----------
-  const resumeCur = () => { if (pipWin) { pipWin.close(); return; } if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {}); goHome(false); if (!cur.follow) video.play().catch(() => {}); };
+  const resumeCur = () => { if (pipWin) { dock(true); return; } if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {}); goHome(false); if (!cur.follow) video.play().catch(() => {}); };
   function hero(p) {
     const el = h('div', 'vh-hero'), bg = h('div', 'vh-hero-bg');
     const shown = (u) => { const url = u && (typeof u === 'string' ? u : u.url); if (url) bg.style.backgroundImage = `url("${url}")`; };
@@ -2241,7 +2246,8 @@
     const ox = (r.width - video.videoWidth * q.k0) / 2, oy = (r.height - video.videoHeight * q.k0) / 2, px = (n) => `${Math.max(0, n)}px`;
     const cut = (x, y) => `inset(${px(y + q.e.t * q.k0)} ${px(x + q.e.r * q.k0)} ${px(y + q.e.b * q.k0)} ${px(x + q.e.l * q.k0)})`;
     const tf = `translate(${q.dx}px, ${q.dy}px) scale(${q.scale})`;
-    video.style.clipPath = cut(ox, oy); video.style.transform = tf;
+    // (in the mini player the picture is drawn without its edges: drawMini)
+    video.style.clipPath = pipWin ? '' : cut(ox, oy); video.style.transform = pipWin ? '' : tf;
     c.style.clipPath = cut(0, 0); c.style.transform = tf;
   }
   const eyeC = document.createElement('canvas'), EYE = 48, LONG = 90;
@@ -2264,7 +2270,7 @@
     return k;
   }
   function lookAtEdges() {
-    if (!trimOn || homeOn || !cur || cur.follow || !cur.info.video || video.readyState < 2 || video.videoWidth < 320 || document.hidden) return;
+    if (!trimOn || (homeOn && !pipWin) || !cur || cur.follow || !cur.info.video || video.readyState < 2 || video.videoWidth < 320 || document.hidden) return;
     const c = cur, e = edgesOf.get(c.file) || { n: 0, seen: { l: 0, r: 0, t: 0, b: 0 }, raw: { l: EYE, r: EYE, t: EYE, b: EYE } };
     if (e.off) return;
     try {
@@ -2277,7 +2283,7 @@
       e[k] = e.seen[k] >= 3 && e.raw[k] >= 1 && e.raw[k] <= most ? e.raw[k] + 1 : 0;
     }
     edgesOf.set(c.file, e);
-    placeTrim(); placeGlow();
+    placeTrim(); placeGlow(); miniShape();
   }
   // (often at first, then now and then: a brighter scene can show an edge is thinner)
   let eyeAt = 0;
@@ -2521,51 +2527,137 @@
   }
   $('vp-skip').onclick = (e) => { e.stopPropagation(); const to = Number($('vp-skip').dataset.to); $('vp-skip').classList.add('hidden'); if (to) seekTo(to); };
 
-  // ---------- Mini player: the player in a small window of its own, on top of everything ----------
-  // The whole player (picture, subtitles, controls) moves into it, and back when it's closed; it keeps
-  // playing while you use the rest of Nabbit. Where that isn't there: the picture alone (picture-in-picture).
-  async function miniPlayer() {
+  // ---------- Mini player: a small window of its own, on top of everything ----------
+  // The player's controls, subtitles, Skip intro and Up next move into it (a pop-out: src/popout.js,
+  // main.js). The video itself stays in this page, out of sight, and each of its frames is drawn there:
+  // it goes on playing without a gap both ways, its sound (and sound effects) as it was. ⤢ (or I) brings
+  // it back; ✕ closes it and pauses. Where a window can't be opened: Chromium's own, the picture alone.
+  let miniC = null, miniG = null, miniX = null, miniG2 = null, miniDirty = false, miniAt = -1, miniR = 0, miniTop = null;
+  function miniPlayer() {
     if (!cur || cur.follow || !cur.info.video) { osd('The mini player is for videos'); return; }
-    if (pipWin) { pipWin.close(); return; }
+    if (pipWin) { dock(true); return; }
     if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }
     if (isFull()) full(false);
     closeSettings();
-    if (window.documentPictureInPicture) {
-      try {
-        const w = await window.documentPictureInPicture.requestWindow({ width: 512, height: 288 });
-        for (const ss of document.styleSheets) {
-          try { const st = w.document.createElement('style'); st.textContent = [...ss.cssRules].map((r) => r.cssText).join('\n'); w.document.head.append(st); } catch {
-            if (ss.href) { const l = w.document.createElement('link'); l.rel = 'stylesheet'; l.href = ss.href; w.document.head.append(l); }
-          }
-        }
-        for (const a of document.documentElement.attributes) w.document.documentElement.setAttribute(a.name, a.value);
-        w.document.body.className = `${document.body.className} vp-in-pip`;
-        w.document.title = document.title;
-        const home = stage.parentNode, note = h('div', 'vp-pip-note');
-        const back = h('button', 'ghost', 'Bring it back here');
-        back.type = 'button';
-        back.onclick = () => w.close();
-        note.append(back);
-        home.insertBefore(note, stage);
-        pipWin = w;
-        w.document.body.append(stage);
-        goHome(true); // (the rest of Nabbit's window: the pages, while it plays in its own)
-        w.document.addEventListener('keydown', onKey);
-        w.addEventListener('pagehide', () => {
-          home.insertBefore(stage, note);
-          note.remove();
-          pipWin = null;
-          if (document.body.classList.contains('mode-video') && homeOn && !video.paused) goHome(false); else again();
-          $('vp-pip').classList.remove('on');
-          if (!document.body.classList.contains('mode-video') && !video.paused) video.pause();
-        }, { once: true });
-        $('vp-pip').classList.add('on');
-        stage.focus({ preventScroll: true });
-        return;
-      } catch { /* the picture alone, then */ }
-    }
-    try { await video.requestPictureInPicture(); } catch { osd('The mini player isn\'t available here'); }
+    toggleEps(false);
+    const w = window.NabbitPop ? window.NabbitPop.open('video', { title: 'Nabbit', width: 480, height: 270, onClose: () => dock(false, true) }) : null;
+    if (!w) { video.requestPictureInPicture().catch(() => osd('The mini player isn\'t available here')); return; }
+    const d = w.document;
+    pipWin = w;
+    d.body.classList.add('vp-in-pip');
+    // (the video out of sight, but still being shown: a hidden one would stop giving frames)
+    video.classList.add('vp-away');
+    video.style.clipPath = ''; video.style.transform = '';
+    document.body.append(video);
+    miniG = h('canvas', 'vp-mini-glow'); miniC = h('canvas', 'vp-mini-pic');
+    miniG.width = 64; miniG.height = 36;
+    miniX = miniC.getContext('2d', { alpha: true }); miniG2 = miniG.getContext('2d');
+    miniC.onclick = () => { if (performance.now() - menuShut > 400) playPause(); };
+    miniTop = h('div', 'vp-mini-top');
+    const btn = (icon, label, fn) => { const b = h('button', 'vp-b'); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.onclick = fn; return ico(b, icon); };
+    miniTop.append(h('span', 'vp-mini-t'), btn('dock', 'Back to Nabbit (I)', () => dock(true)), btn('close', 'Close', () => dock(false)));
+    stage.prepend(miniG, miniC);
+    stage.append(miniTop);
+    d.body.append(stage);
+    goHome(true); // (the rest of Nabbit's window: the pages, while it plays in its own)
+    d.addEventListener('keydown', (e) => { onKey(e); if (!e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation(); });
+    d.addEventListener('dragover', (e) => e.preventDefault());
+    d.addEventListener('drop', (e) => { e.preventDefault(); const p = [...(e.dataTransfer.files || [])].map((f) => api.pathForFile(f)).find(Boolean); if (p) load(p); });
+    w.addEventListener('resize', miniFit);
+    miniR = 0; trimWas = '-';
+    miniName(); miniShape(); miniFit();
+    setTimeout(miniFit, 300); // (its styles are in by then)
+    const step = () => { if (pipWin !== w) return; drawMini(); w.requestAnimationFrame(step); };
+    w.requestAnimationFrame(step);
+    $('vp-pip').classList.add('on');
+    $('vp-pip').title = 'Back to Nabbit (I)';
+    stage.focus({ preventScroll: true });
+    if (!video.paused) idleArm();
   }
+  // Back into this page: back (shown here, playing on), or closed (paused).
+  function dock(back, gone) {
+    const w = pipWin;
+    if (!w) return;
+    closeSettings();
+    const playing = !video.paused;
+    pipWin = null;
+    for (const x of [miniC, miniG, miniTop]) if (x) x.remove();
+    miniC = miniG = miniTop = null;
+    video.classList.remove('vp-away');
+    // (the player into this page first, then the video into it: through the other window it would load again)
+    $('vp').insertBefore(stage, $('vp-glow').nextSibling);
+    stage.prepend(video);
+    $('vp-pip').classList.remove('on');
+    $('vp-pip').title = 'Mini player (I)';
+    stage.classList.remove('tiny');
+    trimWas = '-';
+    if (!gone) window.NabbitPop.close('video', true);
+    if (back) {
+      if (window.NabbitMode && window.NabbitMode.get() !== 'video') window.NabbitMode.set('video');
+      goHome(false);
+      if (playing) video.play().catch(() => {});
+      if (api.vpMini) api.vpMini({ focus: true }).catch(() => {});
+      stage.focus({ preventScroll: true });
+    } else { video.pause(); again(); }
+    fit(); placeTrim(); placeFx(); placeGlow(); overVideo();
+  }
+  function miniFit() { if (!pipWin) return; fit(); stage.classList.toggle('tiny', stage.clientWidth < 400); placeTrim(); placeFx(); miniDirty = true; }
+  function miniName() {
+    if (!pipWin || !cur) return;
+    const e = epOf(cur.file);
+    miniTop.firstChild.textContent = `${$('vp-title').textContent}${e ? ` · ${epCode(e)}` : ''}`;
+    pipWin.document.title = miniTop.firstChild.textContent;
+  }
+  // The window in the picture's own shape (thin black edges left out).
+  function miniShape() {
+    if (!pipWin || !video.videoWidth) return;
+    const e = edge(), r = (video.videoWidth - e.l - e.r) / (video.videoHeight - e.t - e.b);
+    if (Math.abs(r - miniR) < 0.002) return;
+    miniR = r;
+    if (api.vpMini) api.vpMini({ ratio: r }).catch(() => {});
+  }
+  // The frame showing now, when it's a new one (or the window changed).
+  function drawMini() {
+    if (!miniC || video.readyState < 2 || !video.videoWidth) return;
+    const f = Math.floor(video.currentTime * Math.max(10, (cur && cur.info.video && cur.info.video.fps) || 30) + 0.01);
+    if (f === miniAt && !miniDirty) return;
+    miniAt = f; miniDirty = false;
+    const w = stage.clientWidth, hh = stage.clientHeight, k = pipWin.devicePixelRatio || 1, q = picRect(w, hh), W = Math.round(w * k), H = Math.round(hh * k);
+    if (!q || !W || !H) return;
+    if (miniC.width !== W || miniC.height !== H) { miniC.width = W; miniC.height = H; }
+    miniX.imageSmoothingQuality = 'medium';
+    const src = [q.e.l, q.e.t, video.videoWidth - q.e.l - q.e.r, video.videoHeight - q.e.t - q.e.b];
+    miniX.clearRect(0, 0, W, H);
+    try { miniX.drawImage(video, ...src, q.x * k, q.y * k, q.w * k, q.h * k); } catch { return; }
+    // (the glow, where the picture doesn't fill the window)
+    const bars = glowOn && (q.x > 3 || q.y > 3);
+    miniG.classList.toggle('on', bars);
+    if (bars) { Object.assign(miniG.style, { left: `${q.x}px`, top: `${q.y}px`, width: `${q.w}px`, height: `${q.h}px` }); miniG2.drawImage(video, ...src, 0, 0, miniG.width, miniG.height); }
+  }
+  for (const ev of ['seeked', 'loadeddata', 'pause', 'playing']) video.addEventListener(ev, () => { miniDirty = true; });
+  video.addEventListener('loadedmetadata', () => { miniName(); miniShape(); miniFit(); });
+
+  // ---------- The keyboard's media keys (and Windows' media panel): a video's, once one has played ----------
+  // Until music plays again, or you've left the Video section with it paused and no mini player.
+  let hasKeys = false;
+  const keysMine = () => hasKeys && !!cur && !cur.follow && (mini() || document.body.classList.contains('mode-video'));
+  function mediaKey(k, x) {
+    if (!keysMine()) return false;
+    if (k === 'next' || k === 'prev') playNear(k);
+    else if (k === 'stop') video.pause();
+    else if (k === 'seek') { if (Number.isFinite(x)) seekTo(x); }
+    else playPause();
+    return true;
+  }
+  function mediaSay() {
+    if (!keysMine() || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: $('vp-sub').textContent || $('vp-title').textContent, artist: $('vp-sub').textContent ? $('vp-title').textContent : 'Nabbit', album: '' });
+      navigator.mediaSession.playbackState = video.paused ? 'paused' : 'playing';
+    } catch { /* not shown there */ }
+  }
+  video.addEventListener('play', () => { if (cur && !cur.follow) { hasKeys = true; setTimeout(mediaSay, 150); } });
+  video.addEventListener('pause', () => setTimeout(mediaSay, 50));
   $('vp-pip').onclick = () => miniPlayer();
   video.addEventListener('enterpictureinpicture', () => { $('vp-pip').classList.add('on'); goHome(true); });
   video.addEventListener('leavepictureinpicture', () => { $('vp-pip').classList.remove('on'); if (!document.body.classList.contains('mode-video')) { if (!video.paused) video.pause(); } else if (homeOn && !video.paused) goHome(false); else again(); });
@@ -2664,6 +2756,7 @@
     teardown(true);
     stopFollow();
     closeSettings();
+    if (pipWin) dock(false);
     stage.classList.add('has');
     $('vp-empty').classList.add('hidden');
     goHome(false);
@@ -2720,7 +2813,7 @@
 
   // A video opened anywhere in Nabbit (Recent downloads, the conversion window's Open: main.js) plays here.
   if (api.onVideoOpen) api.onVideoOpen((p) => { if (window.NabbitMode) window.NabbitMode.set('video'); load(p); });
-  window.VideoPlayer = { follow, adopt, open: (file) => { if (window.NabbitMode) window.NabbitMode.set('video'); load(file); }, get current() { return cur ? { file: cur.file, t: abs(), d: dur(), mode: cur.mode } : null; },
+  window.VideoPlayer = { follow, adopt, mediaKey, get hasKeys() { return keysMine(); }, musicPlays: () => { const was = hasKeys; hasKeys = false; return was; }, open: (file) => { if (window.NabbitMode) window.NabbitMode.set('video'); load(file); }, get current() { return cur ? { file: cur.file, t: abs(), d: dur(), mode: cur.mode } : null; },
     // (for plug-ins: src/plugin-host.js)
     get playing() { return !!cur && !video.paused && !video.ended; }, toggle: () => playPause(), pause: () => { if (cur && !video.paused) playPause(); }, seek: (t) => { if (cur) seekTo(Math.max(0, Math.min(Number(t) || 0, dur() || 0))); } };
 })();
