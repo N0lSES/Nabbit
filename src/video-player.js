@@ -560,10 +560,10 @@
   $('vp-volume').oninput = (e) => { vol = Number(e.target.value); muted = vol === 0; paintVol(); };
   $('vp-mute').onclick = () => { muted = !muted; paintVol(); osd(muted ? 'Muted' : `Volume ${Math.round(vol * 100)}%`); };
   paintVol();
-  // Scroll anywhere on the player: the volume, 5% a notch (not in the settings panel: it scrolls, and its
+  // Scroll anywhere on the player: the volume, 5% a notch (not in a menu or the episodes: they scroll, and the
   // speed slider has its own).
   stage.addEventListener('wheel', (e) => {
-    if (!cur || (e.target.closest && e.target.closest('.vp-set, .vp-keys'))) return;
+    if (!cur || (e.target.closest && e.target.closest('.vp-set, .vp-keys, .vp-eps'))) return;
     e.preventDefault();
     const d = e.deltaY || e.deltaX;
     if (!d) return;
