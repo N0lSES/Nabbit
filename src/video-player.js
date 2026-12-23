@@ -845,6 +845,7 @@
       { head: 'Picture' },
       { label: 'Colour and effects', value: picPlain() && !fxEffects.list.some((e) => e.on) ? 'As it is' : [picPlain() ? '' : 'adjusted', ...fxEffects.list.filter((e) => e.on).map((e) => e.name)].filter(Boolean).join(', '), to: 'picture' },
       { label: 'Fit', value: fillOn ? 'Fill the screen (edges cut)' : 'Whole picture', key: 'Z', fn: () => { toggleFill(); } },
+      { label: 'Trim thin black edges', value: trimOn ? 'On' : 'Off', fn: () => { trimOn = !trimOn; try { localStorage.setItem('vp.trim', trimOn ? '1' : '0'); } catch { /* not kept */ } placeTrim(); placeGlow(); repaintSettings(); } },
       { label: 'Ambient glow', value: glowOn ? 'On' : 'Off', fn: () => { glowOn = !glowOn; try { localStorage.setItem('vp.glow', glowOn ? '1' : '0'); } catch { /* not kept */ } repaintSettings(); } },
     );
     rows.push(
@@ -2207,15 +2208,87 @@
   function placeGlow() {
     const r = stage.getBoundingClientRect(), pr = $('vp').getBoundingClientRect();
     if (!r.width) return;
-    // (over the picture itself, inside the stage's black bars)
-    let w = r.width, hh = r.height;
-    const vw = video.videoWidth, vh = video.videoHeight;
-    if (vw && vh && !stage.classList.contains('vp-fill-crop')) { const k = Math.min(r.width / vw, r.height / vh); w = vw * k; hh = vh * k; }
-    glow.style.left = `${r.left - pr.left + (r.width - w) / 2}px`;
-    glow.style.top = `${r.top - pr.top + (r.height - hh) / 2}px`;
-    glow.style.width = `${w}px`;
-    glow.style.height = `${hh}px`;
+    // (over the picture itself, inside the stage's black bars, thin black edges in the file left out)
+    const q = picRect(r.width, r.height) || { x: 0, y: 0, w: r.width, h: r.height };
+    glow.style.left = `${r.left - pr.left + q.x}px`;
+    glow.style.top = `${r.top - pr.top + q.y}px`;
+    glow.style.width = `${q.w}px`;
+    glow.style.height = `${q.h}px`;
   }
+  // ---------- Thin black edges in the file itself (a few pixels at its sides): trimmed off ----------
+  // Looked for in the frames as it plays: an edge counts only as far as it's black in every bright frame,
+  // so a dark scene can't take any picture away, and anything wider than a sliver (real bars) is left.
+  let trimOn = true;
+  try { trimOn = localStorage.getItem('vp.trim') !== '0'; } catch { /* on */ }
+  const NOEDGE = { l: 0, r: 0, t: 0, b: 0 }, edgesOf = new Map(); // file → { l, r, t, b (pixels), n (frames looked at) }
+  const edge = () => { const e = trimOn && cur && !cur.follow ? edgesOf.get(cur.file) : null; return e && e.n >= 3 ? e : NOEDGE; };
+  // Where the picture (without those edges) goes in a stage w × h, and how the video gets there.
+  function picRect(w, hh) {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh || !w || !hh) return null;
+    const e = edge(), pick = stage.classList.contains('vp-fill-crop') ? Math.max : Math.min;
+    const pw = vw - e.l - e.r, ph = vh - e.t - e.b, k0 = pick(w / vw, hh / vh), k = pick(w / pw, hh / ph);
+    return { x: (w - pw * k) / 2, y: (hh - ph * k) / 2, w: pw * k, h: ph * k, e, k0, scale: k / k0, dx: ((e.r - e.l) / 2) * k, dy: ((e.b - e.t) / 2) * k };
+  }
+  let trimWas = '';
+  function placeTrim() {
+    const r = stage.getBoundingClientRect(), q = picRect(r.width, r.height), c = $('vp-fx');
+    const any = q && (q.e.l || q.e.r || q.e.t || q.e.b);
+    const sig = any ? [r.width, r.height, q.k0, q.e.l, q.e.r, q.e.t, q.e.b].join() : '';
+    if (sig === trimWas) return;
+    trimWas = sig;
+    if (!any) { for (const x of [video, c]) { x.style.clipPath = ''; x.style.transform = ''; } return; }
+    const ox = (r.width - video.videoWidth * q.k0) / 2, oy = (r.height - video.videoHeight * q.k0) / 2, px = (n) => `${Math.max(0, n)}px`;
+    const cut = (x, y) => `inset(${px(y + q.e.t * q.k0)} ${px(x + q.e.r * q.k0)} ${px(y + q.e.b * q.k0)} ${px(x + q.e.l * q.k0)})`;
+    const tf = `translate(${q.dx}px, ${q.dy}px) scale(${q.scale})`;
+    video.style.clipPath = cut(ox, oy); video.style.transform = tf;
+    c.style.clipPath = cut(0, 0); c.style.transform = tf;
+  }
+  const eyeC = document.createElement('canvas'), EYE = 48, LONG = 90;
+  const eye = eyeC.getContext('2d', { willReadFrequently: true });
+  // How many black lines there are along one side of this frame (null: too dark there to say).
+  function blackLines(side) {
+    const vw = video.videoWidth, vh = video.videoHeight, across = side === 'l' || side === 'r', n = EYE;
+    eyeC.width = across ? n : LONG; eyeC.height = across ? LONG : n;
+    if (across) eye.drawImage(video, side === 'l' ? 0 : vw - n, 0, n, vh, 0, 0, n, LONG); else eye.drawImage(video, 0, side === 't' ? 0 : vh - n, vw, n, 0, 0, LONG, n);
+    const d = eye.getImageData(0, 0, eyeC.width, eyeC.height).data, line = [];
+    for (let i = 0; i < n; i++) {
+      let most = 0, sum = 0;
+      for (let j = 0; j < LONG; j++) { const p = (across ? j * n + i : i * LONG + j) * 4, y = 0.2126 * d[p] + 0.7152 * d[p + 1] + 0.0722 * d[p + 2]; sum += y; if (y > most) most = y; }
+      line.push({ most, avg: sum / LONG });
+    }
+    if (side === 'r' || side === 'b') line.reverse();
+    let k = 0;
+    while (k < n && line[k].most < 26) k++;
+    if (k === n || Math.max(...line.slice(k, k + 6).map((x) => x.avg)) < 50) return null;
+    return k;
+  }
+  function lookAtEdges() {
+    if (!trimOn || homeOn || !cur || cur.follow || !cur.info.video || video.readyState < 2 || video.videoWidth < 320 || document.hidden) return;
+    const c = cur, e = edgesOf.get(c.file) || { n: 0, seen: { l: 0, r: 0, t: 0, b: 0 }, raw: { l: EYE, r: EYE, t: EYE, b: EYE } };
+    if (e.off) return;
+    try {
+      for (const k of ['l', 'r', 't', 'b']) { const v = blackLines(k); if (v != null) { e.seen[k]++; e.raw[k] = Math.min(e.raw[k], v); } }
+    } catch { e.off = true; edgesOf.set(c.file, e); return; }
+    e.n++;
+    for (const k of ['l', 'r', 't', 'b']) {
+      // (one line more: the picture's own edge is blended with the black)
+      const most = Math.min(EYE - 8, (k === 'l' || k === 'r' ? video.videoWidth : video.videoHeight) * 0.02);
+      e[k] = e.seen[k] >= 3 && e.raw[k] >= 1 && e.raw[k] <= most ? e.raw[k] + 1 : 0;
+    }
+    edgesOf.set(c.file, e);
+    placeTrim(); placeGlow();
+  }
+  // (often at first, then now and then: a brighter scene can show an edge is thinner)
+  let eyeAt = 0;
+  setInterval(() => {
+    const e = cur && edgesOf.get(cur.file), now = performance.now();
+    if (video.paused || now - eyeAt < (e && e.n > 8 ? 3000 : 250)) return;
+    eyeAt = now;
+    lookAtEdges();
+  }, 250);
+  new ResizeObserver(placeTrim).observe(stage);
+  video.addEventListener('loadedmetadata', placeTrim);
   new ResizeObserver(placeGlow).observe(stage);
   video.addEventListener('loadedmetadata', placeGlow);
   const glowCan = () => !!(glowOn && !homeOn && cur && cur.info.video && !pipWin && !isFull() && !document.hidden && document.body.classList.contains('mode-video') && video.readyState >= 2);
@@ -2225,7 +2298,8 @@
     stage.classList.toggle('vp-glowing', can);
     if (!can) { glow.classList.remove('on'); return; }
     glowAt = performance.now();
-    try { gctx.drawImage(video, 0, 0, glow.width, glow.height); glow.classList.add('on'); } catch { glow.classList.remove('on'); }
+    const e = edge();
+    try { gctx.drawImage(video, e.l, e.t, video.videoWidth - e.l - e.r, video.videoHeight - e.t - e.b, 0, 0, glow.width, glow.height); glow.classList.add('on'); } catch { glow.classList.remove('on'); }
   }
   // With each frame the video shows (30 a second at most; fewer with Reduce effects), so it keeps up
   // with the picture; the timer only notices it going on or off.
@@ -2370,6 +2444,7 @@
     fillOn = !fillOn;
     stage.classList.toggle('vp-fill-crop', fillOn);
     placeFx();
+    placeTrim(); placeGlow();
     osd(fillOn ? 'Filling the screen (edges cut)' : 'The whole picture');
     repaintSettings();
   }
