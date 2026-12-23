@@ -36,8 +36,8 @@
     {
       "id": "nabbshot",
       "name": "Nabbshot",
-      "tagline": "Take a shot of your screen, draw on it, and paste it",
-      "description": "Press Print Screen and the screen freezes: drag a box, or click a window. Draw on it with arrows, text, numbers, blur and more, then copy it, save it or pin it on top of everything. The preview in the corner drags straight into a chat. Everything stays on your computer.",
+      "tagline": "Take a shot of your screen or record it, draw on it, and paste it",
+      "description": "Press Print Screen and the screen freezes: drag a box, or click a window. Draw on it with arrows, text, numbers, blur and more, then copy it, save it or pin it on top of everything. Join long pages into one picture, record videos and GIFs and trim them, and keep it all in collections. Everything stays on your computer, except words you choose to translate, which is off until you turn it on.",
       "repo": "N0lSES/Nabbshot",
       "kind": "portable",
       "asset": "Nabbshot-win64.zip",
