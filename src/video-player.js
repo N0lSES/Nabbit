@@ -2218,12 +2218,20 @@
   }
   new ResizeObserver(placeGlow).observe(stage);
   video.addEventListener('loadedmetadata', placeGlow);
-  setInterval(() => {
-    const can = glowOn && !homeOn && cur && cur.info.video && !pipWin && !isFull() && !document.hidden && document.body.classList.contains('mode-video') && video.readyState >= 2;
-    stage.classList.toggle('vp-glowing', !!can);
+  const glowCan = () => !!(glowOn && !homeOn && cur && cur.info.video && !pipWin && !isFull() && !document.hidden && document.body.classList.contains('mode-video') && video.readyState >= 2);
+  let glowAt = 0;
+  function drawGlow() {
+    const can = glowCan();
+    stage.classList.toggle('vp-glowing', can);
     if (!can) { glow.classList.remove('on'); return; }
+    glowAt = performance.now();
     try { gctx.drawImage(video, 0, 0, glow.width, glow.height); glow.classList.add('on'); } catch { glow.classList.remove('on'); }
-  }, 160);
+  }
+  // With each frame the video shows (30 a second at most; fewer with Reduce effects), so it keeps up
+  // with the picture; the timer only notices it going on or off.
+  const glowGap = () => (window.NabbitLite && window.NabbitLite.reduceFx ? 150 : 28);
+  if (video.requestVideoFrameCallback) (function next() { video.requestVideoFrameCallback(() => { if (glowOn && !homeOn && performance.now() - glowAt >= glowGap()) drawGlow(); next(); }); })();
+  setInterval(() => { if (!glowCan() || !video.requestVideoFrameCallback || performance.now() - glowAt > 1000) drawGlow(); }, 160);
 
 
   // ---------- Picture: brightness, contrast, saturation, gamma, hue, warmth, sharpness; effects ----------
