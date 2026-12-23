@@ -34,6 +34,22 @@
       ]
     },
     {
+      "id": "nabbshot",
+      "name": "Nabbshot",
+      "tagline": "Take a shot of your screen, draw on it, and paste it",
+      "description": "Press Print Screen and the screen freezes: drag a box, or click a window. Draw on it with arrows, text, numbers, blur and more, then copy it, save it or pin it on top of everything. The preview in the corner drags straight into a chat. Everything stays on your computer.",
+      "repo": "N0lSES/Nabbshot",
+      "kind": "portable",
+      "asset": "Nabbshot-win64.zip",
+      "exe": "Nabbshot.exe",
+      "picture": "https://github.com/N0lSES/Nabbshot/releases/latest/download/Nabbshot.png",
+      "after": [
+        "Press Open. It asks whether to use Print Screen, then sits by the clock.",
+        "Press Print Screen, drag a box, and press Enter to copy it. Your shots are kept in Pictures\\Nabbit\\Nabbshots.",
+        "Before updating or removing it, right-click it by the clock and choose Quit."
+      ]
+    },
+    {
       "id": "poop-deck",
       "name": "Poop Deck",
       "tagline": "Turns your clips into YouTube Poops",
