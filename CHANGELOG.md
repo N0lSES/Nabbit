@@ -2,6 +2,20 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.11.0
+
+Send pictures and clips to friends, and a screenshot app to take them with.
+
+### 💬 Friends
+- **Pictures and videos in the chat:** 📎 sends one, up to 10 MB. It shows right there, with Open and 💾 to keep it. If their Nabbit is off, it goes when it's back on
+- **Only your friend can open it.** Each file is locked with a key made for it alone, so the Discord channel it goes through only sees scrambled data
+- Only real pictures and videos are taken, whatever the file is called. Settings → Discord bot turns it off
+- (They need this version too)
+
+### 📸 Nabbshot
+- **A new program in Toolbox → Apps:** screenshots you can draw on, screen recordings, long scrolling pages, and more
+- Its Send to a friend, Trim in Nabbit and Open in Nabbit hand the shot straight over
+
 ## 0.10.0
 
 The Video section is rebuilt, videos get a proper mini player, and there's a new guitar app on the Apps page.
