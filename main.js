@@ -110,6 +110,9 @@ if (!app.requestSingleInstanceLock()) {
 // Windows knows Nabbit by its own name (not "Electron"): the media overlay, the taskbar and
 // notifications show Nabbit, also when running from source. Same id as the installer's shortcut.
 if (process.platform === 'win32') app.setAppUserModelId('com.nabbit.app');
+// Video drawn with the rest of the window, not handed to Windows as a layer of its own (a hardware
+// overlay): on some computers that layer keeps an old size and shows the picture squeezed in its box.
+if (process.platform === 'win32') for (const s of ['disable_direct_composition_video_overlays', 'disable_direct_composition_sw_video_overlays']) app.commandLine.appendSwitch(s, '1');
 // Renamed from Clipsmith: carry the converter presets over from the old data folder, once.
 try {
   const dataDir = app.getPath('userData');
