@@ -18,17 +18,22 @@
     get() { return desc.get.call(this); },
     set(v) { desc.set.call(this, v); if (this.type === 'range') paint(this); },
   });
-  document.addEventListener('input', (e) => paint(e.target), true);
-  document.addEventListener('change', (e) => paint(e.target), true);
-  const all = () => document.querySelectorAll('input[type=range]').forEach(paint);
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', all); else all();
-  // Sliders added later (tool panels build theirs on the fly).
-  new MutationObserver((list) => {
-    for (const m of list) for (const n of m.addedNodes) {
-      if (n.nodeType !== 1) continue;
-      if (n.matches('input[type=range]')) paint(n);
-      n.querySelectorAll && n.querySelectorAll('input[type=range]').forEach(paint);
-    }
-  }).observe(document.documentElement, { childList: true, subtree: true });
+  // d: this page, or a pop-out's (src/popout.js): its sliders' events never come through here.
+  function watch(d) {
+    d.addEventListener('input', (e) => paint(e.target), true);
+    d.addEventListener('change', (e) => paint(e.target), true);
+    const all = () => d.querySelectorAll('input[type=range]').forEach(paint);
+    if (d.readyState === 'loading') d.addEventListener('DOMContentLoaded', all); else all();
+    // Sliders added later (tool panels build theirs on the fly).
+    new MutationObserver((list) => {
+      for (const m of list) for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.matches('input[type=range]')) paint(n);
+        n.querySelectorAll && n.querySelectorAll('input[type=range]').forEach(paint);
+      }
+    }).observe(d.documentElement, { childList: true, subtree: true });
+  }
+  watch(document);
+  window.NabbitRanges = { watch };
   window.paintRange = paint;
 })();

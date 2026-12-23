@@ -36,6 +36,7 @@
     w.addEventListener('pagehide', () => mo.disconnect());
     // Dropdowns made in it get the app's style (selects.js).
     if (window.NabbitSelects) window.NabbitSelects.watch(d);
+    if (window.NabbitRanges) window.NabbitRanges.watch(d); // (sliders: their filled part)
   }
 
   // Keys pressed in it reach this page's shortcuts (not while typing in a box there).
