@@ -57,9 +57,10 @@
   const abs = () => (cur ? (cur.follow ? cur.follow.heard() : video.currentTime || 0) : 0); // where you are in the file (or the song)
   const dur = () => (cur ? (cur.follow ? cur.follow.duration : cur.info.duration) || 0 : 0);
   // Speed, as the music player's slider: -50% to +300%, either Speed (like a record: faster is higher)
-  // or Stretch (faster or slower, the pitch kept); off: 100%. Kept between runs (its own: not the music's).
-  const sp = { on: false, v: 0, mode: 'stretch' };
-  try { const x = JSON.parse(localStorage.getItem('vp.speed') || 'null'); if (x) { sp.on = !!x.on; sp.v = Math.max(-50, Math.min(300, Number(x.v) || 0)); sp.mode = x.mode === 'speed' ? 'speed' : 'stretch'; } } catch { /* defaults */ }
+  // or Stretch (faster or slower, the pitch kept); or Pitch: higher or lower by semitones, the speed left
+  // as it is (it adds to either one). Off: 100%, the pitch as it is. Kept between runs (its own: not the music's).
+  const sp = { on: false, v: 0, mode: 'stretch', keep: true, semi: 0 }; // keep: the pitch kept when the speed changes (Stretch); mode: what the slider sets
+  try { const x = JSON.parse(localStorage.getItem('vp.speed') || 'null'); if (x) { sp.on = !!x.on; sp.v = Math.max(-50, Math.min(300, Number(x.v) || 0)); sp.mode = ['speed', 'pitch'].includes(x.mode) ? x.mode : 'stretch'; sp.keep = typeof x.keep === 'boolean' ? x.keep : x.mode !== 'speed'; sp.semi = Math.max(-12, Math.min(12, Number(x.semi) || 0)); } } catch { /* defaults */ }
   const rate = () => (sp.on ? Math.max(0.5, Math.min(4, 1 + sp.v / 100)) : 1);
   let vol = 1, muted = false;
   try { vol = Math.min(1, Math.max(0, Number(localStorage.getItem('vp.vol') ?? 1))); muted = localStorage.getItem('vp.muted') === '1'; } catch { /* defaults */ }
@@ -545,16 +546,35 @@
   }
   try { sfxOn = localStorage.getItem('vp.sfx') === '1'; } catch { /* off */ }
   const sfxCan = () => !!(window.PlayerFx && window.PlayerFx.video);
+  // The video's sound through Web Audio: for the effects, and for Pitch.
+  let sfxGetting = null;
+  function sfxGet() {
+    if (sfx) return Promise.resolve(sfx);
+    if (!sfxGetting) sfxGetting = window.PlayerFx.video(video).catch(() => null).then((x) => {
+      sfxGetting = null;
+      if (!x) return null;
+      sfx = x;
+      if (!sfxWatch) sfxWatch = sfx.onChange(sfxChanged);
+      // (a file read as it is from file:// can't be heard through it: read again from the server)
+      if (cur && !cur.follow && cur.mode === 'direct' && !cur.web) setSrc(abs(), !video.paused && !video.ended);
+      paintVol();
+      return sfx;
+    });
+    return sfxGetting;
+  }
+  const semi = () => (sp.on ? sp.semi : 0);
+  let pitchWas = 0;
+  async function applyPitch() {
+    if (semi() === pitchWas || !sfxCan()) return;
+    pitchWas = semi();
+    if (!sfx && !pitchWas) return;
+    const x = await sfxGet();
+    if (!x || !x.pitch(semi())) { pitchWas = 0; if (semi()) osd('The pitch couldn\'t be changed'); }
+  }
   async function setSfx(on) {
     sfxOn = !!on;
     try { localStorage.setItem('vp.sfx', sfxOn ? '1' : '0'); } catch { /* not kept */ }
-    if (sfxOn && !sfx) {
-      sfx = await window.PlayerFx.video(video).catch(() => null);
-      if (!sfx) { sfxOn = false; osd('The sound effects couldn\'t start'); repaintSettings(); return; }
-      // (a file read as it is from file:// can't be heard through them: read again from the server)
-      if (cur && !cur.follow && cur.mode === 'direct' && !cur.web) setSrc(abs(), !video.paused && !video.ended);
-    }
-    if (sfx && !sfxWatch) sfxWatch = sfx.onChange(sfxChanged);
+    if (sfxOn && !(await sfxGet())) { sfxOn = false; osd('The sound effects couldn\'t start'); repaintSettings(); return; }
     if (sfx) sfx.on(sfxOn);
     paintVol();
     repaintSettings();
@@ -562,6 +582,8 @@
   // (player-fx.js loads after this file: on as soon as it's there)
   const sfxStart = (n = 0) => { if (!sfxOn || sfx) return; if (sfxCan()) setSfx(true); else if (n < 100) setTimeout(() => sfxStart(n + 1), 100); };
   setTimeout(sfxStart, 0);
+  const pitchStart = (n = 0) => { if (!semi()) return; if (sfxCan()) applyPitch(); else if (n < 100) setTimeout(() => pitchStart(n + 1), 100); };
+  setTimeout(pitchStart, 0);
   $('vp-volume').oninput = (e) => { vol = Number(e.target.value); muted = vol === 0; paintVol(); };
   $('vp-mute').onclick = () => { muted = !muted; paintVol(); osd(muted ? 'Muted' : `Volume ${Math.round(vol * 100)}%`); };
   paintVol();
@@ -580,47 +602,75 @@
   }, { passive: false });
   // The speed onto the player (Stretch: the pitch kept), the slider and its % painted, kept.
   function applyRate() {
-    video.preservesPitch = sp.mode === 'stretch';
+    video.preservesPitch = sp.keep;
     video.playbackRate = rate(); video.defaultPlaybackRate = rate();
+    applyPitch();
     paintSpeed();
     paintSpeedB();
     if (setView === 'speed' && !stage.querySelector('.vp-speed :active, .vp-sp-in')) markSpeed();
     try { localStorage.setItem('vp.speed', JSON.stringify(sp)); } catch { /* fine */ }
   }
-  // (the speed on its button, when it isn't the normal one)
+  const semiText = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(Math.round(n * 10) / 10)}`;
+  const MODES = { speed: 'Speed', stretch: 'Stretch', pitch: 'Pitch' };
+  // What the slider says: 125%, or +2 semitones.
+  const spText = () => `${MODES[sp.mode]} ${sp.mode === 'pitch' ? semiText(semi()) : pctText()}`;
+  // (the speed and the pitch on its button, when they aren't the normal ones)
   function paintSpeedB() {
-    const b = $('vp-b-speed'), t = Math.round(rate() * 100) === 100 ? '' : `${Math.round(rate() * 100) / 100}×`;
+    const b = $('vp-b-speed'), t = [Math.round(rate() * 100) === 100 ? '' : `${Math.round(rate() * 100) / 100}×`, semi() ? `♪${semiText(semi())}` : ''].filter(Boolean).join(' ');
     let e = b.querySelector('em');
     if (!t) { if (e) e.remove(); return; }
     if (!e) { e = h('em'); b.append(e); }
     e.textContent = t;
   }
+  const PITCHES = [[12, 'An octave higher'], [5, '5 semitones higher'], [2, '2 semitones higher'], [0, 'As it is'], [-2, '2 semitones lower'], [-5, '5 semitones lower'], [-12, 'An octave lower']];
   const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
-  function markSpeed() { stage.querySelectorAll('.vp-set [data-x]').forEach((b) => { const on = Math.abs(Number(b.dataset.x) - rate()) < 0.005; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }); }
+  function markSpeed() { stage.querySelectorAll('.vp-set [data-x]').forEach((b) => { const on = Math.abs(Number(b.dataset.x) - rate()) < 0.005; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
+    stage.querySelectorAll('.vp-set [data-p]').forEach((b) => { const on = Math.abs(Number(b.dataset.p) - semi()) < 0.05; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }); }
   const pctText = () => `${Math.round((sp.on ? 100 + sp.v : 100) * 10) / 10}%`;
   function setSpeedPct(v, quiet) {
     sp.v = Math.max(-50, Math.min(300, Math.round(v * 10) / 10));
     sp.on = sp.v !== 0 || sp.on;
     applyRate();
-    if (!quiet) osd(`${sp.mode === 'stretch' ? 'Stretch' : 'Speed'} ${pctText()}`);
+    if (!quiet) osd(`${sp.keep ? 'Stretch' : 'Speed'} ${pctText()}`);
   }
-  // [ ] : 5% slower / faster (the slider follows); Backspace: 100%.
-  const stepSpeed = (d) => { if (cur && cur.follow) { osd('Speed: set it in the music player'); return; } if (!sp.on) { sp.on = true; sp.v = 0; } setSpeedPct(Math.round((sp.v + d * 5) / 5) * 5); };
-  const resetSpeed = () => { if (cur && cur.follow) return; sp.v = 0; applyRate(); osd(`${sp.mode === 'stretch' ? 'Stretch' : 'Speed'} 100%`); };
-  function switchSpeedMode() { sp.mode = sp.mode === 'stretch' ? 'speed' : 'stretch'; applyRate(); osd(sp.mode === 'stretch' ? 'Stretch: the pitch kept' : 'Speed: like a record (faster is higher)'); }
+  function setSemi(n, quiet) {
+    sp.on = true;
+    sp.semi = Math.max(-12, Math.min(12, Math.round(n * 10) / 10));
+    applyRate();
+    if (!quiet) osd(spText());
+  }
+  // [ ] : 5% slower / faster, or a semitone down / up when the slider is Pitch; Backspace: all as normal.
+  const spWake = () => { if (!sp.on) { sp.on = true; sp.v = 0; sp.semi = 0; } };
+  const stepSpeed = (d) => { if (cur && cur.follow) { osd('Speed: set it in the music player'); return; } spWake(); if (sp.mode === 'pitch') setSemi(Math.round(sp.semi) + d); else setSpeedPct(Math.round((sp.v + d * 5) / 5) * 5); };
+  const resetSpeed = () => { if (cur && cur.follow) return; sp.v = 0; sp.semi = 0; applyRate(); osd('Normal speed and pitch'); };
+  // What the slider sets. (Speed and Stretch are the same speed, heard differently; Pitch is on its own.)
+  function setSpeedMode(m) {
+    spWake();
+    sp.mode = m;
+    if (m !== 'pitch') sp.keep = m === 'stretch';
+    applyRate();
+    osd(m === 'stretch' ? 'Stretch: the pitch kept' : m === 'speed' ? 'Speed: like a record (faster is higher)' : 'Pitch: the speed kept');
+    if (setView === 'speed') openSettings('speed');
+  }
+  const nextMode = () => setSpeedMode({ speed: 'stretch', stretch: 'pitch', pitch: 'speed' }[sp.mode]);
   // The slider in the settings panel, painted from sp (it's built there: speedUi).
   function paintSpeed() {
     const box = stage.querySelector('.vp-speed');
     if (!box) return;
     box.querySelector('input[type=checkbox]').checked = sp.on;
-    const r = box.querySelector('input[type=range]');
-    if (here().activeElement !== r || !r.matches(':active')) r.value = String(sp.v);
+    const r = box.querySelector('input[type=range]'), pitch = sp.mode === 'pitch';
+    const [min, max, step] = pitch ? ['-12', '12', '0.1'] : ['-50', '300', '0.1'];
+    if (r.min !== min) { r.min = min; r.max = max; r.step = step; r.value = String(pitch ? sp.semi : sp.v); }
+    if (here().activeElement !== r || !r.matches(':active')) r.value = String(pitch ? sp.semi : sp.v);
     r.disabled = !sp.on;
-    box.querySelector('.vp-sp-name').textContent = sp.mode === 'stretch' ? 'Stretch' : 'Speed';
-    box.querySelector('em').textContent = pctText();
-    box.classList.toggle('stretch', sp.mode === 'stretch');
-    r.title = sp.mode === 'stretch' ? 'Stretch: faster or slower, the pitch kept. Right-click: Speed instead · double-click: 100%'
-      : 'Speed: like a record (faster is higher). Scroll for one semitone; right-click: Stretch instead · double-click: 100%';
+    r.setAttribute('aria-label', pitch ? 'Pitch, in semitones' : 'Playback speed');
+    box.querySelector('.vp-sp-name').textContent = MODES[sp.mode];
+    const em = box.querySelector('em');
+    if (em) { em.textContent = pitch ? (semi() ? `${semiText(semi())} semitone${Math.abs(semi()) === 1 ? '' : 's'}` : 'as it is') : pctText(); em.title = pitch ? 'Double-click to type it, in semitones' : 'Double-click to type the speed'; }
+    const [a, b] = box.querySelector('.vp-sp-ends').children;
+    a.textContent = pitch ? '−12' : '-50%'; b.textContent = pitch ? '+12' : '300%';
+    for (const t of box.querySelectorAll('.vp-sp-tabs button')) { const on = t.dataset.mode === sp.mode; t.classList.toggle('on', on); t.setAttribute('aria-pressed', String(on)); }
+    r.title = { stretch: 'Stretch: faster or slower, the pitch kept. Double-click: 100%', speed: 'Speed: like a record (faster is higher). Scroll for one semitone · double-click: 100%', pitch: 'Pitch: higher or lower, the speed kept. Scroll for one semitone · double-click: as it is' }[sp.mode];
   }
   function speedUi() {
     const box = h('div', 'vp-sp vp-speed');
@@ -636,26 +686,36 @@
     r.setAttribute('aria-label', 'Playback speed');
     const ends = h('div', 'vp-sp-ends');
     ends.append(h('span', null, '-50%'), h('span', null, '300%'));
-    box.append(lab, r, ends);
+    const tabs = h('div', 'vp-sp-tabs');
+    for (const [m, name] of Object.entries(MODES)) {
+      const b = h('button', null, name);
+      b.type = 'button';
+      b.dataset.mode = m;
+      b.title = { speed: 'Like a record: faster is higher', stretch: 'Faster or slower, the pitch kept', pitch: 'Higher or lower, the speed kept' }[m];
+      b.onclick = () => setSpeedMode(m);
+      tabs.append(b);
+    }
+    box.append(tabs, lab, r, ends);
     cb.onchange = () => { sp.on = cb.checked; applyRate(); };
-    r.oninput = () => { sp.on = true; sp.v = Number(r.value); applyRate(); };
-    r.ondblclick = () => resetSpeed();
+    r.oninput = () => { if (sp.mode === 'pitch') setSemi(Number(r.value), true); else { sp.on = true; sp.v = Number(r.value); applyRate(); } };
+    r.ondblclick = () => { if (sp.mode === 'pitch') setSemi(0); else setSpeedPct(0); };
     // Scroll: one semitone (Speed) or 5% (Stretch).
     r.addEventListener('wheel', (e) => {
       e.preventDefault();
-      if (!sp.on) { sp.on = true; sp.v = 0; }
+      spWake();
       const up = e.deltaY < 0;
-      if (sp.mode === 'speed') setSpeedPct((rate() * 2 ** ((up ? 1 : -1) / 12) - 1) * 100, true); else setSpeedPct(sp.v + (up ? 5 : -5), true);
+      if (sp.mode === 'pitch') setSemi(sp.semi + (up ? 1 : -1), true);
+      else if (sp.mode === 'speed') setSpeedPct((rate() * 2 ** ((up ? 1 : -1) / 12) - 1) * 100, true); else setSpeedPct(sp.v + (up ? 5 : -5), true);
     }, { passive: false });
-    for (const el of [r, lab]) el.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); switchSpeedMode(); });
+    for (const el of [r, lab]) el.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); nextMode(); });
     // Double-click the %: type it.
     em.addEventListener('dblclick', (e) => {
       e.preventDefault();
       const inp = h('input', 'vp-sp-in');
-      inp.type = 'text'; inp.value = String(Math.round((100 + (sp.on ? sp.v : 0)) * 10) / 10);
+      inp.type = 'text'; inp.value = String(sp.mode === 'pitch' ? semi() : Math.round((100 + (sp.on ? sp.v : 0)) * 10) / 10);
       em.replaceWith(inp);
       inp.select();
-      const done = (ok) => { if (ok) { const n = parseFloat(inp.value); if (Number.isFinite(n)) { sp.on = true; setSpeedPct(Math.max(50, Math.min(400, n)) - 100, true); } } inp.replaceWith(em); paintSpeed(); r.focus(); };
+      const done = (ok) => { if (ok) { const n = parseFloat(inp.value.replace('−', '-')); if (Number.isFinite(n) && sp.mode === 'pitch') setSemi(n, true); else if (Number.isFinite(n)) { sp.on = true; setSpeedPct(Math.max(50, Math.min(400, n)) - 100, true); } } inp.replaceWith(em); paintSpeed(); r.focus(); };
       inp.onkeydown = (k) => { k.stopPropagation(); if (k.key === 'Enter') done(true); else if (k.key === 'Escape') done(false); };
       inp.onblur = () => done(true);
     });
@@ -790,8 +850,8 @@
       ...(sfxCan() ? [{ label: 'Sound effects', value: sfxOn && sfx ? sfx.summary() : 'Off', to: 'sfx' }] : []),
       { label: 'Timing', value: timingShort(), to: 'timing' },
     ]);
-    if (view === 'speed') return SPEEDS.map((x) => ({ label: x === 1 ? 'Normal' : `${x}×`, x, on: Math.abs(rate() - x) < 0.005, fn: () => { sp.on = true; setSpeedPct((x - 1) * 100, true); osd(`${sp.mode === 'stretch' ? 'Stretch' : 'Speed'} ${pctText()}`); markSpeed(); } }))
-      .concat([{ head: 'Pitch' }, { label: 'Keep the pitch', value: sp.mode === 'stretch' ? 'On' : 'Off', fn: () => { switchSpeedMode(); openSettings('speed'); } }]);
+    if (view === 'speed' && sp.mode === 'pitch') return PITCHES.map(([p, label]) => ({ label, p, on: Math.abs(semi() - p) < 0.05, fn: () => { spWake(); setSemi(p); markSpeed(); } }));
+    if (view === 'speed') return SPEEDS.map((x) => ({ label: x === 1 ? 'Normal' : `${x}×`, x, on: Math.abs(rate() - x) < 0.005, fn: () => { spWake(); setSpeedPct((x - 1) * 100); markSpeed(); } }));
     if (view === 'subs') {
       const rows = [{ label: 'Off', on: !cur.sub, fn: () => { setSub(null); } }];
       for (const x of i.subs) rows.push({ label: subName(x) + (x.picture ? ' (pictures: not yet)' : ''), on: same(cur.sub, { n: x.n }), off: x.picture, fn: () => { setSub({ n: x.n }); } });
@@ -846,7 +906,7 @@
       { head: 'Sound and subtitles' },
       { label: 'Subtitles', value: subNow(), to: 'subs' },
       { label: 'Sound track', value: i.audio[cur.a] ? (i.audio[cur.a].title || i.audio[cur.a].lang || trackName(i.audio[cur.a], cur.a)) : 'None', to: 'audio' },
-      { label: 'Speed', value: pctText(), to: 'speed' },
+      { label: 'Speed and pitch', value: `${pctText()}${semi() ? ` ♪${semiText(semi())}` : ''}`, to: 'speed' },
     );
     if (i.video) rows.push(
       { head: 'Picture' },
@@ -880,7 +940,7 @@
     return rows;
   }
   const timingShort = () => (cur.subDelay || cur.audioDelay ? [cur.subDelay ? `subtitles ${secs(cur.subDelay)}` : '', cur.audioDelay ? `sound ${secs(cur.audioDelay)}` : ''].filter(Boolean).join(', ') : 'As it is');
-  const VIEWS = { main: 'More', audio: 'Sound track', subs: 'Subtitles', speed: 'Speed', timing: 'Timing', look: 'Subtitle look', picture: 'Colour and effects', about: 'About this video', sfx: 'Sound effects' };
+  const VIEWS = { main: 'More', audio: 'Sound track', subs: 'Subtitles', speed: 'Speed and pitch', timing: 'Timing', look: 'Subtitle look', picture: 'Colour and effects', about: 'About this video', sfx: 'Sound effects' };
   // (not room for every button: subtitles, sound track, speed and the 10 s jumps go into More)
   const tight = () => stage.classList.contains('tight');
   function fit() {
@@ -926,6 +986,7 @@
       if (r.on != null) b.setAttribute('aria-checked', String(!!r.on));
       if (r.off) b.disabled = true;
       if (r.x) b.dataset.x = String(r.x);
+      if (r.p != null) b.dataset.p = String(r.p);
       b.append(h('span', 'vp-set-l', r.label));
       if (r.value != null) b.append(h('span', 'vp-set-v', r.value));
       if (r.to) b.append(h('span', 'vp-set-c', '›'));
@@ -1064,7 +1125,7 @@
   $('vp-b-eps').onclick = () => toggleEps();
 
   // ---------- Keys (in the Video section, not while typing) ----------
-  const KEYS = [['Space / K', 'Play / pause'], ['← →', 'Back / forward 5 s'], ['Shift + ← →', '1 s'], ['↑ ↓', 'Volume'], ['M', 'Mute'], ['[ ]', 'Speed 5% down / up'], ['Backspace', 'Speed 100%'],
+  const KEYS = [['Space / K', 'Play / pause'], ['← →', 'Back / forward 5 s'], ['Shift + ← →', '1 s'], ['↑ ↓', 'Volume'], ['M', 'Mute'], ['[ ]', 'Speed (or pitch) down / up'], ['Backspace', 'Normal speed and pitch'],
     [', .', 'A frame back / forward (paused)'], ['N P', 'Next / previous video'], ['E', 'Episodes'], ['A', 'Next sound track'], ['C', 'Next subtitles'], ['G H', 'Subtitles 0.1 s earlier / later'], ['- =', 'Sound 0.05 s earlier / later'],
     ['L', 'A-B loop: start, end, off'], ['S', 'Screenshot'], ['Z', 'Whole picture / fill the screen'], ['I', 'Mini player'], ['F', 'Full screen'], ['0 – 9', 'Jump to 0 – 90%'], ['?', 'These keys']];
   function keysHelp() {

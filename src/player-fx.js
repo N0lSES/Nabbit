@@ -506,7 +506,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       if (!ctx) return null;
       if (vids.has(el)) return vids.get(el).api;
       const opts = { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' };
-      const v = { src: ctx.createMediaElementSource(el), node: new AudioWorkletNode(ctx, 'nabbit-fx', opts), lim: new AudioWorkletNode(ctx, 'nabbit-limit', opts), out: ctx.createGain(), on: false, routedAs: null, el, fns: new Set(), pdelay: 0 };
+      const v = { src: ctx.createMediaElementSource(el), node: new AudioWorkletNode(ctx, 'nabbit-fx', opts), lim: new AudioWorkletNode(ctx, 'nabbit-limit', opts), out: ctx.createGain(), on: false, routedAs: null, el, fns: new Set(), pdelay: 0, ps: null, semi: 0, psOn: false, psT: 0 };
       v.out.connect(ctx.destination);
       v.notify = () => { for (const f of v.fns) { try { f(); } catch { /* theirs */ } } };
       v.node.port.onmessage = (e) => {
@@ -525,13 +525,26 @@ registerProcessor('nabbit-time', NabbitTimeNode);
         on(b) { v.on = !!b; vidRoute(); sync(); v.notify(); },
         get isOn() { return v.on; },
         volume(g) { v.out.gain.setTargetAtTime(Math.max(0, Math.min(1, g)), ctx.currentTime, 0.015); }, // (as the element's own volume would)
+        // The pitch alone, in semitones (0: as it is): its own shifter, before the effects, on or off.
+        pitch(semi) {
+          v.semi = Math.max(-12, Math.min(12, Number(semi) || 0));
+          clearTimeout(v.psT);
+          if (v.semi && !v.ps) { try { v.ps = new AudioWorkletNode(ctx, 'nabbit-pitch', opts); v.ps.port.postMessage({ algo: 'pv' }); } catch { return false; } }
+          if (!v.ps) return true;
+          v.ps.parameters.get('ratio').value = 2 ** (v.semi / 12);
+          const set = (b) => { if (v.psOn === b) return; v.psOn = b; v.ps.port.postMessage({ on: b }); vidRoute(); v.notify(); };
+          // (out of the way again only when it's been at 0 for a moment: not while the slider crosses it)
+          if (v.semi) set(true); else v.psT = setTimeout(() => set(false), 1500);
+          return true;
+        },
         summary: vidSummary,
         // How late the effects make the sound (s), for the picture to wait for it: the Mastering preset
         // (2048 samples) and the plugins, when this video has them, or will once it plays (the music
         // isn't playing).
         delay() {
-          if (!v.on) return 0;
-          let d = (fx.on.master ? 2048 / ctx.sampleRate : 0) + xLate(v.node);
+          const p = v.psOn ? ALGO_LATENCY.pv / ctx.sampleRate : 0;
+          if (!v.on) return p;
+          let d = p + (fx.on.master ? 2048 / ctx.sampleRate : 0) + xLate(v.node);
           if (vstLive() && (vstOwner === v || (!vstOwner && !playingNow()))) d += v.pdelay || (6 * BLOCK) / ctx.sampleRate;
           return d;
         },
@@ -865,11 +878,12 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   function vidRoute() {
     for (const v of vids.values()) {
       const chain = plainOn() || (fx.on.vst && pluginsOn().length > 0 && vstOwner === v);
-      const way = !v.on ? 'none' : `${chain ? 'c' : ''}${fx.limit.on ? 'l' : ''}`;
+      const way = `${v.psOn ? 'p' : ''}${!v.on ? '' : `${chain ? 'c' : ''}${fx.limit.on ? 'l' : ''}`}`;
       if (way === v.routedAs) continue;
       v.routedAs = way;
-      for (const n of [v.src, v.node, v.lim]) { try { n.disconnect(); } catch { /* not connected */ } }
+      for (const n of [v.src, v.ps, v.node, v.lim]) if (n) { try { n.disconnect(); } catch { /* not connected */ } }
       let at = v.src;
+      if (way.includes('p')) { at.connect(v.ps); at = v.ps; }
       if (way.includes('c')) { at.connect(v.node); at = v.node; }
       if (way.includes('l')) { at.connect(v.lim); at = v.lim; }
       at.connect(v.out);
