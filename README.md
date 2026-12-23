@@ -31,6 +31,8 @@ Nabbit tells you when there's a new version, and one click installs it. After 0.
 - **Compressor:** shrink video, audio, pictures, GIFs and PDFs. Fit a video to an exact size such as 10 MB, or deep-fry it in Fun mode.
 - **Audio Tools:** find a song's key and BPM, master it, split it into stems, and change its pitch and tempo.
 - **Apps:** other programs from matt_404, the dev behind Nabbit:
+  - **[Nabbshot](https://github.com/N0lSES/Nabbshot):** screenshots you can draw on, screen recordings and GIFs, and long pages joined into one. Send them straight to a friend, or into the Trimmer. Installs and updates from the Apps page.
+  - **[Noodle](https://github.com/N0lSES/Noodle):** guitar and bass amps to play through, with a tuner and tones from TONE3000. Installs and updates from the Apps page.
   - **[Nabbit Streamtap](https://github.com/N0lSES/Nabbit-Streamtap):** a VST3 plug-in that lets Discord and OBS hear your DAW while it uses ASIO. Installs and updates from the Apps page.
   - **[Poop Deck](https://matt-404.itch.io/poop-deck):** turns your own clips into YouTube Poops. Get it from itch.io.
 
@@ -57,7 +59,7 @@ Nabbit tells you when there's a new version, and one click installs it. After 0.
 ## Video
 
 - **Your videos:** Continue watching, Up next, Shows, Movies and Channels, with previews on the seek bar. Works with a mouse, the arrow keys or a controller.
-- **Picture and sound:** colour controls, **ReShade .fx effects** from your own shader folder, the music player's sound effects, subtitles you can restyle and retime, A-B loop, Ambient glow and a mini player.
+- **Picture and sound:** colour controls, **ReShade .fx effects** from your own shader folder, the music player's sound effects, subtitles you can restyle and retime, a pitch control, black bars trimmed off, A-B loop, Ambient glow and a mini player.
 - **YouTube channels:** follow a channel and its new uploads download on their own. There's also Watch later, recommendations and SponsorBlock.
 - **Movies & TV:** browse films and shows with posters, cast, trailers, seasons and episodes, and see where to stream them. It plays your own files, or your own **Jellyfin, Emby or Plex** server.
 
@@ -65,7 +67,7 @@ Nabbit tells you when there's a new version, and one click installs it. After 0.
 
 - **Discord status** shows what you're listening to, with your own Nabbit dancing to it.
 - **Your own Discord bot,** named after you, with commands such as `/np`, `/queue` and `/lyrics`. Friends can request songs and listen together.
-- **Friends:** see what they're playing, chat, share playlists and join in.
+- **Friends:** see what they're playing, chat, send pictures and clips only they can open, share playlists and join in.
 - **Your Nabbit:** dress him, give him a pet and decorate his room. Levels and loot crates are earned by using the app; nothing can be bought.
 - **Share links** for your files, using Nabbit's built-in Tailscale.
 
