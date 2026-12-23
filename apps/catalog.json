@@ -18,6 +18,22 @@
       "panel": "streamtap"
     },
     {
+      "id": "noodle",
+      "name": "Noodle",
+      "tagline": "Plug in your guitar or bass and play",
+      "description": "A tuner, amps, cabs and effects for your guitar or bass, with low delay through your interface's ASIO driver or Windows audio. Start from a rig made for your instrument and playing style, or sign in to TONE3000 and play through amps and pedals captured by musicians all over the world.",
+      "repo": "N0lSES/Noodle",
+      "kind": "portable",
+      "asset": "Noodle-win64.zip",
+      "exe": "Noodle.exe",
+      "picture": "https://github.com/N0lSES/Noodle/releases/latest/download/Noodle.png",
+      "after": [
+        "Press Open. In Sound, choose your interface's ASIO driver (the shortest delay) or Windows audio, and the input your guitar is in.",
+        "Pick your instrument and playing style for a rig to start from. T opens the tuner, M mutes.",
+        "For more amps and pedals, open the TONE3000 tab and sign in (free)."
+      ]
+    },
+    {
       "id": "poop-deck",
       "name": "Poop Deck",
       "tagline": "Turns your clips into YouTube Poops",
