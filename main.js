@@ -262,8 +262,16 @@ function reapplyBlur() {
 // The window draws its own title bar (src/index.html); Windows only draws the minimize / maximize /
 // close buttons on top of it, in this colour.
 const TITLE_BAR_HEIGHT = 32;
-const symbolColor = () => (nativeTheme.shouldUseDarkColors ? '#e9e9e6' : '#0e0e0e');
+let overVideo = ''; // the window full of a video (src/video-player.js): 'show', or 'hide' (faded with the controls)
+const symbolColor = () => (overVideo || nativeTheme.shouldUseDarkColors ? '#e9e9e6' : '#0e0e0e');
 let shownSymbol = null;
+ipcMain.handle('win-over-video', (_e, st) => {
+  overVideo = ['show', 'hide'].includes(st) ? st : '';
+  if (!win || win.isDestroyed() || glassWin || typeof win.setTitleBarOverlay !== 'function') return;
+  clearInterval(fadeTitleBarSymbols.timer);
+  shownSymbol = symbolColor();
+  try { win.setTitleBarOverlay({ color: '#00000000', symbolColor: overVideo === 'hide' ? `${shownSymbol}00` : shownSymbol, height: TITLE_BAR_HEIGHT }); } catch { /* window closing */ }
+});
 // Fades the caption buttons' colour along with the page's 0.3 s theme transition.
 function fadeTitleBarSymbols() {
   if (!win || win.isDestroyed() || glassWin || typeof win.setTitleBarOverlay !== 'function') return;

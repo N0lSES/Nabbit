@@ -29,17 +29,12 @@
     </div>
     <div class="bars run brand-bars" aria-hidden="true"></div>
     <!-- Player mode's sidebar: the library -->
-    <!-- Video mode's sidebar (video-player.js): open a file, what you were watching, your downloads -->
+    <!-- Video mode's sidebar (video-player.js): its pages, where it looks, open a file -->
     <div class="vp-side" id="vp-side">
+      <div class="vp-nav" id="vp-nav" role="navigation" aria-label="Video"></div>
+      <span class="vp-side-gap"></span>
+      <button type="button" class="vp-side-b" id="vp-folders-btn" title="Where Nabbit looks for your shows and videos">Video folders…</button>
       <button type="button" class="primary vp-open-btn" id="vp-pick">Open a video…</button>
-      <input type="text" id="vp-q" class="lib-q" placeholder="Filter videos…" aria-label="Filter videos" spellcheck="false" />
-      <!-- Your shows (show → season → episode) and other videos, from your video folders (video-main.js) -->
-      <div class="lib-label" id="vp-shows-label"><span>Shows</span><button type="button" class="lib-fold-x" id="vp-refresh" title="Look through your video folders again" aria-label="Look through your video folders again">↻</button></div>
-      <div class="vp-list" id="vp-shows"></div>
-      <div class="vp-show hidden" id="vp-show"></div>
-      <div class="lib-label" id="vp-files-label"><span>Videos</span></div>
-      <div class="vp-list vp-files" id="vp-files"></div>
-      <div class="vp-folders" id="vp-folders"></div>
     </div>
     <div class="lib-side" id="lib-side">
       <input type="text" id="lib-q" class="lib-q" placeholder="Filter library…" aria-label="Filter the library" spellcheck="false" />
@@ -1549,12 +1544,19 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <div class="vp-busy hidden" id="vp-busy"><span class="vp-spin" aria-hidden="true"></span><span id="vp-busy-text"></span></div>
         <div class="vp-empty" id="vp-empty">
           <b>Drop a video here</b>
-          <p>or pick one from your shows and videos on the left, or open one from anywhere on your computer. MP4, MKV, WebM, AVI, MOV and more: what the player can't play as it is, Nabbit converts as it plays.</p>
+          <p>or open one from anywhere on your computer. MP4, MKV, WebM, AVI, MOV and more: what the player can't play as it is, Nabbit converts as it plays.</p>
           <button type="button" class="ghost" id="vp-pick2">Open a video…</button>
         </div>
         <div class="vp-keys hidden" id="vp-keys" role="dialog" aria-label="Keyboard shortcuts"></div>
-        <button type="button" class="vp-skip hidden" id="vp-skip">Skip intro ⏭</button>
+        <button type="button" class="vp-skip hidden" id="vp-skip">Skip intro</button>
         <div class="vp-upnext hidden" id="vp-upnext" role="status" aria-live="polite"></div>
+        <!-- Along the top: back to where you were, and what's playing -->
+        <div class="vp-top" id="vp-top">
+          <button type="button" class="vp-back" id="vp-home-btn" title="Back (the video waits, paused)" aria-label="Back"></button>
+          <div class="vp-top-t"><b id="vp-title"></b><span id="vp-sub"></span></div>
+        </div>
+        <!-- Episodes: slides in from the right, the controls make room for it -->
+        <aside class="vp-eps" id="vp-eps" aria-label="Episodes" inert></aside>
         <div class="vp-ctrl" id="vp-ctrl">
           <div class="vp-seek" id="vp-seek" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0">
             <div class="vp-rail"><i class="vp-buf" id="vp-buf"></i><i class="vp-ab hidden" id="vp-ab"></i><i class="vp-fill" id="vp-fill"></i><span class="vp-marks" id="vp-marks"></span></div>
@@ -1562,21 +1564,24 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
             <div class="vp-tip hidden" id="vp-tip"><img id="vp-tip-img" alt="" /><span id="vp-tip-t"></span></div>
           </div>
           <div class="vp-row">
-            <button type="button" class="vp-b hidden" id="vp-prev" aria-label="Previous video" title="Previous (P)">⏮</button>
-            <button type="button" class="vp-b" id="vp-play" aria-label="Play">▶</button>
-            <button type="button" class="vp-b hidden" id="vp-next" aria-label="Next video" title="Next (N)">⏭</button>
-            <span class="vp-vol"><button type="button" class="vp-b" id="vp-mute" aria-label="Mute">🔉</button><input type="range" id="vp-volume" min="0" max="1" step="0.01" value="1" aria-label="Volume" /></span>
+            <button type="button" class="vp-b hidden" id="vp-prev" aria-label="Previous video" title="Previous (P)"></button>
+            <button type="button" class="vp-b" id="vp-play" aria-label="Play"></button>
+            <button type="button" class="vp-b vp-wide" id="vp-back10" aria-label="Back 10 seconds" title="Back 10 seconds"></button>
+            <button type="button" class="vp-b vp-wide" id="vp-fwd10" aria-label="Forward 10 seconds" title="Forward 10 seconds"></button>
+            <button type="button" class="vp-b hidden" id="vp-next" aria-label="Next video" title="Next (N)"></button>
+            <span class="vp-vol"><button type="button" class="vp-b" id="vp-mute" aria-label="Mute"></button><input type="range" id="vp-volume" min="0" max="1" step="0.01" value="1" aria-label="Volume" /></span>
             <span class="vp-time" id="vp-time">0:00 / 0:00</span>
             <span class="vp-gap"></span>
-            <button type="button" class="vp-b vp-gear" id="vp-gear" title="Settings" aria-label="Settings" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M12.78 6.52 L14.70 6.85 L14.70 9.15 L12.78 9.48 L12.42 10.33 L13.55 11.93 L11.93 13.55 L10.33 12.42 L9.48 12.78 L9.15 14.70 L6.85 14.70 L6.52 12.78 L5.67 12.42 L4.07 13.55 L2.45 11.93 L3.58 10.33 L3.22 9.48 L1.30 9.15 L1.30 6.85 L3.22 6.52 L3.58 5.67 L2.45 4.07 L4.07 2.45 L5.67 3.58 L6.52 3.22 L6.85 1.30 L9.15 1.30 L9.48 3.22 L10.33 3.58 L11.93 2.45 L13.55 4.07 L12.42 5.67 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
-            <button type="button" class="vp-b" id="vp-pip" title="Mini player (I)" aria-label="Mini player">⧉</button>
-            <button type="button" class="vp-b" id="vp-full" title="Full screen (F)" aria-label="Full screen">⛶</button>
+            <button type="button" class="vp-b vp-wide" id="vp-b-subs" data-menu="subs" title="Subtitles (C)" aria-label="Subtitles" aria-haspopup="menu" aria-expanded="false"></button>
+            <button type="button" class="vp-b vp-wide" id="vp-b-audio" data-menu="audio" title="Sound track (A)" aria-label="Sound track" aria-haspopup="menu" aria-expanded="false"></button>
+            <button type="button" class="vp-b vp-wide" id="vp-b-speed" data-menu="speed" title="Speed ([ ])" aria-label="Speed" aria-haspopup="menu" aria-expanded="false"></button>
+            <button type="button" class="vp-b vp-eps-b hidden" id="vp-b-eps" title="Episodes (E)" aria-label="Episodes" aria-expanded="false" aria-controls="vp-eps"></button>
+            <button type="button" class="vp-b vp-gear" id="vp-gear" data-menu="main" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="false"></button>
+            <button type="button" class="vp-b" id="vp-pip" title="Mini player (I)" aria-label="Mini player"></button>
+            <button type="button" class="vp-b" id="vp-full" title="Full screen (F)" aria-label="Full screen"></button>
           </div>
         </div>
       </div>
-      <div class="vp-under"><button type="button" class="vp-homebtn" id="vp-home-btn" title="Home: your shows and videos (the video waits, paused)">⌂ Home</button><div class="vp-meta" id="vp-meta"></div></div>
-      <!-- Continue watching: what you're in the middle of, under the player (src/video-player.js) -->
-      <div class="vp-going-row hidden" id="vp-going-row"><span class="vp-going-h">Continue watching</span><div class="vp-going" id="vp-going"></div></div>
     </div>
   </main>
 

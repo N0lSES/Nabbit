@@ -19,6 +19,28 @@
   };
   const isVideo = (p) => /\.(mp4|m4v|mkv|webm|mov|avi|wmv|flv|ts|m2ts|mts|mpg|mpeg|ogv|3gp|vob|divx|f4v|asf)$/i.test(p || '');
 
+  // The player's icons (24×24 lines), set only when they change.
+  const ICO = {
+    back: 'M20 12H4M11 5l-7 7 7 7', play: 'F M6 3.5l14 8.5-14 8.5z', pause: 'F M6 4h4.5v16H6zM13.5 4H18v16h-4.5z',
+    prev: 'F M19 5L9 12l10 7zM4.5 5H7v14H4.5z', next: 'F M5 5l10 7-10 7zM17 5h2.5v14H17z',
+    vol: 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12', low: 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7', mute: 'M4 9v6h4l5 4V5L8 9zM16.5 9.5l5 5M21.5 9.5l-5 5',
+    subs: 'M3 5h18v14H3zM10.5 10.2a2.2 2.2 0 1 0 0 3.6M17.5 10.2a2.2 2.2 0 1 0 0 3.6', audio: 'M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4', speed: 'M4.5 18a9 9 0 1 1 15 0M12 14l4-5',
+    eps: 'M4 6h11M4 12h11M4 18h7M17 13l5 3.5-5 3.5z', more: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', mini: 'M3 5h18v14H3zM12 12h6v4h-6z',
+    full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', unfull: 'M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5', close: 'M5 5l14 14M19 5L5 19', check: 'M4 12.5l5.5 5.5L20 6.5',
+    home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', shows: 'M3 7h18v12H3zM8 3l4 4 4-4', videos: 'M3 5h18v14H3zM10 9l5 3-5 3z', mtv: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z',
+    list: 'M6 4h12v16l-6-4.5L6 20z', history: 'M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4M12 8v4.5l3 2', search: 'M16 16l5 5M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z', dice: 'M4 4h16v16H4zM8.5 8.5v.1M15.5 8.5v.1M12 12v.1M8.5 15.5v.1M15.5 15.5v.1',
+  };
+  const TEN = { back10: ['M13 11a15 15 0 1 1-5 9', 'M14 3v9h9'], fwd10: ['M31 11a15 15 0 1 0 5 9', 'M30 3v9h-9'] };
+  function ico(el, name) {
+    if (!el || el.dataset.i === name) return el;
+    el.dataset.i = name;
+    const d = ICO[name] || '', fill = d.startsWith('F ');
+    el.innerHTML = TEN[name] ? `<svg viewBox="0 0 44 44" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3">${TEN[name].map((x) => `<path d="${x}"/>`).join('')}<text x="22" y="29" text-anchor="middle" fill="currentColor" stroke="none" font-size="15" font-weight="700">10</text></svg>`
+      : `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="${fill ? 'currentColor' : 'none'}" stroke="${fill ? 'none' : 'currentColor'}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="${name === 'dice' ? 'round' : 'butt'}"><path d="${fill ? d.slice(2) : d}"/></svg>`;
+    return el;
+  }
+  for (const [id, n] of [['home-btn', 'back'], ['prev', 'prev'], ['next', 'next'], ['play', 'play'], ['back10', 'back10'], ['fwd10', 'fwd10'], ['mute', 'vol'], ['b-subs', 'subs'], ['b-audio', 'audio'], ['b-speed', 'speed'], ['b-eps', 'eps'], ['gear', 'more'], ['pip', 'mini'], ['full', 'full']]) ico($(`vp-${n === 'back' ? 'home-btn' : id}`), n);
+
   // What this computer's player can show (H.265 needs hardware support; AV1 nearly always).
   const mse = (t) => { try { return window.MediaSource && MediaSource.isTypeSupported(t); } catch { return false; } };
   api.vpCaps({ hevc: mse('video/mp4; codecs="hvc1.1.6.L93.B0"'), av1: mse('video/mp4; codecs="av01.0.05M.08"') }).catch(() => {});
@@ -46,11 +68,11 @@
     if (cur) api.vpStop(cur.id);
     busy('Opening…');
     $('vp-empty').classList.add('hidden');
-    goHome(false);
+    if (!pipWin) goHome(false);
     stopFollow();
     document.body.classList.remove('vp-mv');
     let r;
-    try { r = await api.vpOpen(file); } catch (e) { if (my === seq) { busy(null); osd(clean(e)); if (!cur) $('vp-empty').classList.remove('hidden'); } return; }
+    try { r = await api.vpOpen(file); } catch (e) { if (my === seq) { busy(null); osd(clean(e)); if (!cur) goHome(true); } return; }
     if (my !== seq) return;
     teardown();
     stage.classList.add('has');
@@ -59,6 +81,7 @@
     // (a YouTube download: its details and SponsorBlock's marked parts)
     cur.yt = null; cur.sb = [];
     loadYt(cur);
+    epsSeason = null; paintEps();
     // (the videos before and after it: its folder, in order)
     if (api.vpNear) api.vpNear(file).then((n) => { if (cur && cur.file === file) { cur.near = n; paintNear(); } }).catch(() => {});
     // The sound track: the one marked default, else the first.
@@ -309,7 +332,7 @@
   addEventListener('beforeunload', saveProgress);
 
   // ---------- The controls ----------
-  function paintPlay() { const p = cur && cur.follow ? cur.follow.paused : video.paused || video.ended; $('vp-play').textContent = p ? '▶' : '❚❚'; $('vp-play').setAttribute('aria-label', p ? 'Play' : 'Pause'); }
+  function paintPlay() { const p = cur && cur.follow ? cur.follow.paused : video.paused || video.ended; ico($('vp-play'), p ? 'play' : 'pause'); $('vp-play').setAttribute('aria-label', p ? 'Play' : 'Pause'); }
   function paintTime(at) {
     const t = at != null ? at : abs(), d = dur();
     $('vp-time').textContent = `${clock(t)} / ${clock(d)}`;
@@ -334,13 +357,19 @@
     repaintSettings();
   }
   function paintMeta() {
-    const i = cur.info, v = i.video;
-    const size = i.size ? (i.size >= 1e9 ? `${(i.size / 1e9).toFixed(2)} GB` : `${Math.round(i.size / 1e6)} MB`) : '';
-    $('vp-meta').textContent = '';
-    $('vp-meta').append(h('b', null, i.title || cur.file.split(/[\\/]/).pop()),
-      h('span', null, [v ? `${v.width}×${v.height}` : 'sound only', v && v.fps ? `${Math.round(v.fps * 100) / 100} fps` : '', v ? v.codec.toUpperCase().replace('HEVC', 'H.265').replace('H264', 'H.264') : '',
-        i.audio.length > 1 ? `${i.audio.length} sound tracks` : '', i.subs.length + (i.external || []).length ? `${i.subs.length + (i.external || []).length} subtitles` : '', clock(i.duration), size].filter(Boolean).join(' · ')));
+    const i = cur.info, v = i.video, e = epOf(cur.file), base = cur.file.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+    const sz = i.size ? (i.size >= 1e9 ? `${(i.size / 1e9).toFixed(2)} GB` : `${Math.round(i.size / 1e6)} MB`) : '';
+    $('vp-title').textContent = e ? e.show : (cur.yt && cur.yt.title) || i.title || (movieOf(cur) || {}).title || base;
+    $('vp-sub').textContent = e ? `Season ${e.season}, episode ${e.ep}${e.ep2 ? `–${e.ep2}` : ''}${e.title ? `: ${e.title}` : ''}` : (cur.yt && cur.yt.channel) || '';
+    // (what the file is: at the end of More)
+    metaText = cur.follow ? '' : [v ? `${v.width}×${v.height}` : 'Sound only', v && v.fps ? `${Math.round(v.fps * 100) / 100} fps` : '', v && v.codec ? v.codec.toUpperCase().replace('HEVC', 'H.265').replace('H264', 'H.264') : '', sz].filter(Boolean).join(' · ');
+    const f = !!cur.follow;
+    $('vp-b-subs').classList.toggle('hidden', f || !i.video);
+    $('vp-b-audio').classList.toggle('hidden', f);
+    $('vp-b-speed').classList.toggle('hidden', f);
+    for (const k of ['back10', 'fwd10']) $(`vp-${k}`).classList.toggle('hidden', !dur());
   }
+  let metaText = '';
   // Chapters as marks on the bar.
   function paintMarks() {
     const m = $('vp-marks');
@@ -367,6 +396,7 @@
     const m = await api.ytInfo(c.file).catch(() => null);
     if (cur !== c || !m) return;
     c.yt = m;
+    paintMeta();
     const r = await (api.ytSponsor ? api.ytSponsor(c.file) : Promise.resolve(null)).catch(() => null);
     if (cur !== c || !r || !r.segs) return;
     const len = dur() || r.duration;
@@ -442,9 +472,14 @@
   }
 
   $('vp-play').onclick = playPause;
-  video.addEventListener('click', playPause);
+  // (a click that only closed a menu doesn't play or pause too)
+  let menuShut = 0;
+  video.addEventListener('click', () => { if (performance.now() - menuShut > 400) playPause(); });
+  const jump = (d) => { if (!cur) return; seekTo(abs() + d); osd(d > 0 ? `+${d} s` : `−${-d} s`); };
+  $('vp-back10').onclick = () => jump(-10);
+  $('vp-fwd10').onclick = () => jump(10);
   // Double-click the picture: full screen (not the controls, the settings panel, the keys or a message).
-  stage.addEventListener('dblclick', (e) => { if (e.target.closest('.vp-ctrl, .vp-set, .vp-keys, .vp-osd, .vp-upnext, button, input')) return; full(); });
+  stage.addEventListener('dblclick', (e) => { if (e.target.closest('.vp-ctrl, .vp-set, .vp-keys, .vp-osd, .vp-upnext, .vp-eps, .vp-top button, button, input')) return; full(); });
 
   // The seek bar: click or drag to go there; hover for that point's picture (and chapter).
   const seek = $('vp-seek');
@@ -481,7 +516,7 @@
     // (through the sound effects: the volume comes after them)
     if (sfx) sfx.volume(cur && cur.follow ? 0 : muted ? 0 : vol);
     $('vp-volume').value = String(muted ? 0 : vol);
-    $('vp-mute').textContent = muted || vol === 0 ? '🔇' : vol < 0.5 ? '🔈' : '🔉';
+    ico($('vp-mute'), muted || vol === 0 ? 'mute' : vol < 0.5 ? 'low' : 'vol');
     $('vp-mute').setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
     try { localStorage.setItem('vp.vol', String(vol)); localStorage.setItem('vp.muted', muted ? '1' : '0'); } catch { /* fine */ }
   }
@@ -543,8 +578,20 @@
     video.preservesPitch = sp.mode === 'stretch';
     video.playbackRate = rate(); video.defaultPlaybackRate = rate();
     paintSpeed();
+    paintSpeedB();
+    if (setView === 'speed' && !stage.querySelector('.vp-speed :active, .vp-sp-in')) markSpeed();
     try { localStorage.setItem('vp.speed', JSON.stringify(sp)); } catch { /* fine */ }
   }
+  // (the speed on its button, when it isn't the normal one)
+  function paintSpeedB() {
+    const b = $('vp-b-speed'), t = Math.round(rate() * 100) === 100 ? '' : `${Math.round(rate() * 100) / 100}×`;
+    let e = b.querySelector('em');
+    if (!t) { if (e) e.remove(); return; }
+    if (!e) { e = h('em'); b.append(e); }
+    e.textContent = t;
+  }
+  const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  function markSpeed() { stage.querySelectorAll('.vp-set [data-x]').forEach((b) => { const on = Math.abs(Number(b.dataset.x) - rate()) < 0.005; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }); }
   const pctText = () => `${Math.round((sp.on ? 100 + sp.v : 100) * 10) / 10}%`;
   function setSpeedPct(v, quiet) {
     sp.v = Math.max(-50, Math.min(300, Math.round(v * 10) / 10));
@@ -688,7 +735,7 @@
     if (pipWin) { pipWin.close(); if (!on) return; }
     stage.classList.toggle('vp-full', on);
     document.body.classList.toggle('vp-fullscreen', on);
-    $('vp-full').textContent = on ? '⤢' : '⛶';
+    ico($('vp-full'), on ? 'unfull' : 'full');
     $('vp-full').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen');
     if (api.winFullscreen) api.winFullscreen(on).catch(() => {});
     else if (on) stage.requestFullscreen().catch(() => {}); else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -708,7 +755,9 @@
   // ---------- Messages over the picture (OSD) ----------
   let osdT = 0;
   function osd(text, act, ms = 1600) {
-    const el = $('vp-osd');
+    const pages = homeOn && !pipWin; // (nothing playing to show it over: along the bottom of the page)
+    if (pages) ms = Math.max(ms, 3000);
+    const el = pages ? toast : $('vp-osd');
     el.textContent = '';
     el.append(h('span', null, text));
     if (act) { const b = h('button', 'vp-osd-b', act.label); b.type = 'button'; b.onclick = (e) => { e.stopPropagation(); el.classList.remove('on'); act.fn(); }; el.append(b); }
@@ -729,12 +778,21 @@
       { label: 'Keyboard shortcuts', key: '?', fn: () => { closeSettings(); keysHelp(); } },
     ];
     const i = cur.info;
-    if (view === 'audio') return i.audio.map((x, n) => ({ label: trackName(x, n), on: n === cur.a, fn: () => { setAudio(n); openSettings('main'); } }));
+    if (view === 'audio') return i.audio.map((x, n) => ({ label: trackName(x, n), on: n === cur.a, fn: () => { setAudio(n); openSettings('audio'); } })).concat(i.audio.length ? [] : [{ label: 'No sound in this video', off: true }], [
+      { head: 'Sound' },
+      ...(sfxCan() ? [{ label: 'Sound effects', value: sfxOn && sfx ? sfx.summary() : 'Off', to: 'sfx' }] : []),
+      { label: 'Timing', value: timingShort(), to: 'timing' },
+    ]);
+    if (view === 'speed') return SPEEDS.map((x) => ({ label: x === 1 ? 'Normal' : `${x}×`, x, on: Math.abs(rate() - x) < 0.005, fn: () => { sp.on = true; setSpeedPct((x - 1) * 100, true); osd(`${sp.mode === 'stretch' ? 'Stretch' : 'Speed'} ${pctText()}`); markSpeed(); } }))
+      .concat([{ head: 'Pitch' }, { label: 'Keep the pitch', value: sp.mode === 'stretch' ? 'On' : 'Off', fn: () => { switchSpeedMode(); openSettings('speed'); } }]);
     if (view === 'subs') {
-      const rows = [{ label: 'Off', on: !cur.sub, fn: () => { setSub(null); openSettings('main'); } }];
-      for (const x of i.subs) rows.push({ label: subName(x) + (x.picture ? ' (pictures: not yet)' : ''), on: same(cur.sub, { n: x.n }), off: x.picture, fn: () => { setSub({ n: x.n }); openSettings('main'); } });
-      for (const x of i.external || []) rows.push({ label: `${x.title} (file)`, on: same(cur.sub, { file: x.file }), fn: () => { setSub({ file: x.file }); openSettings('main'); } });
+      const rows = [{ label: 'Off', on: !cur.sub, fn: () => { setSub(null); } }];
+      for (const x of i.subs) rows.push({ label: subName(x) + (x.picture ? ' (pictures: not yet)' : ''), on: same(cur.sub, { n: x.n }), off: x.picture, fn: () => { setSub({ n: x.n }); } });
+      for (const x of i.external || []) rows.push({ label: `${x.title} (file)`, on: same(cur.sub, { file: x.file }), fn: () => { setSub({ file: x.file }); } });
       if (rows.length === 1) rows.push({ label: 'None in this video', off: true });
+      rows.push({ head: 'How they look' },
+        { label: 'Look', value: look.size === 1 && look.bg === LOOK0.bg && look.pos === LOOK0.pos ? 'As it was' : `${Math.round(look.size * 100)}%`, to: 'look' },
+        { label: 'Timing', value: timingShort(), to: 'timing' });
       return rows;
     }
     const stay = (v, fn) => () => { fn(); openSettings(v); };
@@ -774,16 +832,15 @@
       { label: 'Back to as it was', fn: stay('look', () => setLook({ ...LOOK0 })) },
     ];
     const [A, B] = cur.ab;
-    // The main page, in groups: sound and subtitles; the picture; playing; this video (a YouTube
-    // download); the rest.
-    const rows = [
+    // More, in groups: the picture; playing; this video (a YouTube download); the rest. In a small
+    // window (the mini player), subtitles, sound track and speed too: their own buttons don't fit there.
+    const rows = [];
+    if (tight()) rows.push(
       { head: 'Sound and subtitles' },
-      { label: 'Sound track', value: i.audio[cur.a] ? (i.audio[cur.a].title || i.audio[cur.a].lang || trackName(i.audio[cur.a], cur.a)) : 'None', to: i.audio.length > 1 ? 'audio' : null },
-      ...(sfxCan() ? [{ label: 'Sound effects', value: sfxOn && sfx ? sfx.summary() : 'Off', to: 'sfx' }] : []),
       { label: 'Subtitles', value: subNow(), to: 'subs' },
-      { label: 'Subtitle look', value: look.size === 1 && look.bg === LOOK0.bg && look.pos === LOOK0.pos ? 'As it was' : `${Math.round(look.size * 100)}%`, to: 'look' },
-      { label: 'Timing', value: cur.subDelay || cur.audioDelay ? [cur.subDelay ? `subtitles ${secs(cur.subDelay)}` : '', cur.audioDelay ? `sound ${secs(cur.audioDelay)}` : ''].filter(Boolean).join(', ') : 'As it is', to: 'timing' },
-    ];
+      { label: 'Sound track', value: i.audio[cur.a] ? (i.audio[cur.a].title || i.audio[cur.a].lang || trackName(i.audio[cur.a], cur.a)) : 'None', to: 'audio' },
+      { label: 'Speed', value: pctText(), to: 'speed' },
+    );
     if (i.video) rows.push(
       { head: 'Picture' },
       { label: 'Colour and effects', value: picPlain() && !fxEffects.list.some((e) => e.on) ? 'As it is' : [picPlain() ? '' : 'adjusted', ...fxEffects.list.filter((e) => e.on).map((e) => e.name)].filter(Boolean).join(', '), to: 'picture' },
@@ -814,33 +871,53 @@
     );
     return rows;
   }
+  const timingShort = () => (cur.subDelay || cur.audioDelay ? [cur.subDelay ? `subtitles ${secs(cur.subDelay)}` : '', cur.audioDelay ? `sound ${secs(cur.audioDelay)}` : ''].filter(Boolean).join(', ') : 'As it is');
+  const VIEWS = { main: 'More', audio: 'Sound track', subs: 'Subtitles', speed: 'Speed', timing: 'Timing', look: 'Subtitle look', picture: 'Colour and effects', about: 'About this video', sfx: 'Sound effects' };
+  // (not room for every button: subtitles, sound track, speed and the 10 s jumps go into More)
+  const tight = () => stage.classList.contains('tight');
+  function fit() {
+    const w = stage.clientWidth - (epsOn ? $('vp-eps').offsetWidth : 0), t = w > 0 && w < 740;
+    if (t === tight()) return;
+    stage.classList.toggle('tight', t);
+    if (setView) closeSettings();
+  }
+  new ResizeObserver(() => fit()).observe(stage);
+  // (the way in: ['subs', 'timing']; the first is the button it opened from, ‹ goes back along it)
+  let setPath = [];
+  const menuBtns = () => [...stage.querySelectorAll('.vp-b[data-menu]')];
+  const setBack = () => (setPath.length > 1 ? setPath[setPath.length - 2] : null);
   function openSettings(view = 'main') {
     if (!cur) return;
+    const at = setPath.indexOf(view);
+    if (at >= 0) setPath.length = at + 1; else setPath.push(view);
     let m = stage.querySelector('.vp-set');
     const fresh = !m;
-    if (!m) { m = h('div', 'vp-menu vp-set'); m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Settings'); stage.append(m); }
+    if (!m) { m = h('div', 'vp-menu vp-set'); m.setAttribute('role', 'menu'); stage.append(m); }
     setView = view;
     m.textContent = '';
     // (one ReShade effect's own view: its settings)
     const fxv = !window.ReshadeFx ? null : /^fx:(\d+)$/.test(view) ? window.ReshadeFx.view(Number(view.slice(3)), fxCtx()) : view === 'fxlib' && window.ReshadeFx.library ? window.ReshadeFx.library(fxCtx()) : null;
     if ((/^fx:/.test(view) || view === 'fxlib') && !fxv) { openSettings('picture'); return; }
-    if (view !== 'main') {
-      const back = h('button', 'vp-set-back', `‹ ${fxv ? fxv.title : { audio: 'Sound track', subs: 'Subtitles', timing: 'Timing', look: 'Subtitle look', picture: 'Colour and effects', about: 'About this video', sfx: 'Sound effects' }[view]}`);
+    const name = fxv ? fxv.title : VIEWS[view], to = setBack();
+    m.setAttribute('aria-label', name);
+    if (to) {
+      const back = h('button', 'vp-set-back', `‹ ${name}`);
       back.type = 'button';
-      back.onclick = () => openSettings(fxv ? 'picture' : 'main');
+      back.onclick = () => openSettings(to);
       m.append(back);
-    }
+    } else m.append(h('div', 'vp-set-t', name));
     if (fxv) m.append(fxv.el);
-    if (view === 'main' && !cur.follow) { m.append(speedUi()); paintSpeed(); }
+    if (view === 'speed') { m.append(speedUi()); paintSpeed(); }
     if (view === 'picture') m.append(pictureUi());
     if (view === 'about') m.append(aboutUi());
     for (const r of fxv && view === 'fxlib' ? fxv.rows : settingsRows(view)) {
       if (r.head) { m.append(h('div', 'vp-set-h', r.head)); continue; }
       const b = h('button', `vp-set-row${r.on ? ' on' : ''}`);
       b.type = 'button';
-      b.setAttribute('role', view === 'main' ? 'menuitem' : 'menuitemradio');
-      if (view !== 'main') b.setAttribute('aria-checked', String(!!r.on));
+      b.setAttribute('role', r.on == null ? 'menuitem' : 'menuitemradio');
+      if (r.on != null) b.setAttribute('aria-checked', String(!!r.on));
       if (r.off) b.disabled = true;
+      if (r.x) b.dataset.x = String(r.x);
       b.append(h('span', 'vp-set-l', r.label));
       if (r.value != null) b.append(h('span', 'vp-set-v', r.value));
       if (r.to) b.append(h('span', 'vp-set-c', '›'));
@@ -849,9 +926,9 @@
       m.append(b);
     }
     if (view === 'main' && cur.follow) m.append(h('div', 'vp-set-foot', `Following the song (its sound: the music player) · ${cur.follow.from}`));
-    else if (view === 'main' && modeText) m.append(h('div', 'vp-set-foot', modeText));
-    gear.setAttribute('aria-expanded', 'true');
-    gear.classList.add('on');
+    else if (view === 'main') for (const t of [metaText, modeText]) if (t) m.append(h('div', 'vp-set-foot', t));
+    for (const b of menuBtns()) { const on = b.dataset.menu === setPath[0]; b.classList.toggle('on', on); b.setAttribute('aria-expanded', String(on)); }
+    idleShow();
     if (fresh) setTimeout(() => addEventListener('pointerdown', outside, true));
     (m.querySelector('.vp-set-row.on:not(:disabled)') || m.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
   }
@@ -859,14 +936,15 @@
     const m = stage.querySelector('.vp-set');
     if (m) m.remove();
     setView = null;
-    gear.setAttribute('aria-expanded', 'false');
-    gear.classList.remove('on');
+    setPath = [];
+    for (const b of menuBtns()) { b.classList.remove('on'); b.setAttribute('aria-expanded', 'false'); }
+    if (!video.paused) idleArm();
     removeEventListener('pointerdown', outside, true);
   }
-  function outside(e) { const m = stage.querySelector('.vp-set'); if (m && !m.contains(e.target) && !gear.contains(e.target)) closeSettings(); }
+  function outside(e) { const m = stage.querySelector('.vp-set'); if (m && !m.contains(e.target) && !(e.target.closest && e.target.closest('.vp-b[data-menu], .dd-pop'))) { closeSettings(); menuShut = performance.now(); } }
   // (what it shows changed while it's open: painted again, the same view)
   function repaintSettings() { if (setView) { const f = document.activeElement && stage.querySelector('.vp-set') && stage.querySelector('.vp-set').contains(document.activeElement) ? [...stage.querySelectorAll('.vp-set button')].indexOf(document.activeElement) : -1; openSettings(setView); if (f >= 0) stage.querySelectorAll('.vp-set button')[f]?.focus({ preventScroll: true }); } }
-  gear.onclick = () => (setView ? closeSettings() : openSettings('main'));
+  for (const b of menuBtns()) b.onclick = () => { const same = setPath[0] === b.dataset.menu; closeSettings(); if (!same) openSettings(b.dataset.menu); };
   // In the panel: ↑ ↓ to move, → or Enter into a list, ← back, Esc closes.
   stage.addEventListener('keydown', (e) => {
     const m = stage.querySelector('.vp-set');
@@ -879,21 +957,107 @@
     if (e.target.matches('input[type=range]') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) { e.stopPropagation(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1)) % bs.length].focus(); }
     else if (e.key === 'ArrowRight' && document.activeElement.querySelector('.vp-set-c')) { e.preventDefault(); document.activeElement.click(); }
-    else if (e.key === 'ArrowLeft' && setView !== 'main') { e.preventDefault(); openSettings('main'); }
-    else if (e.key === 'Escape') { e.preventDefault(); if (setView !== 'main') openSettings('main'); else { closeSettings(); gear.focus(); } }
+    else if (e.key === 'ArrowLeft' && setBack()) { e.preventDefault(); openSettings(setBack()); }
+    else if (e.key === 'Escape') { e.preventDefault(); if (setBack()) openSettings(setBack()); else { const b = menuBtns().find((x) => x.dataset.menu === setPath[0]) || gear; closeSettings(); b.focus(); } }
     else if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Tab') return;
     e.stopPropagation();
   });
 
+  $('vp-eps').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    if (e.target.matches('select, .dd *')) return;
+    e.preventDefault(); e.stopPropagation();
+    const rs = [...$('vp-eps').querySelectorAll('.vp-ep-row')], i = rs.indexOf(document.activeElement), to = rs[Math.max(0, Math.min(rs.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
+    if (to) { to.focus({ preventScroll: true }); to.scrollIntoView({ block: 'nearest' }); }
+  });
+
   // ---------- Controls hide while it plays and the mouse is still ----------
   let idleT = 0;
-  const idleShow = () => { stage.classList.remove('idle'); clearTimeout(idleT); };
-  const idleArm = () => { idleShow(); idleT = setTimeout(() => { if (!video.paused && !stage.querySelector('.vp-menu') && !stage.matches(':focus-within .vp-ctrl *')) stage.classList.add('idle'); }, 2500); };
+  const idleSet = (on) => { if (stage.classList.contains('idle') === on) return; stage.classList.toggle('idle', on); overVideo(); };
+  const idleShow = () => { idleSet(false); clearTimeout(idleT); };
+  const idleArm = () => { idleShow(); idleT = setTimeout(() => { if (!video.paused && !stage.querySelector('.vp-menu') && !epsOn && !stage.matches(':focus-within .vp-ctrl *') && !stage.querySelector('.vp-ctrl:hover, .vp-top:hover .vp-back:hover')) idleSet(true); }, 2500); };
   stage.addEventListener('pointermove', () => { if (!video.paused) idleArm(); else idleShow(); });
+  stage.addEventListener('pointerleave', () => { if (!video.paused && !setView && !epsOn) idleArm(); });
+  // The window's own buttons sit over the picture: light, and faded with the controls (main.js).
+  let overWas = '';
+  function overVideo() {
+    const st = !document.body.classList.contains('vp-watching') || pipWin ? '' : stage.classList.contains('idle') ? 'hide' : 'show';
+    document.body.classList.toggle('vp-idle', st === 'hide');
+    if (st === overWas) return;
+    overWas = st;
+    if (api.winOverVideo) api.winOverVideo(st).catch(() => {});
+  }
+
+  // ---------- Episodes: the show's seasons and episodes (or the folder's videos), beside the picture ----------
+  let epsOn = false, epsSeason = null, epsSig = '';
+  const epsShow = () => (cur && !cur.follow && shows ? shows.shows.find((x) => x.seasons.some((n) => n.eps.some((e) => e.file === cur.file))) : null) || null;
+  // (a video that isn't an episode: the others in its folder, by name)
+  const epsFolder = () => (cur && !cur.follow && shows ? shows.rest.filter((f) => dirOf(f.file) === dirOf(cur.file)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : []);
+  function toggleEps(on = !epsOn) {
+    if (on && $('vp-b-eps').classList.contains('hidden')) return;
+    const was = epsOn;
+    epsOn = on;
+    if (on) closeSettings();
+    stage.classList.toggle('eps-open', on);
+    fit();
+    $('vp-eps').inert = !on;
+    $('vp-b-eps').classList.toggle('on', on);
+    $('vp-b-eps').setAttribute('aria-expanded', String(on));
+    epsSig = '';
+    paintEps();
+    if (on) { const a = $('vp-eps').querySelector('.vp-ep-row.on') || $('vp-eps').querySelector('.vp-ep-row'); if (a) { a.scrollIntoView({ block: 'center' }); a.focus({ preventScroll: true }); } } else if (was) { stage.focus({ preventScroll: true }); if (!video.paused) idleArm(); }
+  }
+  function paintEps() {
+    const x = epsShow(), fold = x ? [] : epsFolder(), any = x ? x.count > 1 : fold.length > 1, b = $('vp-b-eps');
+    b.classList.toggle('hidden', !any);
+    b.title = x ? 'Episodes (E)' : 'More from this folder (E)';
+    b.setAttribute('aria-label', x ? 'Episodes' : 'More from this folder');
+    if (!any) { if (epsOn) toggleEps(false); return; }
+    if (!epsOn) return;
+    const sn = x && (x.seasons.find((n) => n.n === epsSeason) || x.seasons.find((n) => n.eps.some((e) => e.file === cur.file)));
+    const items = x ? sn.eps : fold;
+    const sig = JSON.stringify([cur.file, x && [x.key, sn.n], items.map((f) => [f.file, f.seen && [f.seen.done, Math.round(f.seen.t / 30)]])]);
+    if (sig === epsSig) return;
+    epsSig = sig;
+    const el = $('vp-eps'), keep = el.querySelector('.vp-eps-l') ? el.querySelector('.vp-eps-l').scrollTop : 0;
+    el.textContent = '';
+    const hd = h('div', 'vp-eps-h');
+    if (x && x.seasons.length > 1) {
+      const s = h('select');
+      s.setAttribute('aria-label', 'Season');
+      for (const n of x.seasons) { const o = h('option', null, n.n === 0 ? 'Specials' : `Season ${n.n}`); o.value = String(n.n); s.append(o); }
+      s.value = String(sn.n);
+      s.onchange = () => { epsSeason = Number(s.value); paintEps(); el.querySelector('.vp-eps-l').scrollTop = 0; };
+      hd.append(s);
+    } else hd.append(h('b', null, x ? (sn.n === 0 ? 'Specials' : `Season ${sn.n}`) : 'In this folder'));
+    const no = h('button', 'vp-b');
+    no.type = 'button';
+    no.title = 'Close (Esc)';
+    no.setAttribute('aria-label', 'Close');
+    no.onclick = () => toggleEps(false);
+    hd.append(ico(no, 'close'));
+    const l = h('div', 'vp-eps-l');
+    for (const f of items) {
+      const on = f.file === cur.file, r = h('button', `vp-ep-row${on ? ' on' : ''}`);
+      r.type = 'button';
+      if (on) r.setAttribute('aria-current', 'true');
+      const p = pic(() => api.vpStill(f.file, '0.3'));
+      if (f.seen && f.seen.d) bar(p, f.seen.done ? 1 : f.seen.t / f.seen.d);
+      const t = h('span', 'vp-ep-t');
+      t.append(h('b', null, x ? `${f.ep}${f.ep2 ? `–${f.ep2}` : ''}. ${f.title || `Episode ${f.ep}`}` : f.movie ? f.movie.title : f.name.replace(/\.[^.]+$/, '')),
+        h('small', null, on ? 'Playing' : f.seen && f.seen.done ? 'Watched' : f.seen && f.seen.d && f.seen.t > 10 ? `${clock(f.seen.d - f.seen.t)} left` : x ? epCode(f) : size(f.size)));
+      r.append(p, t);
+      r.onclick = () => { if (!on) load(f.file); };
+      l.append(r);
+    }
+    el.append(hd, l);
+    l.scrollTop = keep;
+  }
+  $('vp-b-eps').onclick = () => toggleEps();
 
   // ---------- Keys (in the Video section, not while typing) ----------
   const KEYS = [['Space / K', 'Play / pause'], ['← →', 'Back / forward 5 s'], ['Shift + ← →', '1 s'], ['↑ ↓', 'Volume'], ['M', 'Mute'], ['[ ]', 'Speed 5% down / up'], ['Backspace', 'Speed 100%'],
-    [', .', 'A frame back / forward (paused)'], ['N P', 'Next / previous video'], ['A', 'Next sound track'], ['C', 'Next subtitles'], ['G H', 'Subtitles 0.1 s earlier / later'], ['- =', 'Sound 0.05 s earlier / later'],
+    [', .', 'A frame back / forward (paused)'], ['N P', 'Next / previous video'], ['E', 'Episodes'], ['A', 'Next sound track'], ['C', 'Next subtitles'], ['G H', 'Subtitles 0.1 s earlier / later'], ['- =', 'Sound 0.05 s earlier / later'],
     ['L', 'A-B loop: start, end, off'], ['S', 'Screenshot'], ['Z', 'Whole picture / fill the screen'], ['I', 'Mini player'], ['F', 'Full screen'], ['0 – 9', 'Jump to 0 – 90%'], ['?', 'These keys']];
   function keysHelp() {
     const k = $('vp-keys');
@@ -905,8 +1069,8 @@
     k.classList.remove('hidden');
   }
   // ---------- Home: arrow keys (and a game controller) move between the cards ----------
-  const NAV = '.vh-modes button, .mtv-card, .mtv-person, .mtv-ep-pic, .mtv-stab, .mtv-hero .primary, .mtv-top .mtv-acts button, .vh-card:not(.vh-dl), .vh-ep, .vh-hero .primary, .vh-now .primary, .vh-more, .vh-fold-h, .vh-tabs button, .vh-back, .vh-show-top .primary, .vh-ch-btns button';
-  const navTargets = () => [...homeEl.querySelectorAll(NAV)].filter((x) => x.offsetParent !== null && !x.disabled);
+  const NAV = '.vp-nav-b, .mtv-chips button, .mtv-back, .mtv-card, .mtv-person, .mtv-ep-pic, .mtv-stab, .mtv-hero .primary, .mtv-top .mtv-acts button, .vh-card:not(.vh-dl), .vh-ep, .vh-hero-b button, .vh-page-h .vh-hbtn, .vh-more, .vh-fold-h, .vh-tabs button, .vh-back, .vh-ch-btns button';
+  const navTargets = () => [...$('vp-nav').children, ...homeEl.querySelectorAll(NAV)].filter((x) => x.offsetParent !== null && !x.disabled);
   function homeMove(dir) {
     const all = navTargets();
     if (!all.length) return;
@@ -928,16 +1092,31 @@
     }
     if (best) go(best);
   }
-  const homeBack = () => { if (homeShow || homeChannel) { homeShow = null; homeChannel = null; homeSig = ''; paintHome(); return true; } return false; };
+  // Back a step: out of a search, a show or a channel, to the page it was opened from.
+  function homeBack() {
+    if (homeQ) { clearQ(); homeSig = ''; paintHome(); return true; }
+    if (!homeShow && !homeChannel) return false;
+    homeShow = null; homeChannel = null; homeSig = '';
+    paintHome();
+    homeEl.scrollTop = listAt;
+    return true;
+  }
+  function backBtn() {
+    const b = h('button', 'vh-back', `‹ ${pageName(page)}`);
+    b.type = 'button';
+    b.title = 'Back (Backspace)';
+    b.onclick = () => homeBack();
+    return b;
+  }
   $('vp-home').addEventListener('pointerdown', () => $('vp-home').classList.remove('vh-kbd'));
   function homeNav(e) {
     if (!homeOn || e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .vp-menu, .set-modal')) return false;
     const dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key];
     if (dir) { e.preventDefault(); homeMove(dir); return true; }
-    if (homeTab === 'mtv' && window.MoviesTv) { if (window.MoviesTv.key(e)) { e.preventDefault(); return true; } return false; }
-    if (e.key === 'Backspace' && homeBack()) { e.preventDefault(); return true; }
     if (e.key === '/') { e.preventDefault(); qIn.focus(); return true; }
+    if (page === 'mtv' && !homeQ && window.MoviesTv) { if (window.MoviesTv.key(e)) { e.preventDefault(); return true; } return false; }
+    if (e.key === 'Backspace' && homeBack()) { e.preventDefault(); return true; }
     return false;
   }
   // A controller (Xbox / PlayStation layout): the D-pad or left stick moves (on the home page) or seeks
@@ -968,16 +1147,19 @@
     osd(`Volume ${Math.round(vol * 100)}%`);
   }
   function padA() {
-    if (homeOn) { const a = document.activeElement; if (a && homeEl.contains(a) && a.matches(NAV)) a.click(); else homeMove('down'); return; }
+    if (homeOn) { const a = document.activeElement; if (a && a.matches(NAV)) a.click(); else homeMove('down'); return; }
     playPause();
   }
-  function padB() { if (homeOn) { homeBack(); return; } if (isFull()) full(false); else goHome(true); }
-  function padStart() { if (homeOn) { if (cur && !cur.follow) { goHome(false); video.play().catch(() => {}); } return; } playPause(); }
+  function padB() { if (homeOn) { if (!(page === 'mtv' && !homeQ && window.MoviesTv.key({ key: 'Backspace' }))) homeBack(); return; } if (setView) { closeSettings(); return; } if (epsOn) { toggleEps(false); return; } if (isFull()) full(false); else goHome(true); }
+  function padStart() { if (homeOn) { if (cur) resumeCur(); return; } playPause(); }
   addEventListener('gamepadconnected', () => { if (!padRAF) padRAF = requestAnimationFrame(padLoop); });
   function onKey(e) {
     if (!(document.body.classList.contains('mode-video') || (pipWin && e.view === pipWin)) || e.ctrlKey || e.metaKey || e.altKey) return;
     if (homeNav(e)) return;
+    if (homeOn && !(pipWin && e.view === pipWin)) return;
     if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .vp-menu, .set-modal')) return;
+    if (e.key === 'Escape' && !$('vp-keys').classList.contains('hidden')) { e.preventDefault(); keysHelp(); return; }
+    if (e.key === 'Escape' && epsOn && !homeOn) { e.preventDefault(); toggleEps(false); return; }
     if (e.key === 'Escape' && isFull()) { e.preventDefault(); full(false); return; }
     if (document.querySelector('.set-modal:not(.hidden)')) return;
     const k = e.key;
@@ -995,11 +1177,11 @@
       n: () => playNear('next'), N: () => playNear('next'), p: () => playNear('prev'), P: () => playNear('prev'),
       g: () => nudge('s', -0.1, true), G: () => nudge('s', -0.1, true), h: () => nudge('s', 0.1, true), H: () => nudge('s', 0.1, true),
       '-': () => nudge('a', -0.05, true), '=': () => nudge('a', 0.05, true), '+': () => nudge('a', 0.05, true),
-      z: toggleFill, Z: toggleFill, i: miniPlayer, I: miniPlayer,
+      e: () => toggleEps(), E: () => toggleEps(), z: toggleFill, Z: toggleFill, i: miniPlayer, I: miniPlayer,
       Home: () => seekTo(0), End: () => seekTo(dur() - 1),
     }[k] || (/^[0-9]$/.test(k) && cur ? () => seekTo((Number(k) / 10) * dur()) : null);
     if (!act || (!cur && k !== '?')) return;
-    if (cur && cur.follow && /^[aAcClLsSnNpPgGhH,.\[\]=+-]$|^Backspace$/.test(k)) { e.preventDefault(); osd('Not for a music video'); return; }
+    if (cur && cur.follow && /^[aAcCeElLsSnNpPgGhH,.\[\]=+-]$|^Backspace$/.test(k)) { e.preventDefault(); osd('Not for a music video'); return; }
     // (Space on a focused button: that button's own click, not play / pause too)
     if (k === ' ' && e.target.closest && e.target.closest('button') && e.target !== stage) return;
     e.preventDefault();
@@ -1015,17 +1197,31 @@
 
 
 
-  // ---------- Home: what you're watching, your shows and your videos, with pictures ----------
-  // Shown when nothing's open, and by ⌂ Home (the open video waits, paused). A show opens its own page:
-  // its picture, seasons as tabs, episodes with stills (a run of them plays while the pointer is on one).
-  let homeOn = true, homeShow = null, homeSeason = null, homeSig = '';
+  // ---------- The pages: Home, Shows (a show), Videos, Movies & TV, My list, History ----------
+  // Shown when nothing's being watched, and by the arrow over the video (which waits, paused, where it
+  // was). Watching: the video fills the window; the arrow goes back to the page you came from.
+  let homeOn = true, page = 'home', homeShow = null, homeSeason = null, homeSig = '', homeAt = 0, listAt = 0; // (homeAt: how far down the page was before watching; listAt: before a show or channel opened)
+  function paintWatch(inVideo = document.body.classList.contains('mode-video')) {
+    document.body.classList.toggle('vp-watching', inVideo && !homeOn);
+    overVideo();
+  }
   function goHome(on = true) {
+    const was = homeOn;
+    if (!on && was) homeAt = homeEl.scrollTop;
     homeOn = on;
     $('vp').classList.toggle('home', on);
-    if (on) { if (cur && !video.paused && !mini()) video.pause(); homeSig = ''; paintHome(); pollDls(); } else { homeShow = null; homeChannel = null; }
+    paintWatch();
+    if (on) {
+      if (isFull()) full(false);
+      closeSettings();
+      if (epsOn) toggleEps(false);
+      if (cur && !video.paused && !mini() && !cur.follow) video.pause();
+      homeSig = ''; paintHome(); pollDls();
+      if (!was) { homeEl.scrollTop = homeAt; refresh(); }
+    } else idleArm();
     placeGlow();
   }
-  $('vp-home-btn').onclick = () => goHome(true);
+  $('vp-home-btn').onclick = () => { if (pipWin) pipWin.close(); goHome(true); };
   // A 16:9 picture, asked for once it's about to scroll into sight.
   const picIO = new IntersectionObserver((ents) => {
     for (const en of ents) {
@@ -1090,25 +1286,22 @@
   try { folded = new Set(JSON.parse(localStorage.getItem('vp.homeFold') || '[]')); } catch { /* none */ }
   let homeQ = '', homeAll = false, homeChannel = null, yt = null, dls = [];
   const homeEl = $('vp-home');
-  const toolbar = h('div', 'vh-tools');
-  const qIn = h('input');
+  // One search box, over every page: your videos and shows, Movies & TV, YouTube.
+  const toolbar = h('div', 'vh-tools'), qBox = h('label', 'vh-q'), qIn = h('input');
   qIn.type = 'search';
-  qIn.placeholder = 'Search your videos…';
-  qIn.setAttribute('aria-label', 'Search your videos');
-  qIn.oninput = () => { homeQ = qIn.value.trim().toLowerCase(); homeSig = ''; paintHome(); };
-  qIn.onkeydown = (e) => { if (e.key === 'Enter' && homeQ && !homeEl.querySelector('.vh-card')) goYouTube(qIn.value.trim()); if (e.key === 'Escape') { qIn.value = ''; qIn.oninput(); } };
-  const sortSel = h('select');
-  sortSel.setAttribute('aria-label', 'Sort videos');
-  for (const [v, t] of [['new', 'Newest first'], ['name', 'By name'], ['size', 'Biggest first'], ['unwatched', 'Not watched first']]) { const o = h('option', null, t); o.value = v; sortSel.append(o); }
-  sortSel.value = homePref.sort;
-  sortSel.onchange = () => { homePref.sort = sortSel.value; saveHomePref(); homeSig = ''; paintHome(); };
-  const tbtn = (label, fn, title) => { const b = h('button', 'vh-tool', label); b.type = 'button'; if (title) b.title = title; b.onclick = fn; return b; };
-  const hideBtn = tbtn('Hide watched', () => { homePref.hide = !homePref.hide; saveHomePref(); homeSig = ''; paintHome(); }, 'Leave out videos you\'ve watched');
-  const luckyBtn = tbtn('🎲 Surprise me', () => surprise(), 'Play something you haven\'t watched yet');
-  const followBtn = tbtn('+ Follow a channel', () => { followBox.classList.toggle('hidden'); if (!followBox.classList.contains('hidden')) fIn.focus(); }, 'New uploads from a YouTube channel or playlist, downloaded for you');
-  const ytBtn = tbtn('', () => goYouTube(qIn.value.trim()));
-  ytBtn.classList.add('vh-yt');
-  toolbar.append(qIn, ytBtn, sortSel, hideBtn, luckyBtn, followBtn);
+  qIn.placeholder = 'Search your videos, films and shows';
+  qIn.setAttribute('aria-label', qIn.placeholder);
+  const readQ = () => { homeQ = qIn.value.trim().toLowerCase(); findMore(); };
+  const clearQ = () => { if (qIn.value) { qIn.value = ''; readQ(); } };
+  qIn.oninput = () => { const was = homeQ; readQ(); homeSig = ''; paintHome(); if (!was !== !homeQ) homeEl.scrollTop = 0; };
+  qIn.onkeydown = (e) => { if (e.key === 'Enter' && homeQ && !homeEl.querySelector('.vh-body .vh-card, .vh-body .mtv-card')) goYouTube(qIn.value.trim()); if (e.key === 'Escape') { e.stopPropagation(); if (qIn.value) { qIn.value = ''; qIn.oninput(); } else qIn.blur(); } };
+  qBox.append(ico(h('span'), 'search'), qIn);
+  const luckyBtn = h('button', 'vh-tool');
+  luckyBtn.type = 'button';
+  luckyBtn.title = 'Play something you haven\'t watched yet';
+  luckyBtn.onclick = () => surprise();
+  ico(luckyBtn, 'dice').append(h('span', null, 'Surprise me'));
+  toolbar.append(qBox, luckyBtn);
   // Following a channel or playlist: its link, and how many of its newest to get now.
   const followBox = h('form', 'vh-follow hidden');
   const fIn = h('input');
@@ -1144,22 +1337,11 @@
   };
   const dlBox = h('section', 'vh-sec vh-dls hidden');
   const homeBody = h('div', 'vh-body');
-  // Two pages: your videos, and Movies & TV (src/movies-tv.js: films and shows, played from your files
-  // or your own media server)
-  let homeTab = localStorage.getItem('vp.homeTab') === 'mtv' && window.MoviesTv ? 'mtv' : 'mine';
-  const modes = h('div', 'vh-modes');
-  modes.setAttribute('role', 'tablist');
   const mtvEl = h('div', 'vh-mtv hidden');
-  for (const [k, label] of [['mine', 'Your videos'], ['mtv', 'Movies & TV']]) {
-    if (k === 'mtv' && !window.MoviesTv) continue;
-    const b = h('button', null, label);
-    b.type = 'button';
-    b.dataset.tab = k;
-    b.setAttribute('role', 'tab');
-    b.onclick = () => { if (homeTab === k) return; homeTab = k; localStorage.setItem('vp.homeTab', k); homeEl.scrollTop = 0; homeSig = ''; paintHome(); };
-    modes.append(b);
-  }
-  homeEl.append(modes, toolbar, followBox, homeBody, mtvEl);
+  const toast = h('div', 'vh-toast');
+  toast.setAttribute('role', 'status');
+  homeEl.append(toolbar, followBox, homeBody, mtvEl);
+  $('vp').append(toast);
   // Words in the search box: on YouTube (the Video Downloader's search: its results there)
   function goYouTube(q) {
     if (!q) return;
@@ -1208,7 +1390,7 @@
     for (const x of (shows ? shows.shows : []).slice().sort((a, b) => b.at - a.at)) {
       if (!x.watched || x.watched >= x.count) continue;
       const e = x.seasons.flatMap((n) => n.eps).find((y) => y.file === x.upNext);
-      if (e && !goingSet.has(e.file) && !doneOf(e)) upNext.push({ show: x, e });
+      if (e && !goingSet.has(e.file) && !doneOf(e) && !(cur && cur.file === e.file)) upNext.push({ show: x, e });
     }
     // Recently added: the last week's, newest first (episodes too)
     const eps = (shows ? shows.shows : []).flatMap((x) => x.seasons.flatMap((n) => n.eps.map((e) => ({ ...e, showName: x.name }))));
@@ -1415,76 +1597,214 @@
     (fresh.length ? allBox : cancel).focus();
   }
 
+  // Saved here to watch: shows and files of your own (films and shows from Movies & TV: src/movies-tv.js)
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem('vp.mylist') || '[]').filter((x) => x && x.k && x.id); } catch { /* none */ }
+  const isSaved = (k, id) => saved.some((x) => x.k === k && x.id === id);
+  function save(k, id) {
+    saved = isSaved(k, id) ? saved.filter((x) => !(x.k === k && x.id === id)) : [{ k, id }, ...saved].slice(0, 500);
+    try { localStorage.setItem('vp.mylist', JSON.stringify(saved)); } catch { /* not kept */ }
+    homeSig = '';
+    paintHome();
+  }
+  const showOf = (file) => (shows ? shows.shows.find((x) => x.seasons.some((n) => n.eps.some((e) => e.file === file))) : null) || null;
+  const showBy = (key) => (shows ? shows.shows.find((x) => x.key === key) : null) || null;
+  function epOf(file) {
+    for (const x of shows ? shows.shows : []) for (const n of x.seasons) for (const e of n.eps) if (e.file === file) return { ...e, show: x.name };
+    return null;
+  }
+  const again = () => { homeSig = ''; paintHome(); };
+
+  // ---------- The menu: the sidebar's pages ----------
+  const PAGES = [['home', 'Home'], ['shows', 'Shows'], ['videos', 'Videos'], ...(window.MoviesTv ? [['mtv', 'Movies & TV']] : []), ['list', 'My list'], ['history', 'History']];
+  const pageName = (p) => (PAGES.find((x) => x[0] === p) || PAGES[0])[1];
+  const navEl = $('vp-nav');
+  for (const [k, label] of PAGES) {
+    const b = h('button', 'vp-nav-b');
+    b.type = 'button';
+    b.dataset.page = k;
+    ico(b, k);
+    b.append(h('span', null, label));
+    b.onclick = () => setPage(k);
+    navEl.append(b);
+  }
+  function setPage(k) {
+    const same = page === k && !homeQ && !homeShow && !homeChannel;
+    page = k;
+    homeShow = null; homeChannel = null; homeAll = false;
+    clearQ();
+    if (k === 'mtv' && same) window.MoviesTv.home();
+    if (k === 'history' || k === 'list') loadLists();
+    homeEl.scrollTop = 0; homeAt = 0;
+    homeSig = '';
+    if (homeOn) paintHome(); else goHome(true);
+  }
+  let hist = null, tmdbList = [];
+  async function loadLists() {
+    const [a, b] = await Promise.all([page === 'history' && api.vpHistory ? api.vpHistory().catch(() => null) : hist, page === 'list' && window.MoviesTv ? window.MoviesTv.list() : tmdbList]);
+    hist = a; tmdbList = b || [];
+    if (page === 'history' || page === 'list') paintHome();
+  }
+  // (Movies & TV opened from another page, by a card there; ‹ Back from it goes back to that page)
+  if (window.MoviesTv) {
+    window.MoviesTv.visit = () => {
+      if (page === 'mtv' && !homeQ && homeOn) return null;
+      const from = { page, q: qIn.value, at: homeEl.scrollTop };
+      page = 'mtv'; homeShow = null; homeChannel = null;
+      clearQ();
+      homeSig = '';
+      if (homeOn) paintHome(); else goHome(true);
+      return from;
+    };
+    window.MoviesTv.leave = (from) => { page = from.page; qIn.value = from.q; readQ(); homeSig = ''; if (page === 'list') loadLists(); paintHome(); homeEl.scrollTop = from.at; };
+  }
+
+  // A page's heading: its name, how many, its settings.
+  function pageHead(title, count, ...tools) {
+    const d = h('div', 'vh-page-h');
+    d.append(h('h2', null, title));
+    if (count) d.append(h('span', 'vh-count', count));
+    d.append(h('span', 'vp-gap'), ...tools);
+    return d;
+  }
+  const hideBtn = () => { const b = headBtn('Hide watched', () => { homePref.hide = !homePref.hide; saveHomePref(); again(); }); b.classList.toggle('on', homePref.hide); b.setAttribute('aria-pressed', String(homePref.hide)); b.dataset.k = 'hide'; return b; };
+  const movieOf = (f) => f.movie || ((shows ? shows.rest.find((x) => x.file === f.file) : null) || {}).movie;
+  const titled = (f) => (!metaOf(f.file) && movieOf(f) ? movieOf(f).title : (metaOf(f.file) && metaOf(f.file).title) || f.name.replace(/\.[^.]+$/, ''));
+  const say = (el, title, text, ...btns) => { const e = h('div', 'vh-empty'), r = h('div', 'vh-empty-row'); r.append(...btns); e.append(h('b', null, title), h('p', null, text)); if (btns.length) e.append(r); el.append(e); };
+  const bigBtn = (cls, label, fn) => { const b = h('button', cls, label); b.type = 'button'; b.onclick = fn; return b; };
+  // One of your videos, as a card: its name, its channel or year, size and date; + saves it to My list.
+  function mine(f, key, sub) {
+    const m = metaOf(f.file);
+    const c = videoCard(f, titled(f), sub || [m && m.channel, f.movie && !m ? f.movie.year : '', size(f.size), dateOf(f)].filter(Boolean).slice(0, 3).join(' · '));
+    c.dataset.k = `${key}:${f.file}`;
+    saveBtn(c, 'file', f.file, titled(f));
+    return c;
+  }
+  function saveBtn(c, k, id, name) {
+    const on = isSaved(k, id), b = h('button', `vh-x vh-save${on ? ' on' : ''}`);
+    b.type = 'button';
+    ico(b, on ? 'check' : 'list');
+    b.title = on ? 'In My list: take it off' : 'Add to My list';
+    b.setAttribute('aria-label', `${on ? 'Take off' : 'Add to'} My list: ${name}`);
+    b.onclick = (e) => { e.stopPropagation(); save(k, id); };
+    c.querySelector('.vh-pic').append(b);
+  }
+  // A show's poster: its folder's own picture, else TMDB's, else a frame of it with its name.
+  function showCard(x) {
+    const files = x.seasons.flatMap((n) => n.eps.map((e) => e.file));
+    const p = pic(async () => {
+      const own = api.vpPoster ? await api.vpPoster(files).catch(() => null) : null;
+      if (own && own.own && !own.wide) return own.url;
+      const a = await aboutShow(x.name);
+      if (a && a.poster) return a.poster;
+      p.classList.add('named');
+      return own && own.url;
+    }, x.name);
+    p.classList.add('tall');
+    bar(p, x.watched / x.count);
+    const upE = x.seasons.flatMap((n) => n.eps).find((e) => e.file === x.upNext);
+    const c = card(x.name, x.watched === x.count ? `All ${x.count} watched` : x.watched && upE ? `Next: ${epCode(upE)}` : `${x.seasons.length > 1 ? `${x.seasons.length} seasons` : `${x.count} episode${x.count === 1 ? '' : 's'}`}`, p, () => openShowPage(x.key));
+    c.dataset.k = `s:${x.key}`;
+    return c;
+  }
+  // What a show of yours is about (TMDB, by its name; looked up once, kept). Off in Video folders.
+  let aboutOn = true;
+  try { aboutOn = localStorage.getItem('vp.about') !== '0'; } catch { /* on */ }
+  let abouts = {};
+  try { abouts = JSON.parse(localStorage.getItem('vp.abouts') || '{}') || {}; } catch { /* none */ }
+  const aboutWait = new Map();
+  let aboutQ = Promise.resolve(), aboutOff = 0;
+  function aboutShow(name) {
+    const k = name.toLowerCase(), a = abouts[k];
+    if (!aboutOn || !window.MoviesTv) return Promise.resolve(null);
+    if (a && Date.now() - a.at < (a.id ? 90 : 7) * 864e5) return Promise.resolve(a.id ? a : null);
+    // (couldn't get there: not asked again for 5 minutes)
+    if (Date.now() - aboutOff < 3e5) return Promise.resolve(null);
+    if (aboutWait.has(k)) return aboutWait.get(k);
+    // (one at a time)
+    const p = aboutQ.then(() => window.MoviesTv.about(name)).then((r) => {
+      abouts[k] = { ...(r || {}), at: Date.now() };
+      const ks = Object.keys(abouts);
+      if (ks.length > 400) delete abouts[ks[0]];
+      try { localStorage.setItem('vp.abouts', JSON.stringify(abouts)); } catch { /* not kept */ }
+      return r;
+    }).catch(() => { aboutOff = Date.now(); return null; }).finally(() => aboutWait.delete(k));
+    aboutQ = p;
+    aboutWait.set(k, p);
+    return p;
+  }
+
+  function paintNav() { for (const b of navEl.children) { const on = b.dataset.page === page; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); } }
   function paintHome() {
     if (!homeOn) return;
+    paintNav();
     // (Movies & TV: its own page, kept as it was)
-    for (const b of modes.children) b.setAttribute('aria-selected', String(b.dataset.tab === homeTab));
-    const mtv = homeTab === 'mtv' && !homeShow && !homeChannel;
-    modes.classList.toggle('hidden', !!(homeShow || homeChannel));
+    const mtv = page === 'mtv' && !homeQ;
     mtvEl.classList.toggle('hidden', !mtv);
     homeBody.classList.toggle('hidden', mtv);
-    if (mtv) { toolbar.classList.add('hidden'); followBox.classList.add('hidden'); if (homeSig !== 'mtv') { homeSig = 'mtv'; window.MoviesTv.show(mtvEl, homeEl); } return; }
-    const sig = JSON.stringify([homeShow, homeSeason, homeChannel, homeQ, homePref, homeAll, [...folded], cur && cur.file, list && list.going.map((f) => [f.file, Math.round(f.t / 30)]),
-      shows && shows.shows.map((x) => [x.key, x.watched, x.upNext]), shows && shows.rest.map((f) => [f.file, f.seen && f.seen.done]), shows && shows.folders,
-      yt && [yt.follows.map((s) => [s.id, s.name, s.keep, s.days, s.quality, s.shorts, s.error, s.last]), Object.keys(yt.meta).length, yt.prefs],
+    if (mtv) { followBox.classList.add('hidden'); if (homeSig !== 'mtv') { homeSig = 'mtv'; window.MoviesTv.show(mtvEl, homeEl); } return; }
+    const sig = JSON.stringify([page, homeShow, homeSeason, homeChannel, homeQ, homePref, homeAll, [...folded], saved, hist && hist.map((f) => [f.file, f.at]), tmdbList.map((x) => x.id), cur && [cur.file, Math.round(abs() / 30)], !!pipWin, list && list.going.map((f) => [f.file, Math.round(f.t / 30)]),
+      shows && shows.shows.map((x) => [x.key, x.watched, x.upNext, x.count]), shows && shows.rest.map((f) => [f.file, f.seen && f.seen.done]), shows && shows.folders,
+      yt && [yt.follows.map((s) => [s.id, s.name, s.keep, s.days, s.quality, s.shorts, s.error, s.last]), Object.keys(yt.meta).length, yt.prefs, yt.checking],
       recs && [recs.mode, recs.signedIn, recs.busy, recs.error, recs.groups.map((g) => [g.key, g.items.map((x) => x.id).join()])], [...getting.keys()]]);
     if (sig === homeSig) return;
     homeSig = sig;
     const el = homeBody, keep = homeEl.scrollTop;
     const focusKey = document.activeElement && homeEl.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+    // (made beside it, then put in at once: the page doesn't jump)
+    const out = h('div');
+    if (homeQ || homeShow || homeChannel || page !== 'videos') followBox.classList.add('hidden');
+    if (homeQ) paintResults(out);
+    else if (homeShow && showBy(homeShow)) paintShowPage(out);
+    else if (homeChannel) paintChannelPage(out);
+    else ({ home: paintStart, shows: paintShows, videos: paintVideos, list: paintMyList, history: paintHistory }[page] || paintStart)(out);
     el.textContent = '';
-    const page = homeShow || homeChannel;
-    toolbar.classList.toggle('hidden', !!page);
-    if (page) followBox.classList.add('hidden');
-    hideBtn.setAttribute('aria-pressed', String(homePref.hide));
-    hideBtn.classList.toggle('on', homePref.hide);
-    sortSel.value = homePref.sort;
-    ytBtn.classList.toggle('hidden', !homeQ);
-    ytBtn.textContent = `Search YouTube for “${qIn.value.trim().slice(0, 40)}” ›`;
-    if (homeShow) { paintShowPage(el); return; }
-    if (homeChannel) { paintChannelPage(el); return; }
-    const d = homeData();
-    // What's open (paused while you're here), else the big picture: what to carry on with
-    if (!homeQ && cur && !cur.follow) {
-      const now = h('div', 'vh-now'), c = cur, t = abs();
-      const p = pic(() => api.vpStill(c.file, t));
-      bar(p, dur() ? t / dur() : 0);
-      const tx = h('div', 'vh-now-t');
-      const back = h('button', 'primary', '▶ Back to it');
-      back.type = 'button';
-      back.onclick = () => { goHome(false); video.play().catch(() => {}); };
-      tx.append(h('small', null, 'Open now'), h('b', null, c.info.title || c.file.split(/[\\/]/).pop()), h('span', 'vh-s', `${clock(t)} of ${clock(dur())}`), back);
-      now.append(p, tx);
-      el.append(now);
-    } else if (!homeQ) {
-      const g = d.going[0], u = d.upNext[0], r = d.recent[0];
-      const pickHero = g ? { file: g.file, at: g.t, title: nice(g), sub: `${clock(Math.max(0, g.d - g.t))} left`, label: '▶ Carry on', small: 'Continue watching' }
-        : u ? { file: u.e.file, at: '0.3', title: `${u.show.name} · ${epCode(u.e)}`, sub: u.e.title || '', label: '▶ Play next', small: 'Up next', show: u.show }
-        : r ? { file: r.file, at: '0.25', title: r.showName ? `${r.showName} · ${epCode(r)}` : (metaOf(r.file) && metaOf(r.file).title) || r.name.replace(/\.[^.]+$/, ''), sub: `Added ${dateOf(r)}`, label: '▶ Play', small: 'New' } : null;
-      if (pickHero) {
-        const hero = h('div', 'vh-hero');
-        const bg = h('div', 'vh-hero-bg');
-        const shown = (u2) => { const url = u2 && (typeof u2 === 'string' ? u2 : u2.url); if (url) bg.style.backgroundImage = `url("${url}")`; };
-        (pickHero.show && api.vpPoster ? api.vpPoster(pickHero.show.seasons.flatMap((n) => n.eps.map((e) => e.file))) : api.vpStill(pickHero.file, pickHero.at)).then(shown).catch(() => {});
-        const go = h('button', 'primary', pickHero.label);
-        go.type = 'button';
-        go.dataset.k = 'hero';
-        go.onclick = () => load(pickHero.file);
-        hero.append(bg, h('small', null, pickHero.small), h('h2', null, pickHero.title), h('p', null, pickHero.sub), go);
-        el.append(hero);
-      }
+    el.append(...out.childNodes);
+    homeEl.scrollTop = keep;
+    // (the card you were on, still focused after a repaint)
+    if (focusKey) { const f = [...homeEl.querySelectorAll('[data-k]')].find((x) => x.dataset.k === focusKey); if (f) f.focus({ preventScroll: true }); }
+  }
+
+  // ---------- Home: what to carry on with, big; then what you're in the middle of, your shows, what's new ----------
+  const resumeCur = () => { if (pipWin) { pipWin.close(); return; } if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {}); goHome(false); if (!cur.follow) video.play().catch(() => {}); };
+  function hero(p) {
+    const el = h('div', 'vh-hero'), bg = h('div', 'vh-hero-bg');
+    const shown = (u) => { const url = u && (typeof u === 'string' ? u : u.url); if (url) bg.style.backgroundImage = `url("${url}")`; };
+    api.vpStill(p.file, p.at).then(shown).catch(() => {});
+    const btns = h('div', 'vh-hero-b'), go = bigBtn('primary', p.label, p.go);
+    go.dataset.k = 'hero';
+    btns.append(go);
+    const x = showOf(p.file);
+    if (x && x.count > 1) { const b = bigBtn('ghost', 'All episodes', () => openShowPage(x.key)); b.dataset.k = 'hero2'; btns.append(b); }
+    el.append(bg, h('small', null, p.small), h('h2', null, p.title), h('p', null, p.sub));
+    if (p.frac > 0) { const b = h('span', 'vh-hero-p'); bar(b, p.frac); el.append(b); }
+    el.append(btns);
+    return el;
+  }
+  const epLine = (e) => `Season ${e.season}, episode ${e.ep}${e.title ? `: ${e.title}` : ''}`;
+  function heroFor(d) {
+    if (cur && !cur.follow) {
+      const e = epOf(cur.file), t = abs(), D = dur();
+      return { file: cur.file, at: t, small: mini() ? 'Playing in the mini player' : 'Where you left off', title: $('vp-title').textContent, sub: e ? epLine(e) : $('vp-sub').textContent, frac: D ? t / D : 0, label: mini() ? 'Bring it back here' : `Carry on, ${clock(Math.max(0, D - t))} left`, go: resumeCur };
     }
+    const g = d.going[0], u = d.upNext[0], r = d.recent[0];
+    if (g) return { file: g.file, at: g.t, small: 'Where you left off', title: g.ep ? g.ep.show : titled(g), sub: g.ep ? epLine(g.ep) : (metaOf(g.file) && metaOf(g.file).channel) || '', frac: g.d ? g.t / g.d : 0, label: `Carry on, ${clock(Math.max(0, g.d - g.t))} left`, go: () => load(g.file) };
+    if (u) return { file: u.e.file, at: '0.3', small: 'Next episode', title: u.show.name, sub: epLine(u.e), frac: 0, label: 'Play', go: () => load(u.e.file) };
+    if (r) return { file: r.file, at: '0.25', small: 'New here', title: r.showName || titled(r), sub: r.showName ? epLine(r) : `Added ${dateOf(r)}`, frac: 0, label: 'Play', go: () => load(r.file) };
+    return null;
+  }
+  function paintStart(el) {
+    const d = homeData(), top = heroFor(d);
+    if (top) el.append(hero(top));
     // Downloading now (painted on its own as it goes: paintDls)
-    if (!homeQ) { el.append(dlBox); paintDls(); }
-    // Continue watching
-    const going = d.going.filter((f) => matchQ(f.name, f.ep && f.ep.show));
-    if (going.length) {
+    el.append(dlBox); paintDls();
+    // Continue watching: what you're in the middle of, then the next episode of your other shows
+    if (d.going.length || d.upNext.length) {
       const [s, row] = sec('Continue watching', 'vh-row');
-      for (const f of going) {
+      for (const f of d.going) {
         const p = pic(() => api.vpStill(f.file, f.t));
         bar(p, f.d ? f.t / f.d : 0);
-        p.append(h('span', 'vh-play', '▶'));
-        const c = card(nice(f), `${f.ep && f.ep.title ? `${f.ep.title} · ` : ''}${clock(Math.max(0, f.d - f.t))} left`, p, () => load(f.file));
+        const c = card(f.ep ? nice(f) : titled(f), `${clock(Math.max(0, f.d - f.t))} left`, p, () => load(f.file));
         c.dataset.k = `g:${f.file}`;
         const x = h('button', 'vh-x', '✕');
         x.type = 'button';
@@ -1494,166 +1814,219 @@
         p.append(x);
         row.append(c);
       }
-      el.append(s);
-    }
-    // Up next
-    const up = d.upNext.filter((u) => matchQ(u.show.name, u.e.title));
-    if (up.length) {
-      const [s, row] = sec('Up next', 'vh-row');
-      for (const u of up) {
-        const c = videoCard(u.e, `${u.show.name} · ${epCode(u.e)}`, u.e.title || `Episode ${u.e.ep}`, '0.3');
+      for (const u of d.upNext) {
+        const c = videoCard(u.e, `${u.show.name} · ${epCode(u.e)}`, 'Next episode', '0.3');
         c.dataset.k = `u:${u.e.file}`;
         row.append(c);
       }
       el.append(s);
     }
-    // Watch later
-    const later = d.later.filter((f) => hideOk(f) && matchQ(f.name, metaOf(f.file) && metaOf(f.file).channel));
-    if (later.length || (!homeQ && d.later.length)) {
-      const [s, row, hd] = sec('Watch later', 'vh-row');
-      hd.append(headSel('Watched ones', [[0, 'Kept'], [1, 'To the Recycle Bin after a day'], [7, 'To the Recycle Bin after 7 days']], (yt && yt.prefs.laterDays) || 0, async (v) => { await api.ytPrefs({ laterDays: Number(v) }).catch(() => {}); refresh(); }));
-      for (const f of later) {
-        const m = metaOf(f.file);
-        const c = videoCard(f, (m && m.title) || f.name.replace(/\.[^.]+$/, ''), [m && m.channel, `saved ${dateOf(f)}`].filter(Boolean).join(' · '));
-        c.dataset.k = `l:${f.file}`;
-        row.append(c);
-      }
-      if (!later.length) row.append(h('p', 'vh-none', 'All watched.'));
+    const sh = shows ? shows.shows.slice().sort((a, b) => b.at - a.at) : [];
+    if (sh.length) {
+      const [s, row, hd] = sec('Your shows', 'vh-row vh-posters');
+      if (sh.length > 6) hd.append(headBtn(`All ${sh.length}`, () => setPage('shows')));
+      for (const x of sh.slice(0, 16)) row.append(showCard(x));
       el.append(s);
     }
-    // Recommendations
-    const recTail = paintRecs(el);
-    // Recently added
-    const recent = d.recent.filter((f) => matchQ(f.name, f.showName));
-    if (recent.length && !homeQ) {
+    if (d.recent.length) {
       const [s, row] = sec('Recently added', 'vh-row');
-      for (const f of recent) {
-        const m = metaOf(f.file);
-        const c = videoCard(f, f.showName ? `${f.showName} · ${epCode(f)}` : (m && m.title) || f.name.replace(/\.[^.]+$/, ''), [m && m.channel, `added ${dateOf(f)}`].filter(Boolean).join(' · '));
+      for (const f of d.recent) {
+        const c = f.showName ? videoCard(f, `${f.showName} · ${epCode(f)}`, `Added ${dateOf(f)}`) : mine(f, 'r');
         c.dataset.k = `r:${f.file}`;
         row.append(c);
       }
       el.append(s);
     }
-    // Channels
-    const chans = d.channels.filter((c) => matchQ(c.name) || c.files.some((f) => matchQ(f.yt.title)));
-    if (chans.length) {
-      const [s, grid, hd] = sec('Channels', 'vh-grid');
-      if (recs && recs.signedIn) hd.append(headBtn('Bring in your YouTube subscriptions', () => importSubs()));
-      if (yt && yt.follows.length) hd.append(headBtn(yt.checking ? 'Checking…' : 'Check for new videos', async (e) => { e.target.textContent = 'Checking…'; await api.ytCheck().catch(() => {}); refresh(); }));
-      hd.append(headSel('Watched YouTube downloads', [[0, 'Kept'], [7, 'To the Recycle Bin after 7 days'], [30, 'To the Recycle Bin after 30 days']], (yt && yt.prefs.cleanDays) || 0, async (v) => { await api.ytPrefs({ cleanDays: Number(v) }).catch(() => {}); refresh(); }));
-      for (const c of chans) {
-        const files = c.files.filter(hideOk);
-        const newest = c.files[0];
-        const p = pic(newest ? () => api.vpStill(newest.file, '0.2') : null, c.name);
-        const notSeen = c.files.filter((f) => !doneOf(f) && !(f.seen && f.seen.t > 10)).length;
-        if (notSeen) p.append(h('span', 'vh-new', `${notSeen} new`));
-        if (c.follow) p.append(h('span', 'vh-follow-tag', 'Following'));
-        const sub = c.follow && c.follow.error ? `! ${c.follow.error}` : `${files.length} video${files.length === 1 ? '' : 's'}${c.follow && !c.files.length ? ' · the first ones are on their way' : ''}`;
-        const cd = card(c.name, sub, p, () => { homeChannel = c.key; homeSig = ''; paintHome(); homeEl.scrollTop = 0; });
-        cd.dataset.k = `c:${c.key}`;
-        grid.append(cd);
-      }
-      el.append(s);
-    }
-    // Shows
-    const sh = shows ? shows.shows.filter((x) => matchQ(x.name) && (!homePref.hide || x.watched < x.count)) : [];
-    if (sh.length) {
-      const [s, grid] = sec('Shows', 'vh-grid');
-      for (const x of sh) {
-        const files = x.seasons.flatMap((n) => n.eps.map((e) => e.file));
-        const p = pic(() => api.vpPoster(files), x.name);
-        bar(p, x.watched / x.count);
-        const upE = x.seasons.flatMap((n) => n.eps).find((e) => e.file === x.upNext);
-        const sub = x.watched === x.count ? `All ${x.count} watched` : x.watched && upE ? `Next: ${epCode(upE)}` : `${x.seasons.length > 1 ? `${x.seasons.length} seasons · ` : ''}${x.count} episodes`;
-        const c = card(x.name, sub, p, () => openShowPage(x.key));
-        c.dataset.k = `s:${x.key}`;
-        grid.append(c);
-      }
-      el.append(s);
-    }
-    // Movies
-    const mv = sortVideos(d.movies.filter((f) => hideOk(f) && matchQ(f.name, f.movie.title)));
-    if (mv.length) {
-      const [s, grid] = sec('Movies', 'vh-grid');
-      for (const f of mv) {
-        const c = videoCard(f, f.movie.title, `${f.movie.year} · ${size(f.size)}`, '0.15');
-        c.dataset.k = `m:${f.file}`;
-        grid.append(c);
-      }
-      el.append(s);
-    }
-    // Other videos: newest first (or as you sort them), all of them, or by folder
-    const vids = sortVideos(d.videos.filter((f) => hideOk(f) && matchQ(f.name)));
-    if (vids.length) {
-      const [s, grid, hd] = sec('Videos', 'vh-grid');
-      const fb = headBtn(homePref.byFolder ? '▦ All together' : '▤ By folder', () => { homePref.byFolder = !homePref.byFolder; saveHomePref(); homeSig = ''; paintHome(); });
-      hd.append(h('span', 'vh-count', String(vids.length)), fb);
-      const one = (f) => { const c = videoCard(f, f.name.replace(/\.[^.]+$/, ''), `${size(f.size)} · ${dateOf(f)}`); c.dataset.k = `v:${f.file}`; return c; };
-      if (homePref.byFolder) {
-        grid.className = 'vh-folders';
-        const by = new Map();
-        for (const f of vids) { const dd = dirOf(f.file); if (!by.has(dd)) by.set(dd, []); by.get(dd).push(f); }
-        for (const [dd, fs] of [...by].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))) {
-          const box = h('div', 'vh-fold');
-          const shut = folded.has(dd);
-          const tb = h('button', `vh-fold-h${shut ? ' shut' : ''}`);
-          tb.type = 'button';
-          tb.dataset.k = `d:${dd}`;
-          tb.setAttribute('aria-expanded', String(!shut));
-          tb.title = dd;
-          tb.append(h('span', 'vh-fold-c', shut ? '▸' : '▾'), h('b', null, dd.split(/[\\/]/).slice(-2).join(' › ')), h('span', 'vh-count', String(fs.length)));
-          tb.onclick = () => { if (folded.has(dd)) folded.delete(dd); else folded.add(dd); try { localStorage.setItem('vp.homeFold', JSON.stringify([...folded].slice(-200))); } catch { /* not kept */ } homeSig = ''; paintHome(); };
-          box.append(tb);
-          if (!shut) { const g2 = h('div', 'vh-grid'); for (const f of fs) g2.append(one(f)); box.append(g2); }
-          grid.append(box);
-        }
-      } else {
-        const n = homeAll || homeQ ? vids.length : Math.min(vids.length, 60);
-        for (const f of vids.slice(0, n)) grid.append(one(f));
-        if (n < vids.length) {
-          const more = h('button', 'vh-more', `Show all ${vids.length}`);
-          more.type = 'button';
-          more.dataset.k = 'more';
-          more.onclick = () => { homeAll = true; homeSig = ''; paintHome(); };
-          s.append(more);
-        }
-      }
-      el.append(s);
-    }
-    if (recTail === 'tail' && !homeQ && api.ytRecs) {
+    paintLater(el, d);
+    // Recommendations
+    if (paintRecs(el) === 'tail') {
       const s = h('section', 'vh-sec vh-recs-off');
       const hd = h('div', 'vh-h');
       hd.append(h('b', null, 'Recommendations'));
-      hd.append(headSel('', [['account', 'From your YouTube account'], ['public', 'Without signing in'], ['off', 'Off']], recs.mode, async (v) => { recs = await api.ytRecsMode(v).catch(() => recs); homeSig = ''; paintHome(); if (v !== 'off') loadRecs(true); }));
+      hd.append(headSel('', [['account', 'From your YouTube account'], ['public', 'Without signing in'], ['off', 'Off']], recs.mode, async (v) => { recs = await api.ytRecsMode(v).catch(() => recs); again(); if (v !== 'off') loadRecs(true); }));
       if (recs.mode !== 'off') hd.append(h('span', 'vh-count', recs.busy ? 'Looking for some…' : 'None yet: they come from what you download from YouTube and watch'));
       s.append(hd);
       el.append(s);
     }
-    if (!el.querySelector('.vh-sec:not(.vh-dls):not(.vh-recs-off), .vh-now, .vh-hero')) {
-      const e = h('div', 'vh-empty');
-      const row = h('div', 'vh-empty-row');
-      if (homeQ) {
-        const go = h('button', 'primary', `Search YouTube for “${qIn.value.trim().slice(0, 40)}”`);
-        go.type = 'button';
-        go.onclick = () => goYouTube(qIn.value.trim());
-        row.append(go);
-        e.append(h('b', null, 'Nothing here matches'), h('p', null, homePref.hide ? 'Watched videos are hidden (Hide watched, above).' : 'None of your videos, shows or channels have that in their name.'), row);
-      } else {
-        const open = h('button', 'primary', 'Open a video…');
-        open.type = 'button';
-        open.onclick = () => $('vp-open').click();
-        const add = h('button', 'ghost', '+ Add a folder');
-        add.type = 'button';
-        add.onclick = async () => { const f = await api.vpFolderAdd().catch(() => null); if (f) refresh(true); };
-        row.append(open, add);
-        e.append(h('b', null, shows ? 'Your videos will show up here' : 'Looking for your videos…'), h('p', null, 'Videos you download with Nabbit land here on their own. Add the folders your shows are in and they\'re put together by show and season (from names like "S02E07"). Follow a YouTube channel (above) and its new videos come here too. Or drop a video anywhere on this window.'), row);
-      }
-      el.append(e);
+    if (!el.querySelector('.vh-sec:not(.vh-dls):not(.vh-recs-off), .vh-hero')) nothing(el);
+  }
+  const addFolder = async () => { const f = await api.vpFolderAdd().catch(() => null); if (f) { shows = null; again(); refresh(true); } return f; };
+  function nothing(el) {
+    say(el, shows ? 'Your videos will show up here' : 'Looking for your videos…', 'Videos you download with Nabbit land here on their own. Add the folders your shows are in and they\'re put together by show and season (from names like "S02E07"). Or drop a video anywhere on this window.',
+      bigBtn('primary', 'Open a video…', () => $('vp-pick').click()), bigBtn('ghost', 'Add a folder…', addFolder));
+  }
+  function paintLater(el, d) {
+    const later = d.later.filter(hideOk);
+    if (!d.later.length) return;
+    const [s, row, hd] = sec('Watch later', 'vh-row');
+    hd.append(headSel('Watched ones', [[0, 'Kept'], [1, 'To the Recycle Bin after a day'], [7, 'To the Recycle Bin after 7 days']], (yt && yt.prefs.laterDays) || 0, async (v) => { await api.ytPrefs({ laterDays: Number(v) }).catch(() => {}); refresh(); }));
+    for (const f of later) row.append(mine(f, 'l'));
+    if (!later.length) row.append(h('p', 'vh-none', 'All watched.'));
+    el.append(s);
+  }
+
+  // ---------- Shows ----------
+  function paintShows(el) {
+    const all = shows ? shows.shows : [];
+    const by = homePref.shows === 'name' ? (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) : (a, b) => b.at - a.at || a.name.localeCompare(b.name);
+    const sh = all.filter((x) => !homePref.hide || x.watched < x.count).sort(by);
+    if (!all.length) { el.append(pageHead('Shows')); if (shows) say(el, 'No shows found yet', 'Add the folder your shows are in: episodes are found by their names, like "S02E07".', bigBtn('primary', 'Add a folder…', addFolder)); else say(el, 'Looking through your video folders…', ''); return; }
+    el.append(pageHead('Shows', String(all.length), headSel('Sort', [['at', 'Last watched'], ['name', 'By name']], homePref.shows || 'at', (v) => { homePref.shows = v; saveHomePref(); again(); }), hideBtn()));
+    const g = h('div', 'vh-posters grid');
+    for (const x of sh) g.append(showCard(x));
+    if (!sh.length) g.append(h('p', 'vh-none', 'All watched.'));
+    el.append(g);
+  }
+
+  // ---------- Videos: everything that isn't an episode; films, downloads and channels among it ----------
+  let vidKind = 'all';
+  function paintVideos(el) {
+    const d = homeData();
+    const chan = d.channels.flatMap((c) => c.files);
+    const all = [...d.videos, ...d.movies, ...d.later, ...chan];
+    const root = list && list.root;
+    const kinds = [['all', 'All', all], ['down', 'Downloads', all.filter((f) => metaOf(f.file) || inDir(f.file, root))], ['films', 'Films', d.movies], ['chan', 'From channels', chan]].filter(([k, , xs]) => k === 'all' || xs.length || (k === 'chan' && d.channels.length));
+    const now = kinds.find((k) => k[0] === vidKind) || kinds[0];
+    const follow = headBtn('Follow a channel…', () => { followBox.classList.toggle('hidden'); homeEl.scrollTop = 0; if (!followBox.classList.contains('hidden')) fIn.focus(); });
+    follow.title = 'New uploads from a YouTube channel or playlist, downloaded for you';
+    const fold = headBtn('By folder', () => { homePref.byFolder = !homePref.byFolder; saveHomePref(); again(); });
+    fold.classList.toggle('on', homePref.byFolder);
+    fold.setAttribute('aria-pressed', String(homePref.byFolder));
+    fold.dataset.k = 'fold';
+    el.append(pageHead('Videos', all.length ? String(all.length) : '', hideBtn(), fold, headSel('Sort', [['new', 'Newest first'], ['name', 'By name'], ['size', 'Biggest first'], ['unwatched', 'Not watched first']], homePref.sort, (v) => { homePref.sort = v; saveHomePref(); again(); })));
+    if (!all.length && !d.channels.length) { nothing(el); return; }
+    const chips = h('div', 'vh-tabs vh-chips');
+    for (const [k, label] of kinds) {
+      const b = h('button', k === now[0] ? 'on' : null, label);
+      b.type = 'button';
+      b.dataset.k = `chip:${k}`;
+      b.setAttribute('aria-pressed', String(k === now[0]));
+      b.onclick = () => { vidKind = k; homeAll = false; again(); };
+      chips.append(b);
     }
-    homeEl.scrollTop = keep;
-    // (the card you were on, still focused after a repaint)
-    if (focusKey) { const f = [...homeEl.querySelectorAll('[data-k]')].find((x) => x.dataset.k === focusKey); if (f) f.focus({ preventScroll: true }); }
+    follow.classList.add('vh-follow-b');
+    if (api.ytFollow) chips.append(follow);
+    el.append(chips);
+    if (now[0] === 'chan') { paintChannels(el, d.channels); return; }
+    const vids = sortVideos(now[2].filter(hideOk));
+    if (!vids.length) { el.append(h('p', 'vh-none', 'All watched.')); return; }
+    if (homePref.byFolder) {
+      const box0 = h('div', 'vh-folders');
+      const by = new Map();
+      for (const f of vids) { const dd = dirOf(f.file); if (!by.has(dd)) by.set(dd, []); by.get(dd).push(f); }
+      for (const [dd, fs] of [...by].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))) {
+        const box = h('div', 'vh-fold');
+        const shut = folded.has(dd);
+        const tb = h('button', `vh-fold-h${shut ? ' shut' : ''}`);
+        tb.type = 'button';
+        tb.dataset.k = `d:${dd}`;
+        tb.setAttribute('aria-expanded', String(!shut));
+        tb.title = dd;
+        tb.append(h('span', 'vh-fold-c', shut ? '▸' : '▾'), h('b', null, dd.split(/[\\/]/).slice(-2).join(' › ')), h('span', 'vh-count', String(fs.length)));
+        tb.onclick = () => { if (folded.has(dd)) folded.delete(dd); else folded.add(dd); try { localStorage.setItem('vp.homeFold', JSON.stringify([...folded].slice(-200))); } catch { /* not kept */ } again(); };
+        box.append(tb);
+        if (!shut) { const g2 = h('div', 'vh-grid'); for (const f of fs) g2.append(mine(f, 'v')); box.append(g2); }
+        box0.append(box);
+      }
+      el.append(box0);
+      return;
+    }
+    el.append(gridOf(vids, 'v'));
+    if (!homeAll && vids.length > 60) { const more = bigBtn('vh-more', `Show all ${vids.length}`, () => { homeAll = true; again(); }); more.dataset.k = 'more'; el.append(more); }
+  }
+  function gridOf(xs, key) { const g = h('div', 'vh-grid'); for (const f of homeAll ? xs : xs.slice(0, 60)) g.append(mine(f, key)); return g; }
+  function channelCard(c) {
+    const files = c.files.filter(hideOk), newest = c.files[0];
+    const p = pic(newest ? () => api.vpStill(newest.file, '0.2') : null, c.name);
+    const notSeen = c.files.filter((f) => !doneOf(f) && !(f.seen && f.seen.t > 10)).length;
+    if (notSeen) p.append(h('span', 'vh-new', `${notSeen} new`));
+    if (c.follow) p.append(h('span', 'vh-follow-tag', 'Following'));
+    const sub = c.follow && c.follow.error ? `! ${c.follow.error}` : `${files.length} video${files.length === 1 ? '' : 's'}${c.follow && !c.files.length ? ' · the first ones are on their way' : ''}`;
+    const cd = card(c.name, sub, p, () => { listAt = homeQ ? 0 : homeEl.scrollTop; homeChannel = c.key; clearQ(); again(); homeEl.scrollTop = 0; });
+    cd.dataset.k = `c:${c.key}`;
+    return cd;
+  }
+  function paintChannels(el, channels) {
+    const hd = h('div', 'vh-h');
+    if (recs && recs.signedIn) hd.append(headBtn('Bring in your YouTube subscriptions', () => importSubs()));
+    if (yt && yt.follows.length) hd.append(headBtn(yt.checking ? 'Checking…' : 'Check for new videos', async (e) => { e.target.textContent = 'Checking…'; await api.ytCheck().catch(() => {}); refresh(); }));
+    hd.append(headSel('Watched YouTube downloads', [[0, 'Kept'], [7, 'To the Recycle Bin after 7 days'], [30, 'To the Recycle Bin after 30 days']], (yt && yt.prefs.cleanDays) || 0, async (v) => { await api.ytPrefs({ cleanDays: Number(v) }).catch(() => {}); refresh(); }));
+    const g = h('div', 'vh-grid');
+    for (const c of channels) g.append(channelCard(c));
+    el.append(hd, g);
+  }
+
+  // ---------- My list: what you saved, yours and from Movies & TV; Watch later ----------
+  function paintMyList(el) {
+    const d = homeData();
+    el.append(pageHead('My list'));
+    const rest = new Map((shows ? shows.rest : []).map((f) => [f.file, f]));
+    const cards = saved.map((x) => (x.k === 'show' ? showBy(x.id) : rest.get(x.id))).filter(Boolean);
+    const sh = cards.filter((x) => x.seasons), fs = cards.filter((x) => !x.seasons);
+    if (sh.length) { const [s, g] = sec('Your shows', 'vh-posters grid'); for (const x of sh) g.append(showCard(x)); el.append(s); }
+    if (fs.length) { const [s, g] = sec('Your videos', 'vh-grid'); for (const f of fs) g.append(mine(f, 'sv')); el.append(s); }
+    if (tmdbList.length) { const [s, g] = sec('Films and shows', ''); g.append(window.MoviesTv.grid(tmdbList)); el.append(s); }
+    paintLater(el, d);
+    if (!el.querySelector('.vh-sec')) say(el, 'Nothing saved yet', 'The bookmark on a video, + My list on a show, or on a film in Movies & TV, keeps it here for later.');
+  }
+
+  // ---------- History: what you watched, by day ----------
+  function paintHistory(el) {
+    el.append(pageHead('History'));
+    // (without a list of its own: what's been watched, from the shows and videos here)
+    const xs = hist || [...(shows ? shows.rest : []), ...(shows ? shows.shows.flatMap((x) => x.seasons.flatMap((n) => n.eps.map((e) => ({ ...e, ep: { ...e, show: x.name } })))) : [])].filter((f) => f.seen && (f.seen.done || f.seen.t > 10)).map((f) => ({ ...f, t: f.seen.t, d: f.seen.d, done: f.seen.done, at: 0 }));
+    if (!xs.length) { say(el, 'Nothing watched yet', 'What you watch here shows up on this page.'); return; }
+    const day = (t) => { const a = new Date(t), b = new Date(), y = new Date(Date.now() - 864e5); return !t ? '' : a.toDateString() === b.toDateString() ? 'Today' : a.toDateString() === y.toDateString() ? 'Yesterday' : a.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', ...(a.getFullYear() !== b.getFullYear() ? { year: 'numeric' } : {}) }); };
+    let last = null, g = null;
+    for (const f of homeAll ? xs : xs.slice(0, 80)) {
+      const k = day(f.at);
+      if (!g || k !== last) { last = k; if (k) { const [s, b] = sec(k, 'vh-grid'); g = b; el.append(s); } else { g = h('div', 'vh-grid'); el.append(g); } }
+      const c = videoCard({ ...f, at: 0, seen: { t: f.t, d: f.d, done: f.done } }, f.ep ? nice(f) : titled(f), f.done ? (f.ep && f.ep.title) || 'Watched' : `${clock(Math.max(0, f.d - f.t))} left`, f.done ? '0.3' : f.t);
+      c.dataset.k = `h:${f.file}`;
+      const x = h('button', 'vh-x', '✕');
+      x.type = 'button';
+      x.title = 'Take it out of your history (it counts as not watched)';
+      x.setAttribute('aria-label', `Take ${f.name} out of your history`);
+      x.onclick = async (e) => { e.stopPropagation(); await api.vpForget(f.file).catch(() => {}); if (hist) hist = hist.filter((y) => y.file !== f.file); refresh(); };
+      c.querySelector('.vh-done')?.remove();
+      c.querySelector('.vh-pic').append(x);
+      g.append(c);
+    }
+    if (!homeAll && xs.length > 80) { const more = bigBtn('vh-more', `Show all ${xs.length}`, () => { homeAll = true; again(); }); more.dataset.k = 'more'; el.append(more); }
+  }
+
+  // ---------- What the search box found: yours first, then Movies & TV, then YouTube ----------
+  const found = h('div', 'vh-found');
+  let foundQ = '', foundT = 0;
+  function findMore() {
+    clearTimeout(foundT);
+    const q = qIn.value.trim();
+    if (!q || !window.MoviesTv) { foundQ = ''; found.textContent = ''; return; }
+    foundT = setTimeout(async () => {
+      if (q === foundQ) return;
+      foundQ = q;
+      const els = await window.MoviesTv.results(q).catch(() => []);
+      if (q !== qIn.value.trim()) return;
+      found.textContent = '';
+      found.append(...els);
+    }, 350);
+  }
+  function paintResults(el) {
+    const d = homeData(), q = qIn.value.trim();
+    el.append(pageHead(`“${q}”`));
+    const add = (title, cls, xs) => { if (!xs.length) return; const [s, g] = sec(title, cls); g.append(...xs); el.append(s); };
+    const sh = shows ? shows.shows : [];
+    add('Your shows', 'vh-posters grid', sh.filter((x) => matchQ(x.name)).map(showCard));
+    const eps = sh.flatMap((x) => x.seasons.flatMap((n) => n.eps.map((e) => ({ x, e })))).filter(({ e }) => matchQ(e.title)).slice(0, 24);
+    const rest = [...d.movies, ...d.videos, ...d.later, ...d.channels.flatMap((c) => c.files)];
+    add('Your videos', 'vh-grid', sortVideos(rest.filter((f) => matchQ(f.name, titled(f), metaOf(f.file) && metaOf(f.file).channel))).slice(0, 60).map((f) => mine(f, 'q')));
+    add('Episodes', 'vh-grid', eps.map(({ x, e }) => { const c = videoCard(e, e.title, `${x.name} · ${epCode(e)}`, '0.3'); c.dataset.k = `qe:${e.file}`; return c; }));
+    add('Channels', 'vh-grid', d.channels.filter((c) => matchQ(c.name)).map(channelCard));
+    if (!el.querySelector('.vh-sec')) el.append(h('p', 'vh-none', 'None of your own videos or shows match.'));
+    el.append(found);
+    const y = bigBtn('vh-more', `Search YouTube for “${q.slice(0, 40)}”`, () => goYouTube(q));
+    y.dataset.k = 'yt';
+    el.append(y);
   }
   // ---------- Downloading now: video downloads running (Nabbit's jobs), as they go ----------
   let dlSig = '', dlTimer = 0;
@@ -1689,7 +2062,7 @@
       if (!Array.isArray(now)) now = [];
       const ended = dls.some((j) => !now.some((x) => x.id === j.id));
       dls = now;
-      if (!homeShow && !homeChannel) paintDls();
+      if (page === 'home') paintDls();
       // (one finished: it's playable now; the folders looked through again)
       if (ended) refresh(true);
     }
@@ -1702,14 +2075,11 @@
   function paintChannelPage(el) {
     const d = homeData();
     const c = d.channels.find((x) => x.key === homeChannel);
-    if (!c) { homeChannel = null; homeSig = ''; paintHome(); return; }
+    if (!c) { homeChannel = null; paintVideos(el); return; }
     const s = c.follow;
     const top = h('div', 'vh-show-top');
     const bg = h('div', 'vh-show-bg');
     if (c.files[0]) api.vpStill(c.files[0].file, '0.3').then((u) => { const url = u && (typeof u === 'string' ? u : u.url); if (url) bg.style.backgroundImage = `url("${url}")`; }).catch(() => {});
-    const back = h('button', 'vh-back', '‹ Home');
-    back.type = 'button';
-    back.onclick = () => { homeChannel = null; homeSig = ''; paintHome(); };
     const watched = c.files.filter(doneOf).length;
     const info = `${c.files.length} video${c.files.length === 1 ? '' : 's'} here · ${watched} watched${s ? ` · following${s.last ? `, last looked ${ago(s.last)}` : ''}` : ''}`;
     const btns = h('div', 'vh-ch-btns');
@@ -1722,8 +2092,8 @@
       f.onclick = async () => { f.disabled = true; try { await api.ytFollow(`https://www.youtube.com/channel/${c.channelId}`, { grab: 0 }); refresh(); } catch (err) { osd(clean(err)); f.disabled = false; } };
       btns.append(f);
     }
-    top.append(bg, back, h('h2', null, c.name), h('p', null, info), ...(s && s.error ? [h('p', 'vh-err', s.error)] : []), btns);
-    el.append(top);
+    top.append(bg, h('h2', null, c.name), h('p', null, info), ...(s && s.error ? [h('p', 'vh-err', s.error)] : []), btns);
+    el.append(backBtn(), top);
     // How it's followed
     if (s) {
       const set = h('div', 'vh-ch-set');
@@ -1746,41 +2116,57 @@
     el.append(grid);
   }
   function openShowPage(key) {
+    if (!homeShow && !homeChannel) listAt = homeQ ? 0 : homeOn ? homeEl.scrollTop : homeAt;
     homeShow = key;
     homeChannel = null;
     homeSeason = null;
+    clearQ();
     homeSig = '';
+    homeAt = 0;
     if (homeOn) paintHome(); else goHome(true);
-    $('vp-home').scrollTop = 0;
+    homeEl.scrollTop = 0;
   }
   function paintShowPage(el) {
-    const x = shows && shows.shows.find((y) => y.key === homeShow);
-    if (!x) { homeShow = null; homeSig = ''; paintHome(); return; }
+    const x = showBy(homeShow);
     const eps = x.seasons.flatMap((n) => n.eps);
     const up = eps.find((e) => e.file === x.upNext) || eps[0];
-    // The top: its picture behind, its name, carry on
+    // The top: its poster, its name, what it's about, carry on
     const top = h('div', 'vh-show-top');
-    const bg = h('div', 'vh-show-bg');
-    if (api.vpPoster) api.vpPoster(eps.map((e) => e.file)).then((r) => { if (r && r.url) bg.style.backgroundImage = `url("${r.url}")`; }).catch(() => {});
-    const back = h('button', 'vh-back', '‹ Home');
-    back.type = 'button';
-    back.onclick = () => { homeShow = null; homeSig = ''; paintHome(); };
-    const go = h('button', 'primary', `${up.seen && up.seen.t > 10 && !up.seen.done ? '▶ Carry on' : x.watched ? '▶ Play next' : '▶ Play'}: ${epCode(up)}${up.title ? ` · ${up.title}` : ''}`);
-    go.type = 'button';
-    go.onclick = () => load(up.file);
-    top.append(bg, back, h('h2', null, x.name), h('p', null, `${x.seasons.length > 1 ? `${x.seasons.length} seasons · ` : `Season ${x.seasons[0].n} · `}${x.count} episodes · ${x.watched} watched`), go);
-    el.append(top);
+    const bg = h('div', 'vh-show-bg'), text = h('div', 'vh-show-t'), about = h('p', 'vh-show-a');
+    const p = pic(async () => {
+      const own = api.vpPoster ? await api.vpPoster(eps.map((e) => e.file)).catch(() => null) : null;
+      const a = await aboutShow(x.name);
+      const wide = (own && own.wide && own.url) || (a && a.backdrop) || (own && own.url);
+      if (wide) bg.style.backgroundImage = `url("${wide}")`;
+      if (a && a.overview) about.textContent = a.overview;
+      const tall = (own && own.own && !own.wide && own.url) || (a && a.poster);
+      if (!tall) p.classList.add('named');
+      return tall || (own && own.url);
+    }, x.name);
+    p.classList.add('tall');
+    const going = up.seen && up.seen.t > 10 && !up.seen.done;
+    const go = bigBtn('primary', `${going ? 'Carry on' : x.watched && x.watched < x.count ? 'Play next' : 'Play'} ${epCode(up)}`, () => load(up.file));
+    go.dataset.k = 'go';
+    const on = isSaved('show', x.key), sv = bigBtn('ghost', on ? 'In My list' : '+ My list', () => save('show', x.key));
+    sv.setAttribute('aria-pressed', String(on));
+    sv.dataset.k = 'save';
+    const btns = h('div', 'vh-hero-b');
+    btns.append(go, sv);
+    text.append(h('h2', null, x.name), h('p', null, `${x.seasons.length > 1 ? `${x.seasons.length} seasons · ` : `Season ${x.seasons[0].n} · `}${x.count} episodes · ${x.watched} watched`), about, btns);
+    top.append(bg, p, text);
+    el.append(backBtn(), top);
     // Seasons
     const sn = x.seasons.find((n) => n.n === homeSeason) || x.seasons.find((n) => n.eps.includes(up)) || x.seasons[0];
     const tabs = h('div', 'vh-tabs');
     for (const n of x.seasons) {
       const b = h('button', n === sn ? 'on' : null, n.n === 0 ? 'Specials' : `Season ${n.n}`);
       b.type = 'button';
-      b.onclick = () => { homeSeason = n.n; homeSig = ''; paintHome(); };
+      b.dataset.k = `sn:${n.n}`;
+      b.onclick = () => { homeSeason = n.n; again(); };
       tabs.append(b);
     }
     const all = sn.eps.every((e) => e.seen && e.seen.done);
-    const mk = h('button', 'vh-mark', all ? 'Mark season unwatched' : 'Mark season watched');
+    const mk = h('button', 'vh-mark', all ? 'Mark season as not watched' : 'Mark season as watched');
     mk.type = 'button';
     mk.onclick = async () => { await Promise.all(sn.eps.map((e) => api.vpMark(e.file, !all).catch(() => {}))); refresh(); };
     tabs.append(mk);
@@ -1790,6 +2176,7 @@
     for (const e of sn.eps) {
       const row = h('div', `vh-ep${cur && cur.file === e.file ? ' on' : ''}`);
       row.tabIndex = 0;
+      row.dataset.k = `e:${e.file}`;
       row.setAttribute('role', 'button');
       const p = pic(() => api.vpStill(e.file, '0.3'));
       if (e.seen && e.seen.d) bar(p, e.seen.done ? 1 : e.seen.t / e.seen.d);
@@ -2047,7 +2434,7 @@
   function paintSkip() {
     const c = introNow(), b = $('vp-skip');
     b.classList.toggle('hidden', !c);
-    if (c) { b.textContent = /recap|previously/i.test(c.title) ? 'Skip recap ⏭' : 'Skip intro ⏭'; b.dataset.to = String(c.end); }
+    if (c) { b.textContent = /recap|previously/i.test(c.title) ? 'Skip recap' : 'Skip intro'; b.dataset.to = String(c.end); }
   }
   $('vp-skip').onclick = (e) => { e.stopPropagation(); const to = Number($('vp-skip').dataset.to); $('vp-skip').classList.add('hidden'); if (to) seekTo(to); };
 
@@ -2079,11 +2466,13 @@
         home.insertBefore(note, stage);
         pipWin = w;
         w.document.body.append(stage);
+        goHome(true); // (the rest of Nabbit's window: the pages, while it plays in its own)
         w.document.addEventListener('keydown', onKey);
         w.addEventListener('pagehide', () => {
           home.insertBefore(stage, note);
           note.remove();
           pipWin = null;
+          if (document.body.classList.contains('mode-video') && homeOn && !video.paused) goHome(false); else again();
           $('vp-pip').classList.remove('on');
           if (!document.body.classList.contains('mode-video') && !video.paused) video.pause();
         }, { once: true });
@@ -2095,8 +2484,8 @@
     try { await video.requestPictureInPicture(); } catch { osd('The mini player isn\'t available here'); }
   }
   $('vp-pip').onclick = () => miniPlayer();
-  video.addEventListener('enterpictureinpicture', () => $('vp-pip').classList.add('on'));
-  video.addEventListener('leavepictureinpicture', () => { $('vp-pip').classList.remove('on'); if (!document.body.classList.contains('mode-video') && !video.paused) video.pause(); });
+  video.addEventListener('enterpictureinpicture', () => { $('vp-pip').classList.add('on'); goHome(true); });
+  video.addEventListener('leavepictureinpicture', () => { $('vp-pip').classList.remove('on'); if (!document.body.classList.contains('mode-video')) { if (!video.paused) video.pause(); } else if (homeOn && !video.paused) goHome(false); else again(); });
   const mini = () => !!(pipWin || document.pictureInPictureElement);
 
   // ---------- Drop a video on the player ----------
@@ -2114,157 +2503,67 @@
   $('vp-pick').onclick = pick;
   $('vp-pick2').onclick = pick;
 
-  // ---------- The sidebar: what you were watching; your shows; your other videos; where it looks ----------
-  // Shows (show → season → episode) from your video folders (main.js: vp-shows); one opened takes the
-  // sidebar (‹ Shows back).
-  let list = null, shows = null, showOpen = null;
+  // ---------- What's here: where you were, your shows and videos, YouTube's details ----------
+  let list = null, shows = null;
   async function refresh(force) {
     const [l, sh, y] = await Promise.all([api.vpList().catch(() => ({ going: [], files: [] })), (api.vpShows ? api.vpShows(force === true) : Promise.resolve(null)).catch(() => null),
       (api.ytHome ? api.ytHome() : Promise.resolve(null)).catch(() => null)]);
     list = l; shows = sh; yt = y;
     loadRecs();
+    if (homeOn && (page === 'history' || page === 'list')) loadLists();
     paintList();
   }
   const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
-  function item(f, title, extra) {
-    const b = h('button', `vp-item${cur && cur.file === f.file ? ' on' : ''}`);
-    b.type = 'button';
-    b.title = f.file;
-    b.append(h('span', 'vp-item-n', title), h('small', null, extra));
-    const seen = f.seen || (f.t != null ? { t: f.t, d: f.d } : null);
-    if (seen && seen.d) { const bar = h('i', 'vp-item-bar'); bar.style.width = `${seen.done ? 100 : Math.min(100, (seen.t / seen.d) * 100)}%`; b.append(bar); }
-    if (f.seen && f.seen.done) b.classList.add('done');
-    b.onclick = () => load(f.file);
-    return b;
-  }
-  const SIDE = ['vp-shows-label', 'vp-shows', 'vp-files-label', 'vp-files', 'vp-folders'];
   function paintList() {
     if (!list) return;
-    const q = $('vp-q').value.trim().toLowerCase();
-    const open = showOpen && shows && shows.shows.find((x) => x.key === showOpen);
-    for (const id of SIDE) $(id).classList.toggle('hidden', !!open);
-    $('vp-show').classList.toggle('hidden', !open);
-    paintGoing();
+    if (cur && !cur.follow) paintMeta();
+    paintEps();
     paintHome();
-    if (open) { paintShow(open, q); return; }
-    const match = (n) => !q || String(n).toLowerCase().includes(q);
-    // Shows
-    const se = $('vp-shows');
-    se.textContent = '';
-    const sh = shows ? shows.shows.filter((x) => match(x.name)) : [];
-    if (!shows) se.append(h('p', 'vp-none', 'Looking through your video folders…'));
-    else if (!sh.length) se.append(h('p', 'vp-none', q ? 'No show matches.' : 'No shows found yet. Add the folder your shows are in (below): episodes are found by their names, like "S02E07".'));
-    for (const x of sh) {
-      const b = h('button', 'vp-item');
-      b.type = 'button';
-      b.append(h('span', 'vp-item-n', x.name), h('small', null, `${x.seasons.length > 1 ? `${x.seasons.length} seasons · ` : ''}${x.count} episodes${x.watched ? ` · ${x.watched} watched` : ''}`));
-      if (x.watched) { const bar = h('i', 'vp-item-bar'); bar.style.width = `${(x.watched / x.count) * 100}%`; b.append(bar); }
-      if (x.watched === x.count) b.classList.add('done');
-      b.onclick = () => { showOpen = x.key; paintList(); $('vp-side').scrollTop = 0; openShowPage(x.key); };
-      se.append(b);
-    }
-    // Other videos (not episodes), newest first
-    const files = $('vp-files');
-    files.textContent = '';
-    const fs = shows ? shows.rest.filter((f) => match(f.name)) : [];
-    $('vp-files-label').classList.toggle('hidden', !fs.length && !!shows && !q);
-    if (shows && !fs.length && q) files.append(h('p', 'vp-none', 'Nothing matches.'));
-    for (const f of fs.slice(0, 300)) files.append(item(f, f.name.replace(/\.[^.]+$/, ''), `${size(f.size)} · ${new Date(f.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}${f.seen && f.seen.done ? ' · watched' : ''}`));
-    // Where it looks
-    const fo = $('vp-folders');
-    fo.textContent = '';
-    fo.append(h('span', null, 'Looking in'));
-    for (const d of (shows && shows.folders) || []) {
-      const r = h('div', 'vp-folder');
-      const x = h('button', null, '✕');
-      x.type = 'button';
-      x.title = 'Stop looking here (nothing is deleted)';
-      x.setAttribute('aria-label', `Stop looking in ${d}`);
-      x.onclick = async () => { await api.vpFolderRemove(d).catch(() => {}); refresh(true); };
-      const n = h('span', null, d);
-      n.title = d;
-      r.append(n, x);
-      fo.append(r);
-    }
-    const add = h('button', 'vp-folders-add', '+ Add a folder');
-    add.type = 'button';
-    add.onclick = async () => { const f = await api.vpFolderAdd().catch(() => null); if (f) { shows = null; paintList(); refresh(true); } };
-    fo.append(add);
   }
-  // Continue watching, under the player (each with an ✕: off the list, where you were forgotten; not
-  // the one that's open).
-  function paintGoing() {
-    const going = $('vp-going');
-    going.textContent = '';
-    const g = list.going.filter((f) => !(cur && cur.file === f.file));
-    $('vp-going-row').classList.toggle('hidden', !g.length);
-    for (const f of g) {
-      const wrap = h('div', 'vp-item-wrap');
-      const x = h('button', 'vp-item-x', '✕');
-      x.type = 'button';
-      x.title = 'Remove from Continue watching';
-      x.setAttribute('aria-label', `Remove ${f.name} from Continue watching`);
-      x.onclick = async (e) => {
-        e.stopPropagation();
-        await api.vpForget(f.file).catch(() => {});
-        list.going = list.going.filter((y) => y.file !== f.file);
-        refresh();
-      };
-      wrap.append(item(f, f.name.replace(/\.[^.]+$/, ''), `${clock(Math.max(0, f.d - f.t))} left`), x);
-      going.append(wrap);
-    }
-  }
-  // One show: carry on, then its seasons and episodes (each marked watched with ✓, or not).
-  function paintShow(x, q) {
-    const el = $('vp-show');
-    el.textContent = '';
-    const back = h('button', 'vp-show-back', '‹ Shows');
-    back.type = 'button';
-    back.onclick = () => { showOpen = null; if (homeShow) { homeShow = null; homeSig = ''; } paintList(); };
-    const eps = x.seasons.flatMap((s) => s.eps);
-    el.append(back, h('div', 'vp-show-name', x.name), h('div', 'vp-show-sub', `${x.seasons.length > 1 ? `Seasons ${x.seasons[0].n}–${x.seasons[x.seasons.length - 1].n} · ` : `Season ${x.seasons[0].n} · `}${x.count} episodes · ${x.watched} watched`));
-    const up = eps.find((e) => e.file === x.upNext) || eps[0];
-    const go = h('button', 'primary vp-show-play', `${up.seen && up.seen.t > 10 && !up.seen.done ? 'Carry on' : x.watched ? 'Play next' : 'Play'}: ${epCode(up)}${up.title ? ` · ${up.title}` : ''}`);
-    go.type = 'button';
-    go.onclick = () => load(up.file);
-    el.append(go);
-    const mark = async (list, done) => {
-      await Promise.all(list.map((e) => api.vpMark(e.file, done).catch(() => {})));
-      refresh();
-    };
-    for (const sn of x.seasons) {
-      const vis = sn.eps.filter((e) => !q || `${e.title} ${e.name}`.toLowerCase().includes(q));
-      if (!vis.length) continue;
-      const head = h('div', 'vp-season', sn.n === 0 ? 'Specials' : `Season ${sn.n}`);
-      const all = sn.eps.every((e) => e.seen && e.seen.done);
-      const m = h('button', null, all ? 'Mark unwatched' : 'Mark all watched');
-      m.type = 'button';
-      m.onclick = () => mark(sn.eps, !all);
-      head.append(m);
-      el.append(head);
-      for (const e of vis) {
-        const row = h('div', 'vp-ep');
-        const left = e.seen && e.seen.d && !e.seen.done && e.seen.t > 10 ? ` · ${clock(e.seen.d - e.seen.t)} left` : e.seen && e.seen.done ? ' · watched' : '';
-        const b = item(e, `${e.ep}${e.ep2 ? `–${e.ep2}` : ''}. ${e.title || `Episode ${e.ep}`}`, `${epCode(e)}${left}`);
-        const done = !!(e.seen && e.seen.done);
-        const t = h('button', `vp-ep-x${done ? ' on' : ''}`, '✓');
-        t.type = 'button';
-        t.title = done ? 'Watched: mark it not watched' : 'Mark watched';
-        t.setAttribute('aria-label', `${done ? 'Mark not watched' : 'Mark watched'}: ${epCode(e)}`);
-        t.setAttribute('aria-pressed', String(done));
-        t.onclick = () => mark([e], !done);
-        row.append(b, t);
-        el.append(row);
+  // Where it looks: the folders, more of them, look again.
+  function foldersBox() {
+    const box = h('div', 'vh-modal'), panel = h('div', 'vh-modal-p');
+    const close = () => { box.remove(); $('vp-folders-btn').focus(); };
+    box.onclick = (e) => { if (e.target === box) close(); };
+    box.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') close(); };
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'Video folders');
+    const l = h('div', 'vh-modal-l vp-folders');
+    const paint = () => {
+      l.textContent = '';
+      for (const d of (shows && shows.folders) || []) {
+        const r = h('div', 'vp-folder'), n = h('span', null, d);
+        n.title = d;
+        const x = bigBtn(null, 'Remove', async () => { await api.vpFolderRemove(d).catch(() => {}); await refresh(true); paint(); });
+        x.title = 'Stop looking here (nothing is deleted)';
+        x.setAttribute('aria-label', `Stop looking in ${d}`);
+        r.append(n, x);
+        l.append(r);
       }
-    }
+      if (!l.childNodes.length) l.append(h('p', 'vh-none', 'None: add one.'));
+    };
+    paint();
+    const look = bigBtn('ghost', 'Look again', async () => { look.disabled = true; look.textContent = 'Looking…'; await refresh(true); paint(); look.disabled = false; look.textContent = 'Look again'; });
+    const ab = h('label', 'vh-modal-all'), cb = h('input');
+    cb.type = 'checkbox';
+    cb.checked = aboutOn;
+    cb.onchange = () => { aboutOn = cb.checked; try { localStorage.setItem('vp.about', aboutOn ? '1' : '0'); } catch { /* not kept */ } again(); };
+    ab.append(cb, h('span', null, 'Posters and descriptions for your shows, looked up by name on TMDB'));
+    const btns = h('div', 'vh-modal-b');
+    btns.append(look, bigBtn('ghost', 'Add a folder…', async () => { const f = await api.vpFolderAdd().catch(() => null); if (f) { await refresh(true); paint(); } }), bigBtn('primary', 'Done', close));
+    panel.append(h('b', null, 'Video folders'), h('p', 'vh-modal-n', 'Where Nabbit looks for your shows and videos.'), l, ...(window.MoviesTv ? [ab] : []), btns);
+    box.append(panel);
+    $('vp').append(box);
+    btns.lastChild.focus();
   }
-  $('vp-q').addEventListener('input', paintList);
-  $('vp-refresh').onclick = () => refresh(true);
+  $('vp-folders-btn').onclick = foldersBox;
   // Into the Video section: the list fresh; out of it: the video paused.
   document.addEventListener('nabbit-mode', (e) => {
+    paintWatch(e.detail === 'video');
     if (e.detail === 'video') { refresh(); if (cur && cur.follow) { document.title = `${cur.follow.title} · Nabbit`; followTick(true); } }
     else { if (cur && !video.paused && !mini()) video.pause(); if (isFull()) full(false); closeSettings(); }
   });
+  paintWatch();
   if (document.body.classList.contains('mode-video')) refresh();
 
   // ---------- A song's music video, following the song (the music player keeps its sound) ----------
@@ -2295,8 +2594,8 @@
     if (oldUrl) setTimeout(() => URL.revokeObjectURL(oldUrl), 1000);
     video.preservesPitch = true;
     vol = link.volume; muted = vol === 0; paintVol();
-    $('vp-meta').textContent = '';
-    $('vp-meta').append(h('b', null, link.title), h('span', null, `Music video · ${link.from} · the sound: the music player (your file)`));
+    paintMeta(); paintNear(); hideUpNext(); paintSkip(); toggleEps(false); paintEps();
+    $('vp-sub').textContent = 'Music video';
     paintMarks(); paintAB(); paintList(); paintPlay();
     video.addEventListener('loadedmetadata', () => followTick(true), { once: true });
     followT = setInterval(() => followTick(false), 120);

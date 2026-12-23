@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('api', {
   vpShot: (id, t) => ipcRenderer.invoke('vp-shot', id, t),
   vpProgress: (file, t, d) => ipcRenderer.invoke('vp-progress', file, t, d),
   vpList: () => ipcRenderer.invoke('vp-list'),
+  vpHistory: () => ipcRenderer.invoke('vp-history'),
   vpForget: (file) => ipcRenderer.invoke('vp-forget', file),
   vpPick: () => ipcRenderer.invoke('vp-pick'),
   vpNear: (file) => ipcRenderer.invoke('vp-near', file),
@@ -481,6 +482,7 @@ contextBridge.exposeInMainWorld('api', {
   onWindowBlur: (cb) => ipcRenderer.on('window-blur', (_e, on) => cb(on)),
   winControl: (action) => ipcRenderer.invoke('win-control', action),
   winFullscreen: (on) => ipcRenderer.invoke('win-fullscreen', !!on),
+  winOverVideo: (st) => ipcRenderer.invoke('win-over-video', st),
   onWinState: (cb) => ipcRenderer.on('win-state', (_e, st) => cb(st)),
   // Tray menu: open a tool
   onNav: (cb) => ipcRenderer.on('nav', (_e, d) => cb(d)),

@@ -65,9 +65,9 @@
     }
   }
 
-  let root = null, body = null, bar = null, qIn = null, backBtn = null;
+  let root = null, body = null, bar = null, chips = null, kind = '', backBtn = null;
   let conf = null, list = [], have = { movie: new Set(), tv: new Set(), named: {} }, local = null, localAt = 0;
-  const stack = []; // views: { v: 'browse' | 'search' | 'title' | 'person' | 'genre' | 'list' | 'setup', … , scroll }
+  const stack = []; // views: { v: 'browse' | 'title' | 'person' | 'genre' | 'setup', … , scroll, from: the page it was opened from }
   const viewNow = () => stack[stack.length - 1];
 
   // ---------- Your own files, matched by name ----------
@@ -128,42 +128,41 @@
   const spin = () => h('div', 'mtv-load', 'Loading…');
 
   // ---------- Getting about ----------
+  // (from a card on another page, the search's or My list's: over to this one; Back goes back there)
   function go(v, replace) {
-    if (viewNow()) viewNow().scroll = root.scrollTop;
+    const from = !replace && window.MoviesTv.visit ? window.MoviesTv.visit() : null;
+    if (from) v.from = from; else if (viewNow()) viewNow().scroll = root.scrollTop;
     if (replace) stack.pop();
     stack.push(v);
     paint(true);
   }
-  function back() { if (stack.length > 1) { stack.pop(); paint(false); } }
+  function back() {
+    if (stack.length < 2) return;
+    const v = stack.pop();
+    if (v.from && window.MoviesTv.leave) { window.MoviesTv.leave(v.from); return; }
+    paint(false);
+  }
 
   function makeBar() {
     bar = h('div', 'mtv-bar');
     backBtn = btn('mtv-back', '‹ Back', back, 'Back (Backspace)');
-    qIn = h('input');
-    qIn.type = 'search';
-    qIn.placeholder = 'Search films, shows and people…';
-    qIn.setAttribute('aria-label', 'Search films, shows and people');
-    let t = 0;
-    qIn.oninput = () => {
-      clearTimeout(t);
-      const q = qIn.value.trim();
-      t = setTimeout(() => {
-        if (!q) { if (viewNow().v === 'search') back(); return; }
-        if (viewNow().v === 'search') { viewNow().q = q; paint(false); } else go({ v: 'search', q });
-      }, 350);
-    };
-    qIn.onkeydown = (e) => { if (e.key === 'Escape') { qIn.value = ''; qIn.oninput(); } };
-    bar.append(backBtn, qIn,
-      btn('mtv-tool', 'Home', () => { stack.length = 0; go({ v: 'browse' }); }, 'Movies & TV home'),
-      btn('mtv-tool', 'My list', () => go({ v: 'list' }), 'Films and shows you saved'),
-      btn('mtv-tool mtv-gear', '⚙', () => go({ v: 'setup' }), 'TMDB key, your country, your media servers'));
+    chips = h('div', 'mtv-chips');
+    for (const [k, label] of [['', 'All'], ['movie', 'Films'], ['tv', 'Shows']]) {
+      const b = btn('', label, () => { kind = k; paint(true); });
+      b.dataset.kind = k;
+      chips.append(b);
+    }
+    bar.append(backBtn, h('h2', null, 'Movies & TV'), chips, h('span', 'vp-gap'),
+      btn('mtv-tool mtv-gear', 'Settings', () => { if (viewNow().v !== 'setup') go({ v: 'setup' }); }, 'TMDB key, your country, your media servers'));
   }
 
   async function paint(fresh) {
     if (!body) return;
     const v = viewNow();
     backBtn.classList.toggle('hidden', stack.length < 2);
-    if (v.v !== 'search' && document.activeElement !== qIn) qIn.value = '';
+    chips.classList.toggle('hidden', v.v !== 'browse');
+    bar.querySelector('h2').classList.toggle('hidden', v.v !== 'browse');
+    for (const b of chips.children) { const on = b.dataset.kind === kind; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
     body.textContent = '';
     body.append(spin());
     const my = v;
@@ -171,11 +170,9 @@
       if (!conf) conf = await api.mtvConfig();
       const el = h('div', 'mtv-view');
       if (v.v === 'browse') await paintBrowse(el);
-      else if (v.v === 'search') await paintSearch(el, v.q);
       else if (v.v === 'title') await paintTitle(el, v);
       else if (v.v === 'person') await paintPerson(el, v.id);
       else if (v.v === 'genre') el.append(h('h2', 'mtv-page-h', `${v.name} ${v.kind === 'tv' ? 'shows' : 'films'}`), grid(await api.mtvGenre(v.kind, v.id)));
-      else if (v.v === 'list') paintList(el);
       else if (v.v === 'setup') await paintSetup(el);
       if (my !== viewNow()) return;
       body.textContent = '';
@@ -190,10 +187,10 @@
 
   // ---------- Home: a big pick, your list, then TMDB's lists ----------
   async function paintBrowse(el) {
-    const [rows] = await Promise.all([api.mtvHome(), loadLocal(), refreshHave(), refreshList()]);
+    const [all] = await Promise.all([api.mtvHome(), loadLocal(), refreshHave(), refreshList()]);
+    const rows = all.map((r) => ({ ...r, items: r.items.filter((x) => !kind || x.kind === kind) })).filter((r) => r.items.length);
     const pick = (rows[0] && rows[0].items.find((x) => x.backdrop)) || null;
     if (pick) el.append(hero(pick));
-    if (list.length) el.append(row('My list', list.slice(0, 30).map((x) => ({ ...x, rating: null })), () => go({ v: 'list' })));
     for (const r of rows) {
       if (!r.items.length) continue;
       el.append(row(r.title, pick && r === rows[0] ? r.items.filter((x) => x !== pick) : r.items));
@@ -215,13 +212,12 @@
   }
 
   // ---------- Search ----------
-  async function paintSearch(el, q) {
+  async function results(q) {
     await loadLocal();
-    const r = await api.mtvSearch(q);
-    el.append(h('h2', 'mtv-page-h', `“${q}”`));
-    if (!r.titles.length && !r.people.length) { el.append(note('Nothing found.')); return; }
-    if (r.people.length) el.append(row('People', r.people.map(personCard)));
-    if (r.titles.length) el.append(grid(r.titles));
+    const r = await api.mtvSearch(q), out = [];
+    if (r.titles.length) { const s = h('section', 'mtv-row'), hd = h('div', 'mtv-h'); hd.append(h('b', null, 'Movies & TV')); s.append(hd, grid(r.titles)); out.push(s); }
+    if (r.people.length) out.push(row('People', r.people.map(personCard)));
+    return out;
   }
   function personCard(p) {
     const el = h('button', 'mtv-person');
@@ -411,13 +407,6 @@
     el.append(top, h('h2', 'mtv-page-h', 'Known for'), grid(p.known));
   }
 
-  // ---------- My list ----------
-  function paintList(el) {
-    el.append(h('h2', 'mtv-page-h', 'My list'));
-    if (!list.length) el.append(note('Nothing here yet: + My list on a film or show keeps it here.'));
-    else el.append(grid(list.map((x) => ({ ...x, rating: null }))));
-  }
-
   // ---------- Settings: TMDB key, country, your media servers ----------
   async function paintSetup(el) {
     conf = await api.mtvConfig();
@@ -527,12 +516,21 @@
       // (back again: what you have may have changed)
       loadLocal(true).then(() => { if (['title', 'browse'].includes(viewNow().v)) paint(false); });
     },
+    home() { if (!bar) return; stack.length = 0; stack.push({ v: 'browse' }); paint(true); },
+    // For the other pages (video-player.js): the search's finds, your saved ones, a show of yours looked up
+    results,
+    grid: (items) => grid(items.map((x) => ({ ...x, rating: null }))),
+    async list() { await Promise.all([refreshList(), loadLocal()]); return list; },
+    async about(name) {
+      const r = await api.mtvSearch(name);
+      const t = TM.find(TM.index(r.titles.filter((x) => x.kind === 'tv')), [name]);
+      return t ? { id: t.id, poster: t.poster, backdrop: t.backdrop, overview: t.overview, year: t.year } : null;
+    },
     open(kind, id) { go({ v: 'title', kind, id }); },
-    // The home page's keys, while this is showing: Backspace back, / to search.
+    // The pages' keys, while this is showing: Backspace back.
     key(e) {
       if (!bar) return false;
       if (e.key === 'Backspace' && stack.length > 1) { back(); return true; }
-      if (e.key === '/') { qIn.focus(); return true; }
       return false;
     },
   };
