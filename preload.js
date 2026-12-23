@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('api', {
   vpShot: (id, t) => ipcRenderer.invoke('vp-shot', id, t),
   vpProgress: (file, t, d) => ipcRenderer.invoke('vp-progress', file, t, d),
   vpList: () => ipcRenderer.invoke('vp-list'),
+  vpBars: (id) => ipcRenderer.invoke('vp-bars', id),
   vpMini: (o) => ipcRenderer.invoke('vp-mini', o),
   vpHistory: () => ipcRenderer.invoke('vp-history'),
   vpForget: (file) => ipcRenderer.invoke('vp-forget', file),

@@ -107,6 +107,8 @@
     // Subtitles on if the file marks some as default or forced.
     const ds = r.info.subs.find((x) => (x.def || x.forced) && !x.picture);
     if (ds) setSub({ n: ds.n }, true);
+    // Black bars in the picture itself: trimmed off (seen all through the file: main.js).
+    if (api.vpBars) api.vpBars(r.id).then((b) => { if (!b) return; edgesOf.set(file, { n: 99, scan: b, hits: 0 }); if (cur && cur.id === r.id) { placeTrim(); placeFx(); placeGlow(); miniShape(); miniDirty = true; } }).catch(() => {});
     // The seek bar's previews, in the background.
     api.vpThumbs(r.id).then((t) => { if (cur && cur.id === r.id) cur.thumbs = t; }).catch(() => {});
     stage.focus({ preventScroll: true });
@@ -850,7 +852,7 @@
       { head: 'Picture' },
       { label: 'Colour and effects', value: picPlain() && !fxEffects.list.some((e) => e.on) ? 'As it is' : [picPlain() ? '' : 'adjusted', ...fxEffects.list.filter((e) => e.on).map((e) => e.name)].filter(Boolean).join(', '), to: 'picture' },
       { label: 'Fit', value: fillOn ? 'Fill the screen (edges cut)' : 'Whole picture', key: 'Z', fn: () => { toggleFill(); } },
-      { label: 'Trim thin black edges', value: trimOn ? 'On' : 'Off', fn: () => { trimOn = !trimOn; try { localStorage.setItem('vp.trim', trimOn ? '1' : '0'); } catch { /* not kept */ } placeTrim(); placeGlow(); repaintSettings(); } },
+      { label: 'Trim black bars', value: trimOn ? 'On' : 'Off', fn: () => { trimOn = !trimOn; try { localStorage.setItem('vp.trim', trimOn ? '1' : '0'); } catch { /* not kept */ } placeTrim(); placeGlow(); repaintSettings(); } },
       { label: 'Ambient glow', value: glowOn ? 'On' : 'Off', fn: () => { glowOn = !glowOn; try { localStorage.setItem('vp.glow', glowOn ? '1' : '0'); } catch { /* not kept */ } repaintSettings(); } },
     );
     rows.push(
@@ -2220,13 +2222,14 @@
     glow.style.width = `${q.w}px`;
     glow.style.height = `${q.h}px`;
   }
-  // ---------- Thin black edges in the file itself (a few pixels at its sides): trimmed off ----------
-  // Looked for in the frames as it plays: an edge counts only as far as it's black in every bright frame,
+  // ---------- Black bars in the file's own picture: trimmed off ----------
+  // Found from frames all through the file (main.js: vp-bars). Until that's in, or where it can't be (a video
+  // on your server), only thin edges, looked for in the frames as it plays: an edge counts only as far as it's black in every bright frame,
   // so a dark scene can't take any picture away, and anything wider than a sliver (real bars) is left.
   let trimOn = true;
   try { trimOn = localStorage.getItem('vp.trim') !== '0'; } catch { /* on */ }
   const NOEDGE = { l: 0, r: 0, t: 0, b: 0 }, edgesOf = new Map(); // file → { l, r, t, b (pixels), n (frames looked at) }
-  const edge = () => { const e = trimOn && cur && !cur.follow ? edgesOf.get(cur.file) : null; return e && e.n >= 3 ? e : NOEDGE; };
+  const edge = () => { const e = trimOn && cur && !cur.follow ? edgesOf.get(cur.file) : null; if (!e || e.n < 3) return NOEDGE; if (!e.scan) return e; const px = (f, n) => (f > 0 ? Math.ceil(f * n) + 1 : 0), vw = video.videoWidth, vh = video.videoHeight; return { l: px(e.scan.l, vw), r: px(e.scan.r, vw), t: px(e.scan.t, vh), b: px(e.scan.b, vh) }; };
   // Where the picture (without those edges) goes in a stage w × h, and how the video gets there.
   function picRect(w, hh) {
     const vw = video.videoWidth, vh = video.videoHeight;
@@ -2269,10 +2272,34 @@
     if (k === n || Math.max(...line.slice(k, k + 6).map((x) => x.avg)) < 50) return null;
     return k;
   }
+  // Wide bars trimmed: what's under them still looked at as it plays. Something there after all (a scene
+  // that fills the whole frame, words in the bars): they're left alone from then on, for this video.
+  function watchBars(e) {
+    const vw = video.videoWidth, vh = video.videoHeight, q = edge();
+    let hit = false;
+    try {
+      for (const [k, x, y, w, hh] of [['l', 0, 0, q.l - 6, vh], ['r', vw - q.r + 6, 0, q.r - 6, vh], ['t', 0, 0, vw, q.t - 6], ['b', 0, vh - q.b + 6, vw, q.b - 6]]) {
+        if (!(e.scan[k] > 0.02)) continue;
+        eyeC.width = 64; eyeC.height = 64;
+        eye.drawImage(video, x, y, w, hh, 0, 0, 64, 64);
+        const d = eye.getImageData(0, 0, 64, 64).data;
+        let lit = 0;
+        for (let i = 0; i < d.length; i += 4) if (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2] > 34) lit++;
+        if (lit > 12) hit = k;
+      }
+    } catch { e.off = true; return; }
+    e.hits = hit ? e.hits + 1 : 0;
+    if (e.hits < 2) return;
+    const ax = hit === 'l' || hit === 'r' ? ['l', 'r'] : ['t', 'b'];
+    e.scan = { ...e.scan, [ax[0]]: 0, [ax[1]]: 0 };
+    e.hits = 0;
+    placeTrim(); placeFx(); placeGlow(); miniShape(); miniDirty = true;
+  }
   function lookAtEdges() {
     if (!trimOn || (homeOn && !pipWin) || !cur || cur.follow || !cur.info.video || video.readyState < 2 || video.videoWidth < 320 || document.hidden) return;
     const c = cur, e = edgesOf.get(c.file) || { n: 0, seen: { l: 0, r: 0, t: 0, b: 0 }, raw: { l: EYE, r: EYE, t: EYE, b: EYE } };
     if (e.off) return;
+    if (e.scan) { watchBars(e); return; }
     try {
       for (const k of ['l', 'r', 't', 'b']) { const v = blackLines(k); if (v != null) { e.seen[k]++; e.raw[k] = Math.min(e.raw[k], v); } }
     } catch { e.off = true; edgesOf.set(c.file, e); return; }
@@ -2289,7 +2316,7 @@
   let eyeAt = 0;
   setInterval(() => {
     const e = cur && edgesOf.get(cur.file), now = performance.now();
-    if (video.paused || now - eyeAt < (e && e.n > 8 ? 3000 : 250)) return;
+    if (video.paused || now - eyeAt < (e && e.scan ? 240 : e && e.n > 8 ? 3000 : 250)) return;
     eyeAt = now;
     lookAtEdges();
   }, 250);
