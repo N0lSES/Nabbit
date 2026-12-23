@@ -2,6 +2,36 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.10.0
+
+The Video section is rebuilt, videos get a proper mini player, and there's a new guitar app on the Apps page.
+
+### 🎬 Video, rebuilt
+- **Watching fills the whole window.** The title and a back arrow sit on top, the controls along the bottom, and everything fades when the mouse is still
+- **Subtitles, sound track, speed, episodes and more** each have their own button. **Episodes** (E) slides in from the right, season by season
+- **A short menu:** Home, Shows, Videos, Movies & TV, My list and History, with one search box for all of it
+- Shows get posters and descriptions, looked up by name on TMDB (Video folders… turns it off)
+
+### 🪟 Mini player
+- **Nabbit's own small window** that stays on top, with its controls, subtitles, effects and shortcuts. The video doesn't stop on the way out or back (I)
+- **Media keys** play, pause and skip your video, once one has played
+
+### 🖤 Black bars
+- **Bars that are part of the picture are trimmed off,** at the sides or above and below, and the glow fills the space. It checks the whole file first, so no picture is lost (More → Trim black bars)
+- The glow keeps up with the picture
+
+### 🎚️ Pitch
+- **Higher or lower by up to an octave, with the speed kept.** Right-click the player's speed slider: Speed, Stretch, Pitch. In the video player it's in the speed menu
+- It adds to Speed or Stretch, and the song's key follows it
+- Scrolling on Stretch goes in semitone steps
+
+### 🎸 Noodle
+- **A new program in Toolbox → Apps:** guitar and bass amps to play through, a tuner, and tones from TONE3000
+
+### 🔧 Fixes
+- The picture could be squeezed inside its box on some PCs
+- Sliders in pop-out windows fill in as you move them
+
 ## 0.9.1
 
 New sound effects, a visualizer, and your Discord bot stays online while Nabbit is closed.
