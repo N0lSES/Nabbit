@@ -670,7 +670,7 @@
     const [a, b] = box.querySelector('.vp-sp-ends').children;
     a.textContent = pitch ? '−12' : '-50%'; b.textContent = pitch ? '+12' : '300%';
     for (const t of box.querySelectorAll('.vp-sp-tabs button')) { const on = t.dataset.mode === sp.mode; t.classList.toggle('on', on); t.setAttribute('aria-pressed', String(on)); }
-    r.title = { stretch: 'Stretch: faster or slower, the pitch kept. Double-click: 100%', speed: 'Speed: like a record (faster is higher). Scroll for one semitone · double-click: 100%', pitch: 'Pitch: higher or lower, the speed kept. Scroll for one semitone · double-click: as it is' }[sp.mode];
+    r.title = { stretch: 'Stretch: faster or slower, the pitch kept. Scroll in semitone steps · double-click: 100%', speed: 'Speed: like a record (faster is higher). Scroll for one semitone · double-click: 100%', pitch: 'Pitch: higher or lower, the speed kept. Scroll for one semitone · double-click: as it is' }[sp.mode];
   }
   function speedUi() {
     const box = h('div', 'vp-sp vp-speed');
@@ -699,13 +699,13 @@
     cb.onchange = () => { sp.on = cb.checked; applyRate(); };
     r.oninput = () => { if (sp.mode === 'pitch') setSemi(Number(r.value), true); else { sp.on = true; sp.v = Number(r.value); applyRate(); } };
     r.ondblclick = () => { if (sp.mode === 'pitch') setSemi(0); else setSpeedPct(0); };
-    // Scroll: one semitone (Speed) or 5% (Stretch).
+    // Scroll: one semitone (Stretch: the same steps, the pitch kept).
     r.addEventListener('wheel', (e) => {
       e.preventDefault();
       spWake();
       const up = e.deltaY < 0;
       if (sp.mode === 'pitch') setSemi(sp.semi + (up ? 1 : -1), true);
-      else if (sp.mode === 'speed') setSpeedPct((rate() * 2 ** ((up ? 1 : -1) / 12) - 1) * 100, true); else setSpeedPct(sp.v + (up ? 5 : -5), true);
+      else { const now = 12 * Math.log2(rate()); setSpeedPct((2 ** ((up ? Math.floor(now + 0.03) + 1 : Math.ceil(now - 0.03) - 1) / 12) - 1) * 100, true); }
     }, { passive: false });
     for (const el of [r, lab]) el.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); nextMode(); });
     // Double-click the %: type it.

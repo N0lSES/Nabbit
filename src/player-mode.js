@@ -3820,7 +3820,7 @@
     if (lab) lab.classList.toggle('stretch', as === 'stretch');
     const box = $('lp-speed').parentElement;
     box.classList.toggle('as-pitch', pitchView);
-    $('lp-speed').title = isSt ? 'Stretch: faster or slower, the pitch kept. Right-click: Pitch · double-click: 100%' : 'Speed: like a record (faster is higher). Scroll for one semitone; right-click: Stretch · double-click: 100%';
+    $('lp-speed').title = isSt ? 'Stretch: faster or slower, the pitch kept. Scroll in semitone steps; right-click: Pitch · double-click: 100%' : 'Speed: like a record (faster is higher). Scroll for one semitone; right-click: Stretch · double-click: 100%';
     $('lp-speed').disabled = !on || !!along; // (listening along: the host's)
     $('lp-pitch').disabled = !on || !!along;
     // The song's tempo and key under the cover follow it, however Speed was set (slider, double-click,
@@ -3959,20 +3959,10 @@
     e.preventDefault();
     if (held()) return;
     if (pitchView) { const now = semisSet(); cancelAnimationFrame(speedGlide); setSemis(e.deltaY < 0 ? Math.floor(now + 0.03) + 1 : Math.ceil(now - 0.03) - 1); return; }
-    // Stretch: 5 % a notch (semitones mean nothing when the pitch is kept).
-    if (sliderMode === 'stretch') {
-      const cur = sliderRate(), step = 0.05;
-      const next = e.deltaY < 0 ? Math.floor(cur / step + 0.001) * step + step : Math.ceil(cur / step - 0.001) * step - step;
-      cancelAnimationFrame(speedGlide);
-      $('lp-speed-on').checked = true;
-      $('lp-speed').value = String(Math.round((Math.max(0.5, Math.min(4, next)) - 1) * 1000) / 10);
-      applySpeed();
-      saveSpeed();
-      return;
-    }
     // From the speed you hear (100 % when Speed is off) to the next whole semitone up or down: from
     // 110 % (+1.65) that's +2 up or +1 down; from a whole semitone, one more or one less.
-    const now = 12 * Math.log2(speedRate());
+    // (Stretch: the same steps, the pitch kept)
+    const now = 12 * Math.log2(sliderRate());
     const semis = e.deltaY < 0 ? Math.floor(now + 0.03) + 1 : Math.ceil(now - 0.03) - 1;
     const next = Math.max(0.5, Math.min(4, SEMI ** semis));
     $('lp-speed').value = String(Math.round((next - 1) * 1000) / 10);
