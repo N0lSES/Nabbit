@@ -1986,7 +1986,7 @@ window.api.onExtOpen(({ url, mode }) => {
 });
 
 // ---------- Tray menu: open a tool ----------
-window.api.onNav(({ tool, mode, file }) => {
+function openToolFile({ tool, mode, file }) {
   const tab = document.querySelector(mode ? `.tab[data-mode="${mode}"]` : `.tab[data-tool="${tool}"]:not([data-mode])`);
   if (tab && !tab.classList.contains('active')) tab.click();
   // From Explorer's right-click menu: load the file into that tool.
@@ -1994,7 +1994,9 @@ window.api.onNav(({ tool, mode, file }) => {
   if (tool === 'trim') window.Trimmer.open(file);
   else if (tool === 'compress') window.CompressorUI.add([file]);
   else if (tool === 'convert') addFiles([file]);
-});
+}
+window.openToolFile = openToolFile; // (friends.js: a file too big to send)
+window.api.onNav(openToolFile);
 
 // ---------- Settings page ----------
 // main.js keeps the settings (settings.json); the tray menu can change some, so the page follows

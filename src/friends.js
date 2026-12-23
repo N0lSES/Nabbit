@@ -200,6 +200,7 @@
     const list = h('div', 'fr-chat-list');
     list.setAttribute('role', 'log');
     list.setAttribute('aria-live', 'polite');
+    for (const ev of ['wheel', 'pointerdown', 'keydown']) list.addEventListener(ev, () => { if (chat) chat.stick = false; }, { passive: true });
     list.setAttribute('aria-label', `Messages with ${f.name}`);
     // The composer: text, Enter sends (Shift+Enter: a new line); the song you're on; an emote.
     const form = h('form', 'fr-chat-form');
@@ -224,7 +225,10 @@
     const emo = btn('😀', 'ghost small fr-chat-emo', 'Send an emote');
     emo.setAttribute('aria-label', 'Send an emote');
     emo.onclick = (e) => emotePick(e.currentTarget, (x) => sendMsg(f, { emote: x }));
-    form.append(emo, song, input, send);
+    const clip = btn('📎', 'ghost small fr-chat-file', 'Send a picture or clip');
+    clip.setAttribute('aria-label', 'Send a picture or clip');
+    clip.onclick = async () => { const o = api.friendsFilePick && await api.friendsFilePick(); if (o) fileDialog(o, f.id); };
+    form.append(emo, song, ...(api.friendsFilePick ? [clip] : []), input, send);
     form.onsubmit = (e) => { e.preventDefault(); const t = input.value.trim(); if (t) sendMsg(f, { text: t }); };
     root.append(head, list, form);
     profEl.append(root);
@@ -271,7 +275,7 @@
   function paintMsgs(toEnd) {
     const L = chat.list, atEnd = L.scrollHeight - L.scrollTop - L.clientHeight < 40;
     L.textContent = '';
-    if (!chat.msgs.length) L.append(h('p', 'fr-empty', 'No messages yet. Say hi, share the song you\'re on (🎵), or send an emote (😀).'));
+    if (!chat.msgs.length) L.append(h('p', 'fr-empty', 'No messages yet. Say hi, share the song you\'re on (🎵), send a picture or clip (📎), or an emote (😀).'));
     let day = '';
     for (const m of chat.msgs) {
       const d = new Date(m.at).toDateString();
@@ -301,13 +305,17 @@
         c.append(acts);
         bub.append(c);
       }
+      if (m.file) bub.append(fileCard(m));
       if (m.text) bub.append(h('div', 'fr-msg-text', m.text));
       row.append(bub);
       // Under it: when (yours: sending / not sent), reactions, and a button to react.
       const meta = h('div', 'fr-msg-meta');
       meta.append(h('span', null, tm(m.at)));
-      if (m.me && m.st === 'pending') meta.append(h('span', 'fr-msg-st', '· sending…'));
-      if (m.me && m.st === 'failed') meta.append(h('span', 'fr-msg-st bad', '· not delivered'));
+      if (m.me && m.st === 'pending') meta.append(h('span', 'fr-msg-st', m.file && !(view.friends.find((x) => x.id === chat.fid) || {}).online ? '· goes when their Nabbit\'s on' : '· sending…'));
+      if (m.me && m.st === 'failed') {
+        meta.append(h('span', 'fr-msg-st bad', `· ${m.why || 'not delivered'}`));
+        if (m.file) { const again = btn('Send again', 'ghost small fr-again'); again.onclick = async () => { await api.friendsFileAgain(chat.fid, m.id); m.st = 'pending'; paintMsgs(false); }; meta.append(again); }
+      }
       const re = m.re || {};
       for (const [who, e] of Object.entries(re)) { const r = h('span', `fr-re${who === 'me' ? ' mine' : ''}`, e); r.title = who === 'me' ? 'You reacted (click to take it back)' : 'They reacted'; if (who === 'me') { r.tabIndex = 0; r.onclick = () => reactTo(m, ''); } meta.append(r); }
       const rb = btn('☺+', 'ghost small fr-re-add', 'React');
@@ -317,8 +325,78 @@
       row.append(meta);
       L.append(row);
     }
-    if (toEnd || atEnd) L.scrollTop = L.scrollHeight;
+    chat.stick = !!(toEnd || atEnd); // (until you scroll up)
+    if (chat.stick) L.scrollTop = L.scrollHeight;
   }
+  // A picture or clip in the chat: shown right there; a click opens it, 💾 keeps it somewhere.
+  const fileUrls = new Map();
+  const mb = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+  function fileCard(m) {
+    const fid = chat.fid, c = h('div', 'fr-file'), v = h(m.file.k === 'video' ? 'video' : 'img');
+    if (m.file.k === 'video') { v.controls = true; v.preload = 'metadata'; } else { v.alt = m.file.n; v.title = 'Open it'; v.onclick = () => act('open'); }
+    const act = async (how) => { const r = await api.friendsFile(fid, m.id, how).catch((e) => ({ error: e.message })); if (r.error) toast(r.error); else if (how === 'save' && r.ok) toast('Saved'); };
+    const show = (r) => { if (r && r.url) v.src = r.url; else { v.remove(); c.prepend(h('small', null, (r && r.error) || 'It isn\'t there any more.')); } };
+    const had = fileUrls.get(m.id);
+    if (had) show(had); else api.friendsFile(fid, m.id).then((r) => { if (r.url) { fileUrls.set(m.id, r); if (fileUrls.size > 40) fileUrls.delete(fileUrls.keys().next().value); } show(r); }, () => show(null));
+    // (its size is known only once it's loaded: the chat stays at its end)
+    const L = chat.list, end = () => { if (chat && chat.list === L && chat.stick) L.scrollTop = L.scrollHeight; };
+    v.addEventListener('load', end); v.addEventListener('loadedmetadata', end);
+    const row = h('div', 'fr-file-row'), name = h('span', null, m.file.n), save = btn('💾', 'ghost small', 'Save it somewhere'), op = btn('Open', 'ghost small');
+    name.title = m.file.n; save.setAttribute('aria-label', 'Save it somewhere');
+    save.onclick = () => act('save'); op.onclick = () => act('open');
+    row.append(name, h('small', null, mb(m.file.s)), op, save);
+    c.append(v, row);
+    return c;
+  }
+  // Send a picture or clip: who it's for (already known from a chat's 📎), and a few words with it.
+  async function fileDialog(o, to = '') {
+    if (o.error) { toast(o.error); return; }
+    view = await api.friendsGet();
+    const { d, done } = sheetDialog(to ? 'Send it' : 'Send to a friend');
+    d.classList.add('fr-send');
+    const pre = h(o.kind === 'video' ? 'video' : 'img', 'fr-send-pic');
+    if (o.url) { pre.src = o.url; if (o.kind === 'video') { pre.controls = true; pre.muted = true; } else pre.alt = ''; d.append(pre); }
+    d.append(h('div', 'fr-send-name', `${o.name} · ${mb(o.size)}`));
+    if (o.size > o.max) {
+      d.append(h('p', 'fr-empty', `Friends can get files up to 10 MB, and this is ${mb(o.size)}.${o.kind === 'video' ? ' Compress it to 10 MB first, then send the smaller one.' : ' Convert it to JPG first, then send that one.'}`));
+      const go = btn(o.kind === 'video' ? 'Open in Compressor' : 'Open in Converter', 'primary');
+      go.onclick = () => { done(); close(); if (window.openToolFile) window.openToolFile({ tool: o.kind === 'video' ? 'compress' : 'convert', file: o.file }); };
+      d.append(go); go.focus();
+      return;
+    }
+    const friends = [...view.friends].sort((a, b) => Number(b.online) - Number(a.online));
+    if (!view.on || !friends.length) { d.append(h('p', 'fr-empty', view.on ? 'No friends yet: + Add a friend, on the left.' : 'Your Discord bot is off: friends need it (Settings → Discord bot).')); return; }
+    let who = to || (friends.length === 1 ? friends[0].id : '');
+    const list = h('div', 'fr-send-list'), words = h('input'), send = btn('Send', 'primary'), note = h('div', 'fr-note-line');
+    list.setAttribute('role', 'radiogroup'); list.setAttribute('aria-label', 'Friend');
+    const mark = () => { for (const b of list.children) { const on = b.dataset.id === who; b.classList.toggle('sel', on); b.setAttribute('aria-checked', String(on)); } send.disabled = !who; };
+    for (const f of friends) {
+      const b = h('button', 'fr-row'), av = h('span', 'fr-av'), tx = h('span', 'fr-tx');
+      b.type = 'button'; b.dataset.id = f.id; b.setAttribute('role', 'radio');
+      av.append(pic(f, true), h('i', `fr-dot ${dotOf(f)}`)); if (!f.online) av.classList.add('off');
+      tx.append(h('b', null, f.name), h('small', null, f.online ? 'Online' : 'Off: it goes when their Nabbit\'s on'));
+      b.append(av, tx);
+      b.onclick = () => { who = f.id; mark(); words.focus(); };
+      list.append(b);
+    }
+    if (!to) d.append(list);
+    words.type = 'text'; words.maxLength = 500; words.placeholder = 'Say something with it (or don\'t)'; words.setAttribute('aria-label', 'Message');
+    note.setAttribute('role', 'status');
+    const row = h('div', 'fr-in-row'); row.append(words, send);
+    send.onclick = async () => {
+      if (!who) return;
+      send.disabled = true; note.textContent = 'Sending…';
+      const r = await api.friendsFileSend(who, o.offer, words.value).catch((e) => ({ error: e.message }));
+      if (r.error) { note.textContent = r.error; send.disabled = false; return; }
+      done(); chat = null; open(who, 'chat');
+      if (r.queued) toast('Their Nabbit is off: it\'ll go when it\'s back on');
+    };
+    words.addEventListener('keydown', (e) => { if (e.key === 'Enter') send.onclick(); });
+    d.append(row, h('p', 'fr-send-hint', 'Only they can open it. It goes through your Nabbits, like the chat.'), note);
+    mark();
+    ((!to && !who && list.querySelector('button')) || words).focus();
+  }
+  if (api.onFriendFile) api.onFriendFile((o) => { if (o.error) { toast(o.error); return; } open(); document.querySelectorAll('.fr-dlg-wrap').forEach((x) => x.remove()); fileDialog(o); });
   async function reactTo(m, e) {
     const r = await api.friendsChatReact(chat.fid, m.id, e).catch(() => ({ error: 'Couldn\'t react' }));
     if (r.error) { toast(r.error); return; }
@@ -366,7 +444,7 @@
     const av = h('span', 'fr-av');
     av.append(pic(f, true));
     const tx = h('span', 'fr-tx');
-    tx.append(h('b', null, f.name || ev.name), h('small', null, m.emote ? m.emote : m.song ? `🎵 ${m.song.t}${m.song.a ? ` · ${m.song.a}` : ''}` : m.text));
+    tx.append(h('b', null, f.name || ev.name), h('small', null, m.emote ? m.emote : m.song ? `🎵 ${m.song.t}${m.song.a ? ` · ${m.song.a}` : ''}` : m.file ? `${m.file.k === 'video' ? '🎬 A clip' : '🖼️ A picture'}${m.text ? `: ${m.text}` : ''}` : m.text));
     n.append(av, tx);
     n.title = 'Open the chat';
     n.onclick = () => { n.remove(); open(ev.id, 'chat'); };

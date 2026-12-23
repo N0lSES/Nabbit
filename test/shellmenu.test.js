@@ -52,6 +52,8 @@ test('right-click menu command lines', () => {
   assert.equal(S.parseArgs(['n', '--nabbit-play=shuffle', 'x.mp3'], () => true), null);
   assert.deepEqual(S.parseArgs(['n', '--nabbit-stems=split', 'x.mp3'], () => true), { action: 'stems', value: 'split', file: 'x.mp3' });
   assert.deepEqual(S.parseArgs(['n', '--nabbit-slsk=search', 'x.mp3'], () => true), { action: 'slsk', value: 'search', file: 'x.mp3' });
+  assert.deepEqual(S.parseArgs(['--nabbit-friend=send', 'n', 'x.webp'], (f) => f === 'x.webp'), { action: 'friend', value: 'send', file: 'x.webp' });
+  assert.equal(S.parseArgs(['n', '--nabbit-friend=all', 'x.webp'], () => true), null);
   // Chromium puts switches first when handing the command line to the running app (dev: app folder too).
   assert.deepEqual(S.parseArgs(['electron.exe', '--nabbit-convert=To Mp3', 'F:\\Apps\\DL', 'C:\\m\\song.mp4'], exists).file, 'C:\\m\\song.mp4');
 });

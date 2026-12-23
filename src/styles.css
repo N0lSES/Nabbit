@@ -4890,6 +4890,17 @@ html.set-open .te-dlg { z-index: 2101; }
 .fr-msg-song { display: flex; flex-direction: column; gap: 2px; min-width: 190px; white-space: normal; }
 .fr-msg-song small { color: var(--muted); }
 .fr-msg-song-acts { display: flex; gap: 6px; margin-top: 4px; }
+.fr-file { display: flex; flex-direction: column; gap: 6px; white-space: normal; }
+.fr-file img, .fr-file video { display: block; max-width: min(100%, 360px); max-height: 300px; background: #000; }
+.fr-file img { cursor: zoom-in; }
+.fr-file-row { display: flex; align-items: center; gap: 6px; max-width: 360px; }
+.fr-file-row span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.fr-file-row small { color: var(--muted); white-space: nowrap; }
+.fr-send-pic { display: block; max-width: 100%; max-height: 220px; margin: 0 auto; background: #000; }
+.fr-send-name { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.fr-send-list { display: flex; flex-direction: column; gap: 4px; max-height: 210px; overflow-y: auto; flex: none; }
+.fr-send-hint { margin: 0; font-size: 11px; color: var(--muted); }
+.fr-again { font-size: 10px; padding: 0 5px; }
 .fr-msg-meta { display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--muted); margin-top: 2px; min-height: 20px; }
 .fr-msg-st.bad { color: #ff6b6b; }
 .fr-re { font-size: 13px; padding: 0 4px; border: 1px solid var(--line); border-radius: 10px; }

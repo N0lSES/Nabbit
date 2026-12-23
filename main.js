@@ -326,7 +326,7 @@ function isFileArg(f) {
 }
 // Also stays in the tray when started from Explorer's right-click menu to convert / compress a file.
 const launchAction = shellmenu.parseArgs(process.argv, isFileArg);
-const startHidden = process.argv.includes('--hidden') || (!!launchAction && launchAction.action !== 'open');
+const startHidden = process.argv.includes('--hidden') || (!!launchAction && !['open', 'friend'].includes(launchAction.action));
 let quitting = false; // true once Quit is chosen: closing the window then really quits
 
 // ---------- Binary locations ----------
@@ -681,6 +681,7 @@ app.whenReady().then(async () => {
   applyDefaults();
   applyLoginItem();
   if (isWin && readSettings().shellMenu) registerShellMenu(true).catch((e) => console.warn('Right-click menu:', e.message));
+  tellApps();
   if (launchAction) runShellAction(launchAction);
 });
 app.on('second-instance', (_e, argv) => {
@@ -761,6 +762,9 @@ function runShellAction(a) {
         try { new Notification({ title: a.value === 'next' ? 'Playing next' : 'Added to the queue', body: b.paths.length === 1 ? path.basename(b.paths[0]) : `${b.paths.length} files`, silent: true }).show(); } catch { /* none */ }
       }
     }, 500);
+  } else if (a.action === 'friend') {
+    showWindow();
+    fileOffer(a.file);
   } else if (a.action === 'compress') {
     const how = a.options.targetMB ? `${a.options.targetMB} MB` : a.options.quality;
     startJob('compress', { input: a.file, ...a.options }, `Compress · ${name} (${how})`, { fromBrowser: true });
@@ -770,6 +774,11 @@ function runShellAction(a) {
 }
 const shellLaunch = () => (app.isPackaged ? [process.execPath] : [process.execPath, app.getAppPath()]);
 const shellIcon = () => (app.isPackaged ? `${process.execPath},0` : path.join(__dirname, 'src', 'assets', 'icon.ico'));
+// Where this Nabbit is and what it can be asked to do, for Nabbit's other programs (Nabbshot's Trim in
+// Nabbit and Send to a friend read it).
+function tellApps() {
+  try { fs.writeFileSync(path.join(app.getPath('userData'), 'nabbit.json'), JSON.stringify({ version: app.getVersion(), launch: shellLaunch(), can: ['trim', 'convert', 'compress', 'friend'] })); } catch { /* they do without */ }
+}
 function importReg(text) {
   const file = path.join(app.getPath('temp'), `nabbit-menu-${process.pid}.reg`);
   // .reg files are UTF-16 LE with a byte-order mark.
@@ -10069,7 +10078,7 @@ const dbotOnlyOwner = (ctx) => ctx.reply(`Only ${dbotOwnerName()} can control th
 // (asking you) / dbotFriendOut (you asked) { id: { name, at } }.
 const dbotFStatus = new Map(); // id → { online, seen, lite, full, fullAt }
 let dbotFPoll = 0;
-const fShow = () => ({ playing: true, stats: true, top: true, playlists: true, room: true, hidden: [], join: true, request: true, ...(readSettings().dbotFriendShow || {}) });
+const fShow = () => ({ playing: true, stats: true, top: true, playlists: true, room: true, hidden: [], join: true, request: true, files: true, ...(readSettings().dbotFriendShow || {}) });
 const fList = () => readSettings().dbotFriends || {};
 function dbotFriendCh() {
   if (!dbot) return null;
@@ -10165,7 +10174,7 @@ const fDone = (id, verb, v) => { const f = fWaits.get(`${id}:${verb}`); if (f) f
 // A friends message (true: it was one, handled).
 function dbotFriendMsg(m, d, from, name) {
   const v = m.verb;
-  if (!['friend', 'friendok', 'friendno', 'unfriend', 'ask', 'profile', 'plask', 'pl', 'pladd', 'req', 'reqd', 'msg', 'msgok', 'msgre'].includes(v)) return false;
+  if (!['friend', 'friendok', 'friendno', 'unfriend', 'ask', 'profile', 'plask', 'pl', 'pladd', 'req', 'reqd', 'msg', 'msgok', 'msgre', 'fileask', 'filego', 'fileno', 'file'].includes(v)) return false;
   const s = readSettings(), fr = fList(), isFriend = !!fr[from], blocked = (s.dbotBlocked || []).includes(from);
   if (blocked) return true;
   if (v === 'friend') {
@@ -10243,6 +10252,7 @@ function dbotFriendMsg(m, d, from, name) {
     }
     return true;
   }
+  if (v.startsWith('file')) { fileMsg(v, m.data, d, from, name); return true; }
   if (v === 'msgok') { if (chatLib.delivered(chatStore(), from, String(m.data.mid || ''))) { chatSave(); chatTell(from); } return true; }
   if (v === 'msgre') { if (chatLib.react(chatStore(), from, String(m.data.mid || ''), 'them', String(m.data.e || ''))) { chatSave(); chatTell(from); } return true; }
   return true;
@@ -10265,7 +10275,7 @@ const chatTell = (id) => { if (win && !win.isDestroyed()) win.webContents.send('
 function chatFlush(id) {
   if (!fOk() || !fList()[id]) return;
   const now = Date.now();
-  for (const m of chatLib.due(chatStore(), id, now, chatSentAt)) { chatSentAt.set(m.id, now); dbotFSend('msg', chatLib.wire(m), [id], null, 60000); }
+  for (const m of chatLib.due(chatStore(), id, now, chatSentAt)) { chatSentAt.set(m.id, now); if (m.file) fileAsk(id, m); else dbotFSend('msg', chatLib.wire(m), [id], null, 60000); }
   chatSave();
 }
 setInterval(() => { for (const id of Object.keys(chatStore())) if ((dbotFStatus.get(id) || {}).online) chatFlush(id); }, 30000).unref();
@@ -10389,10 +10399,157 @@ ipcMain.handle('friends-chat-react', (_e, id, mid, e) => {
   if (fOk() && fList()[id]) dbotFSend('msgre', { mid: String(mid), e: String(e || '') }, [id], null, 30000);
   return { ok: true };
 });
-ipcMain.handle('friends-chat-clear', (_e, id) => { delete chatStore()[String(id)]; chatSave(); dbotFTell(); return { ok: true }; });
+ipcMain.handle('friends-chat-clear', (_e, id) => { delete chatStore()[String(id)]; chatSave(); fileTidy(); dbotFTell(); return { ok: true }; });
+// Pictures and clips (lib/social/friend-file.js): kept in friend-files, by message.
+const fileLib = require('./lib/social/friend-file');
+const { pathToFileURL } = require('url');
+const fileDir = () => path.join(app.getPath('userData'), 'friend-files');
+const fileAt = (m) => path.join(fileDir(), `${m.id}.${m.file.e}`);
+const fileKeys = new Map(); // `${friend}:${message}` → { key (this side's, for that one file), pub (theirs), at }
+const fileKey = (k, pub = '') => {
+  for (const [x, v] of fileKeys) if (Date.now() - v.at > 600000 || (fileKeys.size > 40 && x !== k)) fileKeys.delete(x);
+  const v = { ...fileLib.newKey(), at: Date.now(), theirs: pub };
+  fileKeys.set(k, v);
+  return v;
+};
+const chatFind = (id, mid) => ((chatStore()[id] || {}).m || []).find((x) => x.id === mid);
+function fileFail(id, mid, why) { if (chatLib.failed(chatStore(), id, mid, why)) { chatSave(); chatTell(id); } }
+// Yours: asked first, sent once their Nabbit answers. Asked again every half a minute while they're on, a few times.
+const fileTries = new Map(); // message id → { asks, sends }
+function fileAsk(id, m) {
+  const t = fileTries.get(m.id) || { asks: 0, sends: 0 };
+  fileTries.set(m.id, t);
+  if ((dbotFStatus.get(id) || {}).online && ++t.asks > 4) { fileFail(id, m.id, t.sends ? 'It didn\'t get through.' : 'Their Nabbit didn\'t answer. It may need the newest version.'); return; }
+  chatSentAt.set(m.id, Date.now() + 10000);
+  const k = fileKey(`${id}:${m.id}`);
+  dbotFSend('fileask', { mid: m.id, n: m.file.n, s: m.file.s, pub: k.pub }, [id]);
+}
+async function fileMsg(v, data, d, from, name) {
+  const mid = String(data.mid || '');
+  if (!/^[a-z0-9]{6,40}$/.test(mid)) return;
+  const k = `${from}:${mid}`;
+  if (v === 'fileask') {
+    if (chatFind(from, mid)) { dbotFSend('msgok', { mid }, [from], null, 15000); return; }
+    if (!fShow().files) { dbotFSend('fileno', { mid, why: 'off' }, [from]); return; }
+    if (!fileLib.isPub(data.pub) || !(Number(data.s) > 0 && Number(data.s) <= fileLib.LIMIT)) return;
+    const key = fileKey(k, data.pub);
+    key.n = String(data.n || '').slice(0, 200);
+    dbotFSend('filego', { mid, pub: key.pub }, [from]);
+    return;
+  }
+  if (v === 'fileno') { fileFail(from, mid, data.why === 'off' ? 'They aren\'t taking files from friends.' : 'Their Nabbit didn\'t take it.'); return; }
+  const mine = fileKeys.get(k);
+  if (!mine) return;
+  if (v === 'filego') {
+    const m = chatFind(from, mid);
+    if (mine.theirs || !m || !m.me || !m.file || m.st !== 'pending' || !fileLib.isPub(data.pub)) return;
+    fileKeys.delete(k); // (used once)
+    const t = fileTries.get(mid); if (t) t.sends++;
+    chatSentAt.set(mid, Date.now() + 100000); // (time to get there before it's tried again)
+    let box;
+    try { box = fileLib.lock(await fs.promises.readFile(fileAt(m)), mine, data.pub, mid); } catch { fileFail(from, mid, 'The file isn\'t there any more.'); return; }
+    const sent = await dbotFSend('file', { mid, at: m.at, ...(m.text ? { text: m.text } : {}) }, [from], [{ name: 'file.bin', data: box, type: 'application/octet-stream' }], 120000);
+    if (!sent) chatSentAt.set(mid, Date.now() + 20000);
+    return;
+  }
+  // Theirs, here: opened, looked at, and into the chat.
+  const url = attUrl(d, 'file.bin');
+  if (!mine.theirs || !url || mine.busy) return;
+  mine.busy = true;
+  try {
+    const r = await net.fetch(url, { signal: AbortSignal.timeout(90000) });
+    if (!r.ok || Number(r.headers.get('content-length') || 0) > fileLib.LIMIT + fileLib.EXTRA) throw new Error(`Discord answered ${r.status}`);
+    const buf = fileLib.unlock(Buffer.from(await r.arrayBuffer()), mine, mine.theirs, mid);
+    const what = fileLib.sniff(buf);
+    if (!what || buf.length > fileLib.LIMIT) { dbotFSend('fileno', { mid, why: 'kind' }, [from]); return; }
+    const st = chatStore(), file = { n: fileLib.nameOf(mine.n, what.ext), s: buf.length, k: what.kind, e: what.ext };
+    await fs.promises.mkdir(fileDir(), { recursive: true });
+    await fs.promises.writeFile(fileAt({ id: mid, file }), buf);
+    const got = chatLib.addTheirs(st, from, data, Date.now(), file);
+    dbotFSend('msgok', { mid }, [from], null, 15000);
+    if (got) {
+      chatSave();
+      if (win && !win.isDestroyed()) { win.webContents.send('friends-chat', { id: from, name, msg: got }); if (!win.isFocused()) win.flashFrame(true); }
+      dbotFTell();
+    }
+  } catch (e) { console.warn('A friend\'s file:', e.message); } finally { fileKeys.delete(k); }
+}
+// Files whose message is gone (cleared, or pushed out by newer ones).
+function fileTidy() {
+  const keep = new Set(Object.values(chatStore()).flatMap((t) => (t.m || []).filter((m) => m.file).map((m) => `${m.id}.${m.file.e}`)));
+  fs.readdir(fileDir(), (e, all) => { if (!e) for (const f of all) if (/^[a-z0-9]{6,40}\.(png|jpg|webp|gif|mp4|webm)$/.test(f) && !keep.has(f)) fs.rm(path.join(fileDir(), f), { force: true }, () => {}); });
+}
+setTimeout(fileTidy, 60000).unref();
+// A file to send: from Nabbshot (fileOffer: the window asks who it's for), or 📎 in the chat. The window only
+// ever gets a number for it, so it can't send anything you didn't pick.
+const fileOffers = new Map();
+let fileOfferN = 0;
+async function fileLook(file) {
+  const s = await fs.promises.stat(file), fh = await fs.promises.open(file, 'r');
+  let what = null;
+  try { const b = Buffer.alloc(64); await fh.read(b, 0, 64, 0); what = fileLib.sniff(b); } finally { await fh.close(); }
+  if (!what) return { error: 'Only pictures (PNG, JPG, WebP, GIF) and videos (MP4, WebM) can be sent.' };
+  const n = ++fileOfferN;
+  fileOffers.set(n, { file, what });
+  if (fileOffers.size > 20) fileOffers.delete(fileOffers.keys().next().value);
+  return { offer: n, name: path.basename(file), size: s.size, kind: what.kind, max: fileLib.LIMIT, file, url: what.kind === 'video' ? pathToFileURL(file).href : s.size <= 40e6 ? `data:image/${what.ext === 'jpg' ? 'jpeg' : what.ext};base64,${(await fs.promises.readFile(file)).toString('base64')}` : '' };
+}
+function fileOffer(file) {
+  fileLook(file).catch((e) => ({ error: e.message })).then((o) => {
+    if (!win || win.isDestroyed()) return;
+    const go = () => send('friend-file', o);
+    if (win.webContents.isLoading()) win.webContents.once('did-finish-load', go); else go();
+  });
+}
+ipcMain.handle('friends-file-pick', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Send a picture or clip', properties: ['openFile'], filters: [{ name: 'Pictures and videos', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'm4v', 'webm'] }] });
+  return r.canceled || !r.filePaths[0] ? null : fileLook(r.filePaths[0]).catch((e) => ({ error: e.message }));
+});
+ipcMain.handle('friends-file-send', async (_e, id, offer, text) => {
+  id = String(id);
+  const o = fileOffers.get(Number(offer));
+  if (!fList()[id]) return { error: 'Only friends can get files' };
+  if (!o) return { error: 'Pick the file again.' };
+  try {
+    const buf = await fs.promises.readFile(o.file), what = fileLib.sniff(buf);
+    if (!what) return { error: 'Only pictures and videos can be sent.' };
+    if (buf.length > fileLib.LIMIT) return { error: 'It\'s over 10 MB, the most Discord takes.' };
+    const words = chatLib.textOf(text), m = chatLib.addMine(chatStore(), id, { file: { n: fileLib.nameOf(path.basename(o.file), what.ext), s: buf.length, k: what.kind, e: what.ext }, ...(words ? { text: words } : {}) });
+    await fs.promises.mkdir(fileDir(), { recursive: true });
+    await fs.promises.writeFile(fileAt(m), buf); // (a copy: the original can go)
+    fileOffers.delete(Number(offer));
+    chatSave();
+    if (fOk()) fileAsk(id, m);
+    return { msg: m, queued: !fOk() || !(dbotFStatus.get(id) || {}).online };
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle('friends-file-again', (_e, id, mid) => {
+  const m = chatFind(String(id), String(mid));
+  if (!m || !m.file || m.st !== 'failed') return { ok: false };
+  m.st = 'pending'; delete m.why; m.at = Date.now(); fileTries.delete(m.id); chatSave();
+  if (fOk() && fList()[id]) fileAsk(String(id), m);
+  return { ok: true };
+});
+// One in the chat: to show it, open it, save it somewhere, or copy it.
+ipcMain.handle('friends-file', async (_e, id, mid, act) => {
+  const m = chatFind(String(id), String(mid));
+  if (!m || !m.file) return { error: 'It isn\'t there any more.' };
+  const f = fileAt(m);
+  try {
+    if (act === 'open') { const why = await shell.openPath(f); return why ? { error: why } : { ok: true }; }
+    if (act === 'save') {
+      const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath(m.file.k === 'video' ? 'videos' : 'pictures'), m.file.n) });
+      if (r.canceled || !r.filePath) return { ok: false };
+      await fs.promises.copyFile(f, r.filePath);
+      return { ok: true };
+    }
+    if (m.file.k === 'video') { await fs.promises.access(f); return { url: pathToFileURL(f).href }; }
+    return { url: `data:image/${m.file.e === 'jpg' ? 'jpeg' : m.file.e};base64,${(await fs.promises.readFile(f)).toString('base64')}` };
+  } catch { return { error: 'It isn\'t there any more.' }; }
+});
 ipcMain.handle('friends-show', (_e, o = {}) => {
   const cur = fShow(), next = { ...cur };
-  for (const k of ['playing', 'stats', 'top', 'playlists', 'room', 'join', 'request']) if (typeof o[k] === 'boolean') next[k] = o[k];
+  for (const k of ['playing', 'stats', 'top', 'playlists', 'room', 'join', 'request', 'files']) if (typeof o[k] === 'boolean') next[k] = o[k];
   if (typeof o.plHide === 'string') next.hidden = [...new Set([...cur.hidden, o.plHide])].slice(-200);
   if (typeof o.plShow === 'string') next.hidden = cur.hidden.filter((x) => x !== o.plShow);
   writeSettings({ dbotFriendShow: next });

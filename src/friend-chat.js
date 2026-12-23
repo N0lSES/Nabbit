@@ -1,7 +1,7 @@
 // Friends' chat (main.js keeps it; friends.js shows it): messages between friends' Nabbits, sent by
 // their bots in #nabbit-sync (nabbit:msg, deleted once read) and kept here, in friend-chat.json:
 //   { [friend id]: { m: [message…], unread } }, a message: { id, me (you sent it), at, text | song
-//   { t, a, al } | emote, re: { me, them } (reactions), st: 'pending' | 'sent' | 'failed' (yours) }.
+//   { t, a, al } | emote | file { n, s, k: 'image' | 'video', e } (a picture or clip: lib/social/friend-file.js), re: { me, them } (reactions), st: 'pending' | 'sent' | 'failed' (yours) }.
 // Yours stay pending till their Nabbit says it got them (nabbit:msgok); pending ones go again when they
 // come online, and give up after FAIL_AFTER.
 const EMOTES = ['👋', '❤️', '😂', '🔥', '👍', '🎵', '😮', '😢'];
@@ -37,9 +37,11 @@ function addMine(store, fid, b, now = Date.now()) {
   if (t.m.length > KEEP) t.m.splice(0, t.m.length - KEEP);
   return m;
 }
-// Theirs: the message (data from nabbit:msg). → the message, or null (already have it, or not one).
-function addTheirs(store, fid, data, now = Date.now()) {
-  const b = body(data);
+// Theirs: the message (data from nabbit:msg; file: one that came with it, checked and saved already).
+// → the message, or null (already have it, or not one).
+function addTheirs(store, fid, data, now = Date.now(), file = null) {
+  const words = file ? textOf(data && data.text) : '';
+  const b = file ? { file, ...(words ? { text: words } : {}) } : body(data);
   const id = str(data && data.mid, 40);
   if (!b || !/^[a-z0-9]{6,40}$/.test(id)) return null;
   const t = thread(store, fid);
@@ -58,6 +60,13 @@ function delivered(store, fid, mid) {
   const m = ((store[fid] && store[fid].m) || []).find((x) => x.me && x.id === mid);
   if (!m || m.st === 'sent') return false;
   m.st = 'sent';
+  return true;
+}
+// It can't get there (why: said under it).
+function failed(store, fid, mid, why) {
+  const m = ((store[fid] && store[fid].m) || []).find((x) => x.me && x.id === mid);
+  if (!m || m.st !== 'pending') return false;
+  m.st = 'failed'; m.why = str(why, 120);
   return true;
 }
 // Yours still waiting that should go (again) now: not sent in the last RETRY_AFTER; the ones too old
@@ -89,4 +98,4 @@ const wire = (m) => {
 };
 const unreadOf = (store) => Object.fromEntries(Object.entries(store).map(([k, t]) => [k, (t && t.unread) || 0]).filter(([, n]) => n));
 
-module.exports = { EMOTES, TEXT_MAX, KEEP, FAIL_AFTER, RETRY_AFTER, body, addMine, addTheirs, delivered, due, react, wire, unreadOf, newId };
+module.exports = { EMOTES, TEXT_MAX, KEEP, FAIL_AFTER, RETRY_AFTER, body, addMine, addTheirs, delivered, failed, textOf, due, react, wire, unreadOf, newId };
