@@ -32,6 +32,7 @@ Nabbit tells you when there's a new version, and one click installs it. After 0.
 - **Audio Tools:** find a song's key and BPM, master it, split it into stems, and change its pitch and tempo.
 - **Apps:** other programs from matt_404, the dev behind Nabbit:
   - **[Nabbshot](https://github.com/N0lSES/Nabbshot):** screenshots you can draw on, screen recordings and GIFs, and long pages joined into one. Send them straight to a friend, or into the Trimmer. Installs and updates from the Apps page.
+  - **[Nabbed](https://github.com/N0lSES/Nabbed):** records your desktop, and saves the last 15 seconds to 5 minutes after something's happened. Scenes, sources and a mixer like OBS's, with each sound on its own track. Installs and updates from the Apps page.
   - **[Noodle](https://github.com/N0lSES/Noodle):** guitar and bass amps to play through, with a tuner and tones from TONE3000. Installs and updates from the Apps page.
   - **[Nabbit Streamtap](https://github.com/N0lSES/Nabbit-Streamtap):** a VST3 plug-in that lets Discord and OBS hear your DAW while it uses ASIO. Installs and updates from the Apps page.
   - **[Poop Deck](https://matt-404.itch.io/poop-deck):** turns your own clips into YouTube Poops. Get it from itch.io.

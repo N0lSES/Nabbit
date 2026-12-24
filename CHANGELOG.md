@@ -2,6 +2,15 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.11.1
+
+A desktop recorder to go with it.
+
+### 🎬 Nabbed
+- **New on the Apps page:** Nabbed holds on to the last 15 seconds to 5 minutes of your screen. Press Alt + F9 and what just happened is a clip
+- It records too, laid out like OBS: scenes, sources, a mixer and a live picture, with the desktop, voice chat, music and your mic each on a track of their own
+- Trim a clip there or in Nabbit's Trimmer, and send it to a friend
+
 ## 0.11.0
 
 Send pictures and clips to friends, and a screenshot app to take them with.

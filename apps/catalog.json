@@ -50,6 +50,22 @@
       ]
     },
     {
+      "id": "nabbed",
+      "name": "Nabbed",
+      "tagline": "Records your desktop, and saves what just happened",
+      "description": "Holds on to the last 15 seconds to 5 minutes of your screen, so you can save the good bit after it's happened. It also records, and it's laid out like OBS: scenes, sources, a mixer and a live picture. The desktop, voice chat, music and your mic each get their own track. Trim a clip, make it tall for a phone, fit it into 10 MB, and send it to a friend. Everything stays on your computer.",
+      "repo": "N0lSES/Nabbed",
+      "kind": "portable",
+      "asset": "Nabbed-win64.zip",
+      "exe": "Nabbed.exe",
+      "picture": "https://github.com/N0lSES/Nabbed/releases/latest/download/Nabbed.png",
+      "after": [
+        "Press Open. It asks whether to hold on to the last 30 seconds, then sits by the clock.",
+        "Press Alt + F9 to save what just happened, twice for the last 2 minutes. Alt + F10 records. Your clips are kept in Videos\\Nabbit\\Nabbed.",
+        "Before updating or removing it, right-click it by the clock and choose Quit."
+      ]
+    },
+    {
       "id": "poop-deck",
       "name": "Poop Deck",
       "tagline": "Turns your clips into YouTube Poops",
