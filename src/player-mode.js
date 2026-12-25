@@ -1064,12 +1064,17 @@
     const url = await coverOf(p);
     if (url) { box.style.backgroundImage = `url("${url}")`; box.classList.add('pic'); }
   }
+  // What stands in for a cover: a colour and one of the drawn ones (src/assets/covers), always the same for a name.
+  function standIn(box, name) {
+    const h = [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+    box.style.setProperty('--hue', String(h % 360));
+    box.dataset.art = String(Math.floor(h / 360) % 10);
+  }
   // A cover-less album gets a tile with its name.
   function coverBox(cls, album, path) {
     const b = el('div', cls);
     b.dataset.path = path;
-    const h = [...album].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
-    b.style.setProperty('--hue', String(h % 360));
+    standIn(b, album);
     b.append(el('span', 'lp-cover-name', album));
     return b;
   }
@@ -4176,8 +4181,7 @@
       const box = $(id);
       box.style.backgroundImage = '';
       box.classList.remove('pic');
-      const h = [...(t.album || t.title || ' ')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
-      box.style.setProperty('--hue', String(h % 360));
+      standIn(box, t.album || t.title || ' ');
       if (cls === 'lp-cover') $('lp-cover-t').textContent = t.album || t.title || '';
       // (a cover that arrives after the song changed again isn't put on the next one)
       picOf(t).then((url) => { if (url && current === t) { box.style.backgroundImage = `url("${url}")`; box.classList.add('pic'); } }).catch(() => {});

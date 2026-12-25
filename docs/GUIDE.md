@@ -96,7 +96,7 @@ Nabbit has a monochrome Y2K / tech-manual look: square corners, monospace labels
 - **Cursor effects**: faint points drift over the window, and the ones near the pointer light up and link to it. Turn them off in Settings → Appearance → Cursor effects.
 - Windows' "Show animations in Windows" off stops all of it.
 - Fonts: drop Space Mono, Michroma and Silkscreen into `src/assets/fonts` (see the README there) for the full look; otherwise Consolas and Bahnschrift are used.
-- The line-art shapes in `src/assets/hud` are from the STUDIO DISK – CYBER Y2K ELEMENTS pack.
+- The line-art shapes in `src/assets/hud`, and the ones the stand-in covers in `src/assets/covers` are made with, are from the STUDIO DISK – CYBER Y2K ELEMENTS pack.
 
 ### Settings
 

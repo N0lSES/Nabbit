@@ -1711,7 +1711,18 @@ body.mode-video .vp { display: flex; }
 .lp-ahead { display: flex; align-items: baseline; padding: 0 14px 6px; margin-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .lp-ahead .dim { color: var(--muted); margin-left: 8px; }
 .lp-atime { font: 12px var(--pixel); }
-.lp-acover, .lp-cover, .lp-mini, .lp-bar-art { position: relative; background: linear-gradient(140deg, hsl(var(--hue, 8) 45% 22%), #0c0c0c 75%); background-size: cover; background-position: center; overflow: hidden; }
+/* What stands in for a cover (standIn, player-mode.js) */
+[data-art="0"] { --art: url("assets/covers/burst.svg"); }
+[data-art="1"] { --art: url("assets/covers/molecule.svg"); }
+[data-art="2"] { --art: url("assets/covers/rose.svg"); }
+[data-art="3"] { --art: url("assets/covers/loops.svg"); }
+[data-art="4"] { --art: url("assets/covers/knot.svg"); }
+[data-art="5"] { --art: url("assets/covers/swirl.svg"); }
+[data-art="6"] { --art: url("assets/covers/spheres.svg"); }
+[data-art="7"] { --art: url("assets/covers/net.svg"); }
+[data-art="8"] { --art: url("assets/covers/orbit.svg"); }
+[data-art="9"] { --art: url("assets/covers/blinds.svg"); }
+.lp-acover, .lp-cover, .lp-mini, .lp-bar-art { position: relative; background: var(--art, none) center / cover, linear-gradient(140deg, hsl(var(--hue, 8) 55% 32%), hsl(var(--hue, 8) 45% 9%) 85%); background-size: cover; background-position: center; overflow: hidden; }
 .lp-acover { width: 160px; height: 160px; margin-left: 14px; border: 1px solid var(--line); cursor: pointer; }
 .lp-cover-name { position: absolute; left: 10px; right: 10px; bottom: 10px; font: 12px/1.2 var(--display); color: #e9e9e6; text-transform: uppercase; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .pic > .lp-cover-name, .pic > span { display: none; }
@@ -3403,7 +3414,7 @@ body.side-off #lp-fold-l svg .fill, .lp.now-off ~ * #lp-fold-r svg .fill, body.n
 .lp.grid-view .lp-cols { display: none; }
 .lp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 22px 18px; padding: 18px 22px 28px; }
 .lp-gtile { min-width: 0; display: flex; flex-direction: column; gap: 3px; cursor: pointer; outline: none; }
-.lp-gcover { position: relative; aspect-ratio: 1; width: 100%; border: 1px solid var(--line); background: linear-gradient(140deg, hsl(var(--hue, 8) 45% 22%), #0c0c0c 75%) center / cover no-repeat; overflow: hidden; margin-bottom: 5px; transition: border-color .15s, transform .15s; }
+.lp-gcover { position: relative; aspect-ratio: 1; width: 100%; border: 1px solid var(--line); background: var(--art, none) center / cover, linear-gradient(140deg, hsl(var(--hue, 8) 55% 32%), hsl(var(--hue, 8) 45% 9%) 85%) center / cover no-repeat; overflow: hidden; margin-bottom: 5px; transition: border-color .15s, transform .15s; }
 .lp-gtile:hover .lp-gcover, .lp-gtile:focus-visible .lp-gcover { border-color: var(--text); transform: translate(-2px, -2px); box-shadow: 4px 4px 0 var(--shadow, rgba(0,0,0,.5)); }
 .lp-gcover .lp-cover-name { font-size: 12px; }
 .lp-gplay { position: absolute; right: 8px; bottom: 8px; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--text); background: var(--bg); color: var(--text); cursor: pointer; opacity: 0; transform: translateY(4px); transition: opacity .15s, transform .15s; }
