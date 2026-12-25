@@ -2149,6 +2149,23 @@ window.api.onWinState(showFilled);
 window.api.onWindowBlur((on) => document.documentElement.classList.toggle('blur', !!on));
 $('st-blur').onchange = (e) => saveSetting({ windowBlur: e.target.checked }, e.target);
 $('st-ytm').onchange = (e) => { saveSetting({ ytmCompare: e.target.checked }, e.target); if (!e.target.checked) hideBetter(); };
+// Opening files (Windows' "Open with" and Default apps): which types, and in which window.
+async function paintOpenFiles() {
+  if (!window.api.openFilesGet) return;
+  let o;
+  try { o = await window.api.openFilesGet(); } catch { return; }
+  for (const k of ['audio', 'video', 'playlist']) {
+    $(`of-${k}`).checked = o[k];
+    const mine = o.mine[k], all = o.types[k];
+    $(`of-${k}-n`).textContent = `${all.join(', ')}${!mine.length ? '' : mine.length === all.length ? ' · Nabbit is the default' : ` · Nabbit is the default for ${mine.join(', ')}`}`;
+  }
+  $('of-music').value = o.music; $('of-videos').value = o.videos;
+}
+for (const k of ['audio', 'video', 'playlist']) $(`of-${k}`).onchange = async (e) => { try { await window.api.openFilesSet({ [k]: e.target.checked }); } catch { paintOpenFiles(); } };
+for (const k of ['music', 'videos']) $(`of-${k}`).onchange = (e) => window.api.openFilesSet({ [k]: e.target.value }).catch(paintOpenFiles);
+$('of-default').onclick = () => window.api.openFilesDefault().catch(() => {});
+new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) paintOpenFiles(); }).observe($('st-open')); // (read again each time it's looked at)
+window.addEventListener('focus', () => { if ($('st-open').offsetParent) paintOpenFiles(); }); // (back from Windows' page)
 $('st-shell').onchange = (e) => saveSetting({ shellMenu: e.target.checked }, e.target);
 $('st-hw').onchange = (e) => saveSetting({ hwAccel: e.target.value });
 $('st-conv-n').onchange = (e) => saveSetting({ convertAtOnce: Number(e.target.value) });

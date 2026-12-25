@@ -3,7 +3,7 @@
   "productName": "Nabbit",
   "version": "0.11.1",
   "description": "Media toolbox: video downloader, file converter (engine ported from File Converter), trimmer and compressor",
-  "main": "main.js",
+  "main": "start.js",
   "scripts": {
     "setup": "node scripts/setup.js",
     "start": "electron .",

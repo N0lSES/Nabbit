@@ -910,6 +910,22 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         </div>
       </div>
 
+      <div class="set-group win-only" id="st-open">
+        <h2>Opening files</h2>
+        <p class="hint small">What happens when you open a file from Windows with Nabbit. The small window only plays that file: nothing is looked up online, and your music, queue, history and scrobbles are left alone.</p>
+        <label class="check"><input id="of-audio" type="checkbox" /> <span>Music and other audio <span class="hint small" id="of-audio-n"></span></span></label>
+        <label class="check"><input id="of-video" type="checkbox" /> <span>Video <span class="hint small" id="of-video-n"></span></span></label>
+        <label class="check"><input id="of-playlist" type="checkbox" /> <span>Playlists <span class="hint small" id="of-playlist-n"></span></span></label>
+        <label>Music opens in
+          <select id="of-music"><option value="small">The small window</option><option value="full">The full app</option></select>
+        </label>
+        <label>Video opens in
+          <select id="of-videos"><option value="small">The small window</option><option value="full">The full app</option></select>
+        </label>
+        <p class="hint small">Only you can choose Windows' default apps. This opens its page for Nabbit, where you switch over the types you want.</p>
+        <div class="of-btn"><button type="button" class="ghost" id="of-default">Make Nabbit the default…</button></div>
+      </div>
+
       <div class="set-group win-only">
         <h2>File Explorer</h2>
         <label class="check"><input id="st-shell" type="checkbox" /> Add Nabbit to the right-click menu in File Explorer (Open In Trimmer, Compress, Convert to)</label>

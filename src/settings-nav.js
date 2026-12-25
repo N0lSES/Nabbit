@@ -16,7 +16,7 @@
       { name: 'Startup', groups: ['Startup', 'Start page'] },
       { name: 'Updates & backup', groups: ['Updates', 'Backup'] },
       { name: 'Window & keys', groups: ['Window'], pages: ['Keyboard shortcuts'] },
-      { name: 'Remote & extension', pages: ['Remote access', 'Browser extension', 'File Explorer'] },
+      { name: 'Remote & extension', pages: ['Remote access', 'Browser extension', 'Opening files', 'File Explorer'] },
     ] },
     { id: 'look', name: 'Look', hint: 'Theme, glow, Nabbit, plug-ins', sections: [
       { name: 'Appearance', groups: ['Appearance'] },
@@ -42,6 +42,7 @@
     'Keyboard shortcuts': 'Play / pause, next, volume, love, what\'s this song…',
     'Remote access': 'Nabbit\'s own Tailscale: no app needed',
     'Browser extension': 'Send links from your browser',
+    'Opening files': 'Nabbit as the default app for music and videos',
     'File Explorer': 'The right-click menu in File Explorer',
     Nabbit: 'His look, singing, comments, voice',
     'Plug-ins & themes': 'Add-ons and themes you installed',

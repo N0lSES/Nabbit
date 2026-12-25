@@ -5677,3 +5677,4 @@ body.vp-in-pip .vp-keys { inset: 8px; max-height: none; overflow-y: auto; }
 body.vp-in-pip .vp-tip img { width: 128px; }
 .vp-stage.tiny .vp-vol input, .vp-stage.tiny #vp-prev, .vp-stage.tiny #vp-pip { display: none; }
 @media (prefers-reduced-motion: reduce) { .vp-eps, .eps-open .vp-eps, .vp-ctrl, .vp-skip, .vp-upnext { transition: none; } }
+.of-btn { padding: 0 16px 16px; }

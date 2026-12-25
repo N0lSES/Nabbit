@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; media-src 'self' file: blob:; connect-src http://127.0.0.1:*" />
+  <title>Nabbit</title>
+  <link rel="stylesheet" href="open.css" />
+</head>
+<body>
+  <header id="bar" class="over">
+    <img src="assets/icon.png" alt="" />
+    <span id="file"></span>
+    <button id="pin" type="button" aria-pressed="false" aria-label="Keep it on top" title="Keep it on top"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 7 4 4H6l4-4zM12 14v7"/></svg></button>
+    <button id="min" type="button" aria-label="Minimize"><svg viewBox="0 0 14 14"><path d="M2 7h10"/></svg></button>
+    <button id="max" type="button" aria-label="Maximize"><svg viewBox="0 0 14 14"><path class="i-max" d="M2.5 2.5h9v9h-9z"/><path class="i-back" d="M2.5 4.5h7v7h-7zM4.5 4.5v-2h7v7h-2"/></svg></button>
+    <button id="close" type="button" aria-label="Close"><svg viewBox="0 0 14 14"><path d="M2.5 2.5l9 9M11.5 2.5l-9 9"/></svg></button>
+  </header>
+
+  <main id="stage">
+    <video id="media" preload="auto" disablepictureinpicture></video>
+    <div id="cues" aria-live="off"></div>
+    <div id="busy" role="status" hidden></div>
+  </main>
+
+  <section id="song" aria-label="This song">
+    <div id="cover" role="img" aria-label="Cover"></div>
+    <div id="who">
+      <h1 id="title"></h1>
+      <div id="artist"></div>
+      <div id="more"></div>
+      <div class="gap"></div>
+      <div class="acts">
+        <span class="menu-at"><button id="open-in" class="solid" type="button" aria-haspopup="menu" aria-expanded="false">Open in Nabbit <svg viewBox="0 0 12 8"><path d="M1 1.5l5 5 5-5"/></svg></button></span>
+        <button id="folder-btn" type="button">Show in folder</button>
+        <button id="edit" type="button">Edit details…</button>
+      </div>
+    </div>
+  </section>
+
+  <footer id="controls" class="over">
+    <div id="wave-box"><canvas id="wave" aria-hidden="true"></canvas><div id="line" aria-hidden="true"><i></i></div><input id="seek" type="range" min="0" max="1000" step="any" value="0" aria-label="Position" /><output id="hint" hidden></output></div>
+    <div id="times"><b class="now">0:00</b><span class="all"></span></div>
+    <div id="row">
+      <button id="prev" class="many" type="button" aria-label="Previous file" title="Previous file (P)"><svg class="fill" viewBox="0 0 24 24"><path d="M19 5L9 12l10 7zM4.5 5H7v14H4.5z"/></svg></button>
+      <button id="play" type="button" aria-label="Play"><svg class="fill" viewBox="0 0 24 24"><path class="i-play" d="M6 3.5l14 8.5-14 8.5z"/><path class="i-pause" d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg></button>
+      <button id="next" class="many" type="button" aria-label="Next file" title="Next file (N)"><svg class="fill" viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM17 5h2.5v14H17z"/></svg></button>
+      <button id="loop" type="button" aria-pressed="false" aria-label="Play it again and again" title="Play it again and again (L)"><svg viewBox="0 0 24 24"><path d="M17 3l4 4-4 4M3 11V7h18M7 21l-4-4 4-4M21 13v4H3"/></svg></button>
+      <span id="clock" class="film"><b class="now">0:00</b> <span class="all"></span></span>
+      <span id="count" class="film many"></span>
+      <span class="gap"></span>
+      <button id="mute" type="button" aria-label="Mute" title="Mute (M)"><svg viewBox="0 0 24 24"><path class="body" d="M4 9v6h4l5 4V5L8 9z"/><path class="i-on" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/><path class="i-off" d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg></button>
+      <input id="vol" type="range" min="0" max="100" value="80" aria-label="Volume" />
+      <span class="menu-at film"><button id="subs" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Subtitles and sound track" title="Subtitles and sound track"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM10.5 10.2a2.2 2.2 0 1 0 0 3.6M17.5 10.2a2.2 2.2 0 1 0 0 3.6"/></svg></button></span>
+      <span class="menu-at film"><button id="about" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="About this file" title="About this file (I)"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7v1.5"/></svg></button></span>
+      <button id="full" class="film" type="button" aria-label="Full screen" title="Full screen (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+      <span class="menu-at film"><button id="open-in2" class="solid" type="button" aria-haspopup="menu" aria-expanded="false">Open in Nabbit <svg viewBox="0 0 12 8"><path d="M1 1.5l5 5 5-5"/></svg></button></span>
+    </div>
+  </footer>
+
+  <section id="facts" aria-label="About this file"><dl></dl></section>
+  <section id="files" aria-label="The files you opened" hidden><h2></h2><ol></ol></section>
+
+  <form id="tags" hidden>
+    <h2>Edit details</h2>
+    <div class="grid">
+      <label class="wide">Title<input name="title" /></label>
+      <label>Artist<input name="artist" /></label><label>Album artist<input name="albumArtist" /></label>
+      <label>Album<input name="album" /></label><label>Genre<input name="genre" /></label>
+      <label>Year<input name="year" inputmode="numeric" /></label><label>Track<input name="track" inputmode="numeric" /></label>
+    </div>
+    <p id="tags-note" role="status"></p>
+    <div class="acts"><button class="solid" type="submit">Save</button><button id="tags-no" type="button">Cancel</button></div>
+  </form>
+  <script src="open.js"></script>
+</body>
+</html>

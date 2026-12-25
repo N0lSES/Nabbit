@@ -98,6 +98,7 @@ const subsonic = require('./downloader/subsonic');
 require('electron').protocol.registerSchemesAsPrivileged([{ scheme: 'nbcover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false } }, { scheme: 'nbtheme', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 const quick = require('./downloader/quick');
 const shellmenu = require('./lib/system/shellmenu');
+const openFiles = require('./lib/system/open-files');
 const { writeFfmetadata } = require('./converter/tags');
 const chain = require('./converter/chain');
 const extraHandlers = require('./converter/extra');
@@ -750,7 +751,9 @@ function runShellAction(a) {
     const k = `${a.action}:${a.value}`;
     let b = fileActionBatch.get(k);
     if (!b) { b = { paths: [], timer: 0 }; fileActionBatch.set(k, b); }
-    if (!b.paths.includes(a.file)) b.paths.push(a.file);
+    let files = [a.file];
+    if (openFiles.kindOf(a.file) === 'playlist') { try { files = openFiles.playlistFiles(fs.readFileSync(a.file, 'utf8'), path.dirname(a.file)).filter(isFileArg); } catch { files = []; } }
+    for (const f of files) if (!b.paths.includes(f)) b.paths.push(f);
     clearTimeout(b.timer);
     b.timer = setTimeout(() => {
       fileActionBatch.delete(k);
@@ -817,6 +820,27 @@ async function setShellMenu(on) {
 }
 ipcMain.handle('shell-menu-get', () => !!readSettings().shellMenu);
 ipcMain.handle('shell-menu-set', async (_e, on) => { await setShellMenu(!!on); return !!readSettings().shellMenu; });
+// ---------- Opening files with Nabbit (open-files.js; the small window is open-window.js) ----------
+// Nabbit in Windows' "Open with" and Default apps, for the types you've left on. Only you can make a program
+// the default: Settings → Opening files opens Windows' own page for it.
+async function registerOpenFiles() {
+  if (!isWin) return;
+  await importReg(openFiles.buildReg({ launch: shellLaunch(), icon: shellIcon(), on: openFiles.prefs(readSettings()) }));
+}
+app.whenReady().then(() => setTimeout(() => registerOpenFiles().catch((e) => errLog(`Opening files: ${e.message}`)), 3000));
+ipcMain.handle('open-files-get', async () => {
+  const reg = !isWin ? '' : await new Promise((resolve) => execFile('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts', '/s', '/v', 'ProgId'], { windowsHide: true, maxBuffer: 16 << 20, timeout: 15000 }, (_err, out) => resolve(out || '')));
+  return { ...openFiles.prefs(readSettings()), types: openFiles.TYPES, mine: openFiles.defaultsFrom(reg) };
+});
+ipcMain.handle('open-files-set', async (_e, p = {}) => {
+  const next = openFiles.prefs(readSettings());
+  for (const k of ['audio', 'video', 'playlist']) if (typeof (p && p[k]) === 'boolean') next[k] = p[k];
+  for (const k of ['music', 'videos']) if (p && ['small', 'full'].includes(p[k])) next[k] = p[k];
+  writeSettings({ openFiles: next });
+  if (['audio', 'video', 'playlist'].some((k) => p && k in p)) await registerOpenFiles();
+  return next;
+});
+ipcMain.handle('open-files-default', async () => { await registerOpenFiles(); await shell.openExternal('ms-settings:defaultapps?registeredAppUser=Nabbit'); return true; });
 // The converter's hardware-acceleration choice, for conversions started from the right-click menu.
 ipcMain.handle('hwaccel-set', (_e, v) => { if (['off', 'cuda', 'amf'].includes(v)) writeSettings({ hwAccel: v }); });
 
@@ -14303,6 +14327,8 @@ ipcMain.handle('update-install', async () => {
     }
     upd.state = 'installing'; updTell();
     setSplash({ mode: 'update', version: info.version, message: `Installing Nabbit v${info.version}…`, detail: 'Nabbit will close and reopen automatically.', percent: 100, stage: 'INSTALLING' });
+    // (the small window, open or kept ready, is a Nabbit.exe too: closed, or the installer would wait for it)
+    try { spawn(process.execPath, ['--nabbit-file-quit'], { stdio: 'ignore', windowsHide: true }); } catch { /* the installer closes it */ }
     // Quietly, then Nabbit opens again (the installer's --force-run).
     // (The small one is told where Nabbit is: NSIS wants /D= last and without quotes.)
     if (small) spawn(file, ['/S', `/D=${path.dirname(process.execPath)}`], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref();
