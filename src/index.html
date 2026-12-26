@@ -922,8 +922,9 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <label>Video opens in
           <select id="of-videos"><option value="small">The small window</option><option value="full">The full app</option></select>
         </label>
-        <p class="hint small">Only you can choose Windows' default apps. This opens its page for Nabbit, where you switch over the types you want.</p>
-        <div class="of-btn"><button type="button" class="ghost" id="of-default">Make Nabbit the default…</button></div>
+        <div id="of-todo" hidden><b id="of-todo-n"></b><ul id="of-todo-list"></ul></div>
+        <p class="hint small">The button takes every type nothing opens yet, then opens Windows' page for the ones another app has: only you can change those. Click a type there, pick Nabbit, then Set default.</p>
+        <div class="of-btn"><button type="button" class="ghost" id="of-default">Make Nabbit the default…</button><span class="hint small" id="of-took" role="status"></span></div>
       </div>
 
       <div class="set-group win-only">

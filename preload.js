@@ -453,7 +453,7 @@ contextBridge.exposeInMainWorld('api', {
   windowTitle: () => ipcRenderer.invoke('window-title'),
   setTheme: (mode) => ipcRenderer.invoke('theme-set', mode),
   // Explorer right-click menu (Windows)
-  openFilesGet: () => ipcRenderer.invoke('open-files-get'),
+  openFilesGet: (quick) => ipcRenderer.invoke('open-files-get', quick),
   openFilesSet: (p) => ipcRenderer.invoke('open-files-set', p),
   openFilesDefault: () => ipcRenderer.invoke('open-files-default'),
   shellMenuGet: () => ipcRenderer.invoke('shell-menu-get'),

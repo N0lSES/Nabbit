@@ -823,24 +823,48 @@ ipcMain.handle('shell-menu-set', async (_e, on) => { await setShellMenu(!!on); r
 // ---------- Opening files with Nabbit (open-files.js; the small window is open-window.js) ----------
 // Nabbit in Windows' "Open with" and Default apps, for the types you've left on. Only you can make a program
 // the default: Settings → Opening files opens Windows' own page for it.
-async function registerOpenFiles() {
+async function registerOpenFiles(claimed = []) {
   if (!isWin) return;
-  await importReg(openFiles.buildReg({ launch: shellLaunch(), icon: shellIcon(), on: openFiles.prefs(readSettings()) }));
+  await importReg(openFiles.buildReg({ launch: shellLaunch(), icon: shellIcon(), on: openFiles.prefs(readSettings()), claimed }));
 }
 app.whenReady().then(() => setTimeout(() => registerOpenFiles().catch((e) => errLog(`Opening files: ${e.message}`)), 3000));
-ipcMain.handle('open-files-get', async () => {
+// What opens each type now (open-files.js ownersFrom); {} when Windows can't be asked.
+const openOwners = (tell = false) => (!isWin ? Promise.resolve({}) : new Promise((resolve) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', openFiles.ASK],
+  { windowsHide: true, timeout: 30000, maxBuffer: 4 << 20, env: { ...process.env, NABBIT_EXTS: Object.values(openFiles.TYPES).flat().join(','), NABBIT_TELL: tell ? '1' : '' } }, (err, out) => {
+    const o = openFiles.ownersFrom(out);
+    if (!Object.keys(o).length) errLog(`Opening files: Windows didn't say what opens what (${err ? String(err.message).split('\n')[0] : 'no answer'})`);
+    resolve(o);
+  })));
+// quick: only the ones chosen in Windows' page (while it's open beside Settings)
+ipcMain.handle('open-files-get', async (_e, quick = false) => {
   const reg = !isWin ? '' : await new Promise((resolve) => execFile('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts', '/s', '/v', 'ProgId'], { windowsHide: true, maxBuffer: 16 << 20, timeout: 15000 }, (_err, out) => resolve(out || '')));
-  return { ...openFiles.prefs(readSettings()), types: openFiles.TYPES, mine: openFiles.defaultsFrom(reg) };
+  const chosen = Object.values(openFiles.defaultsFrom(reg)).flat();
+  if (quick) return { chosen };
+  const owners = await openOwners();
+  for (const e of chosen) owners[e] = { state: 'mine', app: '' };
+  return { ...openFiles.prefs(readSettings()), types: openFiles.TYPES, common: openFiles.COMMON, owners };
 });
 ipcMain.handle('open-files-set', async (_e, p = {}) => {
   const next = openFiles.prefs(readSettings());
   for (const k of ['audio', 'video', 'playlist']) if (typeof (p && p[k]) === 'boolean') next[k] = p[k];
   for (const k of ['music', 'videos']) if (p && ['small', 'full'].includes(p[k])) next[k] = p[k];
   writeSettings({ openFiles: next });
-  if (['audio', 'video', 'playlist'].some((k) => p && k in p)) await registerOpenFiles();
+  if (['audio', 'video', 'playlist'].some((k) => p && k in p)) {
+    // (a kind switched off: the types Nabbit took by itself are given back)
+    const owners = ['audio', 'video', 'playlist'].some((k) => p[k] === false) ? await openOwners() : {};
+    await registerOpenFiles(Object.keys(owners).filter((e) => owners[e].state === 'mine'));
+  }
   return next;
 });
-ipcMain.handle('open-files-default', async () => { await registerOpenFiles(); await shell.openExternal('ms-settings:defaultapps?registeredAppUser=Nabbit'); return true; });
+// The types nothing opens yet, taken at once; then Windows' page, for the ones another program has.
+ipcMain.handle('open-files-default', async () => {
+  await registerOpenFiles();
+  const on = openFiles.prefs(readSettings()), free = openFiles.claimable(await openOwners(), on);
+  let took = [];
+  if (free.length) { await importReg(openFiles.buildClaim(free)); const now = await openOwners(true); took = free.filter((e) => now[e] && now[e].state === 'mine'); }
+  await shell.openExternal('ms-settings:defaultapps?registeredAppUser=Nabbit');
+  return { took };
+});
 // The converter's hardware-acceleration choice, for conversions started from the right-click menu.
 ipcMain.handle('hwaccel-set', (_e, v) => { if (['off', 'cuda', 'amf'].includes(v)) writeSettings({ hwAccel: v }); });
 

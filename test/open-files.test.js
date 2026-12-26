@@ -85,6 +85,37 @@ test('Windows takes the registry entries', { skip: process.platform !== 'win32' 
   } finally { fs.rmSync(f, { force: true }); }
 });
 
+test('what opens each type: yours, another\'s, nothing; and what Nabbit may take', () => {
+  const o = F.ownersFrom(['mp3|VLC.mp3||VLC.mp3|C:\\VLC\\vlc.exe|VLC media player', 'm4b|Nabbit.Audio||Nabbit.Audio|C:\\N\\Nabbit.exe|Nabbit', 'm4v|||||', 'mpeg||||C:\\Windows\\system32\\OpenWith.exe|Pick an app', 'ts|||||',
+    'ogv||Nabbit.Video|Nabbit.Video|C:\\N\\Nabbit.exe|Nabbit', 'avi|Gone.avi||||', 'wav|||WMP.wav|C:\\wmplayer.exe|Windows Media Player', 'flv|||Nabbit.Video|C:\\N\\Nabbit.exe|Nabbit', 'pls|||||', 'noise'].join('\r\n'));
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.state])), { mp3: 'other', m4b: 'mine', m4v: 'free', mpeg: 'free', ts: 'free', ogv: 'mine', avi: 'other', wav: 'other', flv: 'free', pls: 'free' });
+  assert.strictEqual(o.mp3.app, 'VLC media player');
+  assert.deepStrictEqual(F.claimable(o, { ...all, playlist: false }), ['m4v', 'flv', 'mpeg']); // (.ts is code too)
+  assert.ok(F.buildClaim(['m4v']).includes('[HKEY_CURRENT_USER\\Software\\Classes\\.m4v]\r\n@="Nabbit.Video"'));
+  assert.ok(F.buildReg({ launch: ['x'], icon: 'x', on: { ...all, video: false }, claimed: ['ogv', 'mp3'] }).includes('\\.ogv]\r\n@=-'));
+  assert.ok(F.COMMON.every((e) => F.kindOf(`x.${e}`)));
+});
+// On Windows: a type nothing opens is taken, Windows agrees, and it's given back. (On GitHub's machine only: these are the real names.)
+test('Windows: a type nothing opens, taken and given back', { skip: process.platform !== 'win32' || !process.env.CI, timeout: 120000 }, () => {
+  const f = path.join(os.tmpdir(), `open-claim-${process.pid}.reg`), exe = process.execPath;
+  const put = (t) => { fs.writeFileSync(f, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(t, 'utf16le')])); execFileSync('reg', ['import', f], { stdio: 'pipe' }); };
+  const ask = (tell = '') => { const t = Date.now(), out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', F.ASK], { encoding: 'utf8', env: { ...process.env, NABBIT_EXTS: Object.values(F.TYPES).flat().join(','), NABBIT_TELL: tell } }); console.log(`asked in ${Date.now() - t} ms`); return [F.ownersFrom(out), out]; };
+  try {
+    console.log(`before: ${ask()[1].split(/\r?\n/).join(' ; ')}`);
+    put(F.buildReg({ launch: [exe], icon: exe, on: all }));
+    const [o, raw] = ask(), free = F.claimable(o, all);
+    console.log(`registered: ${raw.split(/\r?\n/).join(' ; ')}`);
+    assert.strictEqual(Object.keys(o).length, Object.values(F.TYPES).flat().length);
+    assert.ok(free.length, 'something free');
+    put(F.buildClaim(free));
+    const [now, raw2] = ask('1');
+    console.log(`taken: ${free.join(' ')}`);
+    for (const e of free) { assert.strictEqual(now[e].state, 'mine', e); assert.ok(raw2.toLowerCase().includes(`${e}||nabbit.${F.kindOf(`x.${e}`)}|nabbit.${F.kindOf(`x.${e}`)}|${exe.toLowerCase()}|`), `${e}: Windows opens it with it`); }
+    put(F.buildReg({ launch: [exe], icon: exe, on: { audio: false, video: false, playlist: false }, claimed: free }));
+    const [after] = ask('1');
+    for (const e of free) assert.notStrictEqual(after[e].state, 'mine', e);
+  } finally { fs.rmSync(f, { force: true }); }
+});
 // On Windows: the window itself, with real files (a song, others in its place, a small and a huge video).
 test('the small window opens, swaps files and closes', { skip: process.platform !== 'win32' && !process.env.NABBIT_TEST_WINDOW, timeout: 120000 }, async () => {
   const { spawn } = require('child_process');

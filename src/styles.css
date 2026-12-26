@@ -5677,4 +5677,11 @@ body.vp-in-pip .vp-keys { inset: 8px; max-height: none; overflow-y: auto; }
 body.vp-in-pip .vp-tip img { width: 128px; }
 .vp-stage.tiny .vp-vol input, .vp-stage.tiny #vp-prev, .vp-stage.tiny #vp-pip { display: none; }
 @media (prefers-reduced-motion: reduce) { .vp-eps, .eps-open .vp-eps, .vp-ctrl, .vp-skip, .vp-upnext { transition: none; } }
-.of-btn { padding: 0 16px 16px; }
+.of-btn { padding: 0 16px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+#of-todo { padding: 14px 16px; }
+#of-todo-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; }
+#of-todo-list li { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); font-size: 12px; }
+#of-todo-list li::before { content: ''; flex: none; width: 10px; height: 10px; border: 1px solid var(--text); }
+#of-todo-list li.done::before { background: var(--red); border-color: var(--red); }
+#of-todo-list li b { flex: none; min-width: 46px; }
+#of-todo-list li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }

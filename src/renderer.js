@@ -2150,20 +2150,58 @@ window.api.onWindowBlur((on) => document.documentElement.classList.toggle('blur'
 $('st-blur').onchange = (e) => saveSetting({ windowBlur: e.target.checked }, e.target);
 $('st-ytm').onchange = (e) => { saveSetting({ ytmCompare: e.target.checked }, e.target); if (!e.target.checked) hideBetter(); };
 // Opening files (Windows' "Open with" and Default apps): which types, and in which window.
+let openNow = null, openAsk = 0;
 async function paintOpenFiles() {
   if (!window.api.openFilesGet) return;
-  let o;
-  try { o = await window.api.openFilesGet(); } catch { return; }
+  const my = ++openAsk;
+  try { const o = await window.api.openFilesGet(); if (my !== openAsk) return; openNow = o; } catch { return; }
+  drawOpenFiles();
+}
+function drawOpenFiles() {
+  const o = openNow, mine = (e) => !!o.owners[e] && o.owners[e].state === 'mine';
   for (const k of ['audio', 'video', 'playlist']) {
     $(`of-${k}`).checked = o[k];
-    const mine = o.mine[k], all = o.types[k];
-    $(`of-${k}-n`).textContent = `${all.join(', ')}${!mine.length ? '' : mine.length === all.length ? ' · Nabbit is the default' : ` · Nabbit is the default for ${mine.join(', ')}`}`;
+    const all = o.types[k], got = all.filter(mine);
+    $(`of-${k}-n`).textContent = `${all.join(', ')}${!got.length ? '' : got.length === all.length ? ' · Nabbit is the default' : ` · Nabbit is the default for ${got.join(', ')}`}`;
   }
   $('of-music').value = o.music; $('of-videos').value = o.videos;
+  // The common types, ticked as they're switched over.
+  const list = o.common.filter((e) => o.owners[e] && ['audio', 'video', 'playlist'].some((k) => o[k] && o.types[k].includes(e))), done = list.filter(mine).length;
+  $('of-todo').hidden = !list.length;
+  $('of-todo-n').textContent = done === list.length ? 'Nabbit opens all the common types' : `Common types: ${done} of ${list.length} open with Nabbit`;
+  $('of-todo-list').replaceChildren(...list.map((e) => {
+    const li = document.createElement('li'), t = document.createElement('b'), who = document.createElement('span'), yes = mine(e);
+    li.classList.toggle('done', yes);
+    t.textContent = `.${e}`; who.textContent = yes ? 'Nabbit' : o.owners[e].app || (o.owners[e].state === 'free' ? 'Nothing yet' : 'Another app');
+    who.title = who.textContent;
+    li.append(t, who);
+    return li;
+  }));
 }
-for (const k of ['audio', 'video', 'playlist']) $(`of-${k}`).onchange = async (e) => { try { await window.api.openFilesSet({ [k]: e.target.checked }); } catch { paintOpenFiles(); } };
+// While Windows' page is open beside this: ticked as you go, for five minutes.
+let openTill = 0, openTimer = 0;
+async function watchOpenFiles() {
+  clearTimeout(openTimer);
+  if (Date.now() > openTill || !$('st-open').offsetParent) return;
+  try {
+    const { chosen } = await window.api.openFilesGet(true);
+    if (openNow && chosen.some((e) => !openNow.owners[e] || openNow.owners[e].state !== 'mine')) { for (const e of chosen) openNow.owners[e] = { state: 'mine', app: '' }; drawOpenFiles(); }
+  } catch { /* the next time */ }
+  openTimer = setTimeout(watchOpenFiles, 2500);
+}
+for (const k of ['audio', 'video', 'playlist']) $(`of-${k}`).onchange = async (e) => { try { await window.api.openFilesSet({ [k]: e.target.checked }); } catch { /* shown as it is */ } paintOpenFiles(); };
 for (const k of ['music', 'videos']) $(`of-${k}`).onchange = (e) => window.api.openFilesSet({ [k]: e.target.value }).catch(paintOpenFiles);
-$('of-default').onclick = () => window.api.openFilesDefault().catch(() => {});
+$('of-default').onclick = async () => {
+  $('of-default').disabled = true; $('of-took').textContent = 'Asking Windows…';
+  try {
+    const { took } = await window.api.openFilesDefault();
+    $('of-took').textContent = took.length ? `Done for ${took.map((e) => `.${e}`).join(', ')}. The rest are in Windows' page.` : '';
+    await paintOpenFiles();
+    openTill = Date.now() + 5 * 60e3;
+    watchOpenFiles();
+  } catch (e) { $('of-took').textContent = String(e.message || e).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''); }
+  $('of-default').disabled = false;
+};
 new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) paintOpenFiles(); }).observe($('st-open')); // (read again each time it's looked at)
 window.addEventListener('focus', () => { if ($('st-open').offsetParent) paintOpenFiles(); }); // (back from Windows' page)
 $('st-shell').onchange = (e) => saveSetting({ shellMenu: e.target.checked }, e.target);
