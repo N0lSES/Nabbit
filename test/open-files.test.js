@@ -87,10 +87,10 @@ test('Windows takes the registry entries', { skip: process.platform !== 'win32' 
 
 test('what opens each type: yours, another\'s, nothing; and what Nabbit may take', () => {
   const o = F.ownersFrom(['mp3|VLC.mp3||VLC.mp3|C:\\VLC\\vlc.exe|VLC media player', 'm4b|Nabbit.Audio||Nabbit.Audio|C:\\N\\Nabbit.exe|Nabbit', 'm4v|||||', 'mpeg||||C:\\Windows\\system32\\OpenWith.exe|Pick an app', 'ts|||||',
-    'ogv||Nabbit.Video|Nabbit.Video|C:\\N\\Nabbit.exe|Nabbit', 'avi|Gone.avi||||', 'wav|||WMP.wav|C:\\wmplayer.exe|Windows Media Player', 'flv|||Nabbit.Video|C:\\N\\Nabbit.exe|Nabbit', 'pls|||||', 'noise'].join('\r\n'));
-  assert.deepStrictEqual(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.state])), { mp3: 'other', m4b: 'mine', m4v: 'free', mpeg: 'free', ts: 'free', ogv: 'mine', avi: 'other', wav: 'other', flv: 'free', pls: 'free' });
+    'ogv||Nabbit.Video|Nabbit.Video|C:\\N\\Nabbit.exe|Nabbit', 'avi|Gone.avi||||', 'wav|||WMP.wav|C:\\wmplayer.exe|Windows Media Player', 'flv|||Nabbit.Video|C:\\N\\Nabbit.exe|Nabbit', 'pls|||||', 'wma|||AppXabc123||', 'ape|||Removed.ape||', 'noise'].join('\r\n'));
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.state])), { mp3: 'other', m4b: 'mine', m4v: 'free', mpeg: 'free', ts: 'free', ogv: 'mine', avi: 'other', wav: 'other', flv: 'free', pls: 'free', wma: 'other', ape: 'free' });
   assert.strictEqual(o.mp3.app, 'VLC media player');
-  assert.deepStrictEqual(F.claimable(o, { ...all, playlist: false }), ['m4v', 'flv', 'mpeg']); // (.ts is code too)
+  assert.deepStrictEqual(F.claimable(o, { ...all, playlist: false }), ['ape', 'm4v', 'flv', 'mpeg']); // (.ts is code too)
   assert.ok(F.buildClaim(['m4v']).includes('[HKEY_CURRENT_USER\\Software\\Classes\\.m4v]\r\n@="Nabbit.Video"'));
   assert.ok(F.buildReg({ launch: ['x'], icon: 'x', on: { ...all, video: false }, claimed: ['ogv', 'mp3'] }).includes('\\.ogv]\r\n@=-'));
   assert.ok(F.COMMON.every((e) => F.kindOf(`x.${e}`)));
@@ -107,6 +107,7 @@ test('Windows: a type nothing opens, taken and given back', { skip: process.plat
     console.log(`registered: ${raw.split(/\r?\n/).join(' ; ')}`);
     assert.strictEqual(Object.keys(o).length, Object.values(F.TYPES).flat().length);
     assert.ok(free.length, 'something free');
+    if (/^mp3\|WMP11/m.test(raw)) { assert.match(o.mp3.app, /Media Player/i); assert.strictEqual(o.aiff.state, 'other'); }
     put(F.buildClaim(free));
     const [now, raw2] = ask('1');
     console.log(`taken: ${free.join(' ')}`);
