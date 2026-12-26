@@ -175,7 +175,7 @@ test('every kind of file plays in the small window', { skip: process.platform !=
       if (n !== 'a.mp3') { await wait(700); go('--nabbit-file', path.join(dir, n)); }
       let l = null;
       for (let i = 0; i < 100 && !l; i++) { await wait(100); l = lines().find((x) => x.startsWith(`plays ${n} `) || x.startsWith(`fails ${n} `)); }
-      if (!l || l.startsWith('fails')) bad.push(l || `nothing from ${n}`);
+      if (!l || l.startsWith('fails')) { bad.push(l || `nothing from ${n}`); console.log(lines().slice(-12).join('\n')); try { console.log(fs.readFileSync(path.join(dir, 'data', 'open-window', 'video-player-log.txt'), 'utf8').split('\n').slice(-6).join('\n')); } catch { /* none */ } }
       console.log(l || `nothing from ${n}`);
     }
     assert.deepStrictEqual(bad, []);

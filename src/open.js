@@ -120,7 +120,7 @@
     if (c.tried.includes('transcode')) { fail('Nabbit can\'t play this file.'); return; }
     source(T, true);
   }
-  media.addEventListener('error', () => { if (cur && media.getAttribute('src')) { api.log(`${cur.mode}: ${media.error ? `${media.error.code} ${media.error.message}` : '?'}`); nextWay(); } });
+  media.addEventListener('error', () => { if (cur && cur.mode && media.getAttribute('src')) { api.log(`${cur.mode}: ${media.error ? `${media.error.code} ${media.error.message}` : '?'}`); nextWay(); } });
   function fail(text) {
     busy(null);
     body.classList.add('bad');
@@ -129,10 +129,11 @@
   }
   const toggle = () => { if (!cur || body.classList.contains('bad')) return; if (media.paused || media.ended) { if (media.ended) seek(0); start(); } else media.pause(); };
   const move = (by) => { if (cur && cur.list[cur.at + by]) api.go(cur.at + by); };
-  media.addEventListener('ended', () => { if (loop) { seek(0); start(); } else move(1); });
+  // (mode: empty while a new file is being looked at. What the one before still says isn't about this one)
+  media.addEventListener('ended', () => { if (!cur || !cur.mode) return; if (loop) { seek(0); start(); } else move(1); });
   for (const ev of ['play', 'pause', 'ended']) media.addEventListener(ev, () => { const on = !media.paused && !media.ended; body.classList.toggle('playing', on); $('play').setAttribute('aria-label', on ? 'Pause' : 'Play'); wake(); tick(); });
   media.addEventListener('playing', () => busy(null));
-  media.addEventListener('timeupdate', () => { if (cur && !cur.told && media.currentTime > 0.3) { cur.told = true; api.played(cur.mode); } });
+  media.addEventListener('timeupdate', () => { if (cur && cur.mode && !cur.told && media.currentTime > 0.3) { cur.told = true; api.played(cur.mode); } });
   media.addEventListener('waiting', () => { if (cur && cur.kind === 'video' && cur.mode !== 'direct') busy(cur.mode === 'transcode' ? 'Converting as it plays…' : 'Loading…'); });
   media.addEventListener('durationchange', () => paint());
   media.addEventListener('seeked', () => paint());
@@ -176,7 +177,7 @@
   }
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   api.onOpen((p) => {
-    drop();
+    drop(); media.pause();
     const was = body.dataset.kind;
     closeMenu(); $('tags').hidden = true;
     cur = { ...p, web: p.url, id: null, info: null, a: 0, tried: [], mode: '', ms: null, cues: [], sub: '' };
