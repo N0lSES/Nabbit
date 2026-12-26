@@ -177,7 +177,7 @@
     drop();
     closeMenu(); $('tags').hidden = true;
     cur = { ...p, id: null, info: null, a: 0, tried: [], mode: '', ms: null, cues: [], sub: '' };
-    wave = null; gone = 0;
+    wave = null; gone = 0; drag = false; // (a bar held as another file opened: let go)
     if (p.accent) { const [r, g, b] = hex(p.accent); body.style.setProperty('--red', p.accent); body.style.setProperty('--on-red', 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? '#0c0c0c' : '#fff'); } else { body.style.removeProperty('--red'); body.style.removeProperty('--on-red'); }
     body.dataset.kind = p.kind;
     body.classList.remove('bad');
@@ -225,7 +225,7 @@
     }
   }
   let saidNow = '', saidAll = '';
-  function paint(T = media.currentTime || 0) {
+  function paint(T = drag ? ($('seek').value / 1000) * dur() : media.currentTime || 0) {
     const d = dur(), now = clock(T), all = d ? clock(d) : '', film = cur && cur.kind === 'video';
     if (now !== saidNow) { saidNow = now; for (const e of document.querySelectorAll('.now')) e.textContent = now; $('seek').setAttribute('aria-valuetext', `${now} of ${all}`); }
     if (all !== saidAll || film !== paint.film) { saidAll = all; paint.film = film; document.querySelector('#times .all').textContent = all; document.querySelector('#clock .all').textContent = all && `/ ${all}`; }
@@ -238,10 +238,12 @@
   new ResizeObserver(() => { gone = -1; paint(); }).observe($('wave-box'));
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { colours(); paint(); });
   const seekBar = $('seek');
-  let went = null; // where the bar has already taken it, while it's held
-  seekBar.addEventListener('input', () => { drag = true; const T = (seekBar.value / 1000) * dur(); paint(T); went = !cur.ms || loaded(T) ? seekBar.value : null; if (went != null) media.currentTime = T; });
-  // (let go: it's there already and playing on, so no second jump; only a part that has to be read first is sought now)
-  seekBar.addEventListener('change', () => { drag = false; if (went !== seekBar.value) seek((seekBar.value / 1000) * dur()); went = null; tick(); });
+  // Held or dragged, only the bar moves and it plays on; let go, it goes there.
+  const held = () => (seekBar.value / 1000) * dur();
+  const dropped = () => { if (!drag) return; drag = false; seek(held()); tick(); };
+  seekBar.addEventListener('input', () => { drag = true; paint(held()); });
+  seekBar.addEventListener('change', dropped);
+  for (const ev of ['pointerup', 'pointercancel']) seekBar.addEventListener(ev, () => setTimeout(dropped)); // (dragged back to where it began: no change is told)
   seekBar.addEventListener('keydown', (e) => { if (/^(Arrow|Page|Home|End)/.test(e.key)) e.preventDefault(); }); // (the keys below)
   $('wave-box').addEventListener('pointermove', (e) => {
     const b = $('wave-box').getBoundingClientRect(), k = Math.max(0, Math.min(1, (e.clientX - b.left) / b.width));
