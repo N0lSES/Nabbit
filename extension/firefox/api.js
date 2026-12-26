@@ -11,7 +11,9 @@ async function getToken() {
   return (await browser.storage.local.get('token')).token || null;
 }
 
-async function call(path, { method = 'GET', body, token } = {}) {
+// quiet: whether Nabbit is there at all is being checked (it often isn't: nothing to write down).
+// wait: the most it may take (something else on that port could take a call and never answer it).
+async function call(path, { method = 'GET', body, token, quiet = false, wait = 0 } = {}) {
   let res;
   try {
     res = await fetch(NABBIT + path, {
@@ -20,9 +22,10 @@ async function call(path, { method = 'GET', body, token } = {}) {
       body: body ? JSON.stringify(body) : undefined,
       cache: 'no-store',
       credentials: 'omit',
+      signal: wait ? AbortSignal.timeout(wait) : undefined,
     });
   } catch (e) {
-    console.warn('Nabbit: request failed', path, e);
+    if (!quiet) console.warn('Nabbit: request failed', path, e);
     throw new NabbitError('offline', "Nabbit isn't running. Open the app and try again.");
   }
   let data = {};
@@ -36,7 +39,7 @@ async function call(path, { method = 'GET', body, token } = {}) {
 // → { app, version, paired }
 async function nabbitStatus() {
   // This extension's version along (Nabbit tells you when a newer one is out).
-  const data = await call(`/v1/status?ext=${encodeURIComponent(browser.runtime.getManifest().version)}`, { token: await getToken() });
+  const data = await call(`/v1/status?ext=${encodeURIComponent(browser.runtime.getManifest().version)}`, { token: await getToken(), quiet: true, wait: 5000 });
   if (data.app !== 'Nabbit') throw new NabbitError('offline', "Something else is using Nabbit's port.");
   return data;
 }

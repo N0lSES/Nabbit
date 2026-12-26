@@ -18,16 +18,21 @@ function notify(message) {
   browser.notifications.create({ type: 'basic', iconUrl: 'icons/icon-96.png', title: 'Nabbit', message });
 }
 
-// Returns { ok } or { error } (for the buttons on YouTube / SoundCloud pages).
-// Watch later: downloaded straight into the app's Video section (no format to pick). → { ok } or { error }
-async function sendLater(url, title, { canAsk = true } = {}) {
+// Access to the app's local address. From a menu click or shortcut it's asked for (already given: no question),
+// and before anything else is waited for: Firefox only lets an extension ask straight from the click. Page
+// buttons can't ask.
+async function mayReach(canAsk) {
+  if (!canAsk) return browser.permissions.contains(ORIGINS);
+  try { return await browser.permissions.request(ORIGINS); } catch { return browser.permissions.contains(ORIGINS); }
+}
+// Hands a link over with act(). Returns { ok } or { error } (for the buttons on YouTube / SoundCloud pages).
+async function hand(url, canAsk, act) {
   const fail = (error) => { notify(error); return { ok: false, error: error.length > 40 ? 'Couldn’t send' : error }; };
   if (!sendable(url)) return fail('Only web links (http or https) can be sent to Nabbit.');
-  if (!(await browser.permissions.contains(ORIGINS)) && !(canAsk && (await browser.permissions.request(ORIGINS)))) {
-    return fail('Nabbit needs permission to reach the app. Click the Nabbit toolbar button and choose Allow.');
-  }
+  if (!(await mayReach(canAsk))) return fail('Nabbit needs permission to reach the app. Click the Nabbit toolbar button and choose Allow.');
   try {
-    await nabbitDownload(url, 'later', {}, String(title || '').slice(0, 150));
+    await act();
+    if (!pollTimer) signinPoll(); // (it's open after all)
     return { ok: true };
   } catch (e) {
     if (e.kind === 'unpaired') return fail('Not connected yet. Click the Nabbit toolbar button and choose Connect.');
@@ -35,23 +40,9 @@ async function sendLater(url, title, { canAsk = true } = {}) {
     return fail(e.message);
   }
 }
-
-async function sendTo(url, mode, { canAsk = true } = {}) {
-  const fail = (error) => { notify(error); return { ok: false, error: error.length > 40 ? 'Couldn’t send' : error }; };
-  if (!sendable(url)) return fail('Only web links (http or https) can be sent to Nabbit.');
-  // Access to the app's local address: asked for from a menu click or shortcut; page buttons can't ask.
-  if (!(await browser.permissions.contains(ORIGINS)) && !(canAsk && (await browser.permissions.request(ORIGINS)))) {
-    return fail('Nabbit needs permission to reach the app. Click the Nabbit toolbar button and choose Allow.');
-  }
-  try {
-    await nabbitOpen(url, mode);
-    return { ok: true };
-  } catch (e) {
-    if (e.kind === 'unpaired') return fail('Not connected yet. Click the Nabbit toolbar button and choose Connect.');
-    if (e.kind === 'offline') { notify(e.message); return { ok: false, error: 'Nabbit isn’t running' }; }
-    return fail(e.message);
-  }
-}
+const sendTo = (url, mode, { canAsk = true } = {}) => hand(url, canAsk, () => nabbitOpen(url, mode));
+// Watch later: downloaded straight into the app's Video section (no format to pick).
+const sendLater = (url, title, { canAsk = true } = {}) => hand(url, canAsk, () => nabbitDownload(url, 'later', {}, String(title || '').slice(0, 150)));
 
 browser.contextMenus.onClicked.addListener((info, tab) => {
   const m = MENU.find((x) => x.id === info.menuItemId);
@@ -125,18 +116,24 @@ browser.permissions.onAdded.addListener((p) => {
   for (const [service, s] of Object.entries(SIGNIN)) if (s.origins.some((o) => got.includes(o))) trySignin(service).catch(() => {});
 });
 // The app is waiting for a sign-in we can give at once (site access given, signed in here): give it,
-// without waiting for its page to load. Checked every few seconds while Nabbit is connected.
-async function signinPoll() {
+// without waiting for its page to load. Checked every few seconds while Nabbit is open and connected; while it
+// isn't, only when the alarm goes (twice a minute), so the extension can sleep.
+let pollTimer = 0, polling = false, pollAgain = false;
+const pollOften = (on) => { if (on && !pollTimer) pollTimer = setInterval(signinPoll, 4000); else if (!on && pollTimer) { clearInterval(pollTimer); pollTimer = 0; } };
+async function signinPoll(now) {
+  if (polling) { if (now === true) pollAgain = true; return; }
+  polling = true;
+  let there = false;
   try {
     if (!(await browser.permissions.contains(ORIGINS)) || !(await getToken())) return;
     const st = await nabbitStatus();
+    there = !!st.paired;
     for (const service of (st.wants || []).filter((w) => SIGNIN[w])) {
       if (await browser.permissions.contains({ origins: SIGNIN[service].origins })) await trySignin(service);
     }
     if (st.paired && st.scJobs) runScJobs().catch(() => {});
-  } catch { /* Nabbit not running */ }
+  } catch { /* Nabbit not running */ } finally { polling = false; pollOften(there); if (pollAgain) { pollAgain = false; signinPoll(); } }
 }
-setInterval(signinPoll, 4000);
 // Firefox puts the background to sleep when it's idle (and the timer above with it): an alarm wakes it
 // every half minute to check (and starting Firefox does too).
 if (browser.alarms) {
@@ -144,6 +141,7 @@ if (browser.alarms) {
   browser.alarms.onAlarm.addListener((a) => { if (a.name === 'nabbit-check') signinPoll(); });
 }
 browser.runtime.onStartup.addListener(() => { signinPoll(); });
+browser.storage.onChanged.addListener((ch) => { if (ch.token && ch.token.newValue) signinPoll(true); }); // (just connected)
 signinPoll();
 
 // ---------- SoundCloud: your like / repost / comment from Nabbit ----------

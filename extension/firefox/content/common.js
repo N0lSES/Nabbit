@@ -22,11 +22,13 @@ async function nabbitSend(button, url, mode) {
   setTimeout(() => { show(before, ''); delete button.dataset.busy; }, 2500);
 }
 
-// Calls fn now and whenever the page changes (both sites are single-page apps that re-render).
+// Calls fn now and whenever the page changes (both sites are single-page apps that re-render), at most four
+// times a second: a page that's playing something changes all the time.
 function nabbitWatch(fn) {
   let queued = false;
-  const run = () => { queued = false; try { fn(); } catch (e) { console.warn('Nabbit:', e); } };
-  new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(run); } })
+  let last = 0;
+  const run = () => { queued = false; last = performance.now(); try { fn(); } catch (e) { console.warn('Nabbit:', e); } };
+  new MutationObserver(() => { if (!queued) { queued = true; setTimeout(run, Math.max(16, 250 - (performance.now() - last))); } })
     .observe(document.documentElement, { childList: true, subtree: true });
   run();
 }

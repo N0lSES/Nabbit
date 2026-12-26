@@ -78,6 +78,7 @@ var nabbitMenu; // shared with the other content scripts
   let host = null;
   let panel = null;
   let anchor = null;
+  let shows = ''; // which of the button's menus: what it downloads, and how
 
   function close() {
     ddClose();
@@ -98,13 +99,13 @@ var nabbitMenu; // shared with the other content scripts
     if (!panel || !anchor || queued) return;
     ddClose();
     queued = true;
-    requestAnimationFrame(() => { queued = false; if (panel && anchor) place(); });
+    requestAnimationFrame(() => { queued = false; if (panel && anchor) { if (anchor.isConnected) place(); else close(); } });
   };
 
   function place() {
     const r = anchor.getBoundingClientRect();
-    const w = 340;
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+    const w = panel.offsetWidth + 8; // (with its shadow)
+    const left = Math.max(8, Math.min(r.left, (document.documentElement.clientWidth || window.innerWidth) - w - 8));
     panel.style.left = `${left}px`;
     const h = panel.offsetHeight || 220;
     // Open below the button unless there's no room; then keep that side while scrolling.
@@ -218,15 +219,37 @@ var nabbitMenu; // shared with the other content scripts
   const field = (text, select) => el('div', { className: 'lbl' }, [el('span', { textContent: text }), ddWrap(select)]);
 
   // url: what to download; mode: 'video' | 'music'; title: shown in the app's jobs list.
-  nabbitMenu = async function (button, { url, mode, title, isList }) {
-    if (anchor === button) return close(); // second click closes it
-    close();
+  // (a little panel saying so, with a button that reloads the page)
+  function old(button) {
     anchor = button;
-    loadFonts();
     host = document.createElement('nabbit-menu');
     const root = host.attachShadow({ mode: 'closed' });
     root.append(el('style', { textContent: CSS }));
     panel = el('div', { className: 'panel' });
+    const go = el('button', { className: 'b go', textContent: 'Reload the page' });
+    go.onclick = () => location.reload();
+    panel.append(el('div', { className: 'head' }, [el('span', { className: 'nm', textContent: 'Nabbit' })]), el('div', { className: 'ticks' }),
+      el('div', { className: 'msg', textContent: 'The Nabbit extension was updated while this page was open. Reload the page to use it here.' }), el('div', { className: 'buttons' }, [go]));
+    root.append(panel);
+    document.documentElement.append(host);
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', onKey, true);
+    place();
+  }
+  const closeIn = (ms) => { const mine = host; setTimeout(() => { if (host === mine) close(); }, ms); }; // (not one opened since)
+  nabbitMenu = async function (button, { url, mode, title, isList }) {
+    const same = anchor === button && shows === `${mode} ${url}`;
+    close();
+    if (same) return; // a second click closes it
+    // The extension was updated while this page was open: what's on the page is the old one's, cut off.
+    if (!browser.runtime || !browser.runtime.id) { old(button); return; }
+    anchor = button;
+    shows = `${mode} ${url}`;
+    loadFonts();
+    host = document.createElement('nabbit-menu');
+    const root = host.attachShadow({ mode: 'closed' });
+    root.append(el('style', { textContent: CSS }));
+    const mine = panel = el('div', { className: 'panel' });
     browser.storage.local.get(['theme', 'accent']).then((t) => { if (!panel) return; if (t.theme === 'light') panel.classList.add('light'); if (/^#[0-9a-f]{6}$/i.test(t.accent || '')) panel.style.setProperty('--red', t.accent); }).catch(() => {});
     root.append(panel);
     panel.addEventListener('pointerdown', (e) => { if (dd.pop && !e.composedPath().some((n) => n === dd.pop || n === dd.btn)) ddClose(); });
@@ -245,12 +268,12 @@ var nabbitMenu; // shared with the other content scripts
     place();
 
     const res = await browser.runtime.sendMessage({ type: 'options' }).catch(() => null);
-    if (!panel || anchor !== button) return;
+    if (!panel || panel !== mine) return;
     if (!res || !res.ok) {
       msg.className = 'msg err';
       msg.textContent = (res && res.error) || 'Couldn’t reach Nabbit.';
       const app = el('button', { className: 'b', textContent: 'Show in app' });
-      app.onclick = () => { nabbitSend(app, url, mode); setTimeout(close, 600); };
+      app.onclick = () => { nabbitSend(app, url, mode); closeIn(600); };
       panel.append(el('div', { className: 'buttons' }, [app]));
       return place();
     }
@@ -260,6 +283,7 @@ var nabbitMenu; // shared with the other content scripts
     if (/^#[0-9a-f]{6}$/i.test(o.accent || '')) panel.style.setProperty('--red', o.accent);
     try { browser.storage.local.set({ theme: o.theme, accent: o.accent || '' }); } catch {}
     const saved = (await browser.storage.local.get('quickOpts')).quickOpts || {};
+    if (panel !== mine) return;
     const prefs = saved[mode] || {};
     const grid = el('div', { className: 'grid' });
     let read;
@@ -307,7 +331,7 @@ var nabbitMenu; // shared with the other content scripts
     const status = el('div', { className: 'msg' });
     const app = el('button', { className: 'b', textContent: 'Show in app' });
     const go = el('button', { className: 'b go', textContent: 'Download' });
-    app.onclick = () => { nabbitSend(app, url, mode); setTimeout(close, 600); };
+    app.onclick = () => { nabbitSend(app, url, mode); closeIn(600); };
     go.onclick = async () => {
       const choice = read();
       saved[mode] = { ...choice, sampleRate: choice.sampleRate ? String(choice.sampleRate) : 'auto' };
@@ -319,7 +343,7 @@ var nabbitMenu; // shared with the other content scripts
         status.className = 'msg ok';
         status.textContent = 'Downloading — progress is in the Nabbit jobs window.';
         go.textContent = 'Started';
-        setTimeout(close, 1400);
+        closeIn(1400);
       } else {
         status.className = 'msg err';
         status.textContent = (r && r.error) || 'Couldn’t reach Nabbit.';
@@ -332,4 +356,5 @@ var nabbitMenu; // shared with the other content scripts
     place();
     go.focus();
   };
+  nabbitMenu.close = close;
 })();

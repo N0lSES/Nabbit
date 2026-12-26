@@ -62,6 +62,9 @@
     return box;
   }
 
+  // Another video, on the same page: a menu still open is the last one's.
+  document.addEventListener('yt-navigate-start', () => nabbitMenu.close());
+
   nabbitWatch(() => {
     if (!videoUrl() || !location.pathname.startsWith('/watch')) return;
     // Just before the row with Like / Dislike / Share — outside it, so tools that measure that row

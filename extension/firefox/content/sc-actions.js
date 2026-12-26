@@ -7,7 +7,7 @@
   const cookie = (n) => { const x = document.cookie.split('; ').find((c) => c.startsWith(`${n}=`)); return x ? decodeURIComponent(x.slice(n.length + 1)) : ''; };
   // (Firefox: the page's own fetch, so the request is the site's; Chrome's content scripts already are.)
   const doFetch = typeof content !== 'undefined' && content && typeof content.fetch === 'function' ? content.fetch.bind(content) : fetch.bind(window);
-  let me = null;
+  let me = null, meOf = ''; // (whose sign-in it was read with: you may have switched accounts since)
   async function call(method, path, cid, body) {
     const token = cookie('oauth_token');
     if (!token) return { status: 401, text: '', error: 'Sign in to SoundCloud in this browser first.' };
@@ -26,10 +26,10 @@
     const id = Number(j.trackId), cid = String(j.clientId || '');
     if (!(id > 0) || !/^[A-Za-z0-9]{10,64}$/.test(cid)) return { status: 0, error: 'Bad request.' };
     if (j.action === 'like' || j.action === 'unlike') {
-      if (!me) {
+      if (!me || meOf !== cookie('oauth_token')) {
         const r = await call('GET', 'me', cid);
         if (r.status !== 200) return r;
-        try { me = JSON.parse(r.text).id; } catch { return { status: 0, error: 'Couldn’t read your SoundCloud account.' }; }
+        try { me = JSON.parse(r.text).id; meOf = cookie('oauth_token'); } catch { return { status: 0, error: 'Couldn’t read your SoundCloud account.' }; }
       }
       return call(j.action === 'like' ? 'PUT' : 'DELETE', `users/${me}/track_likes/${id}`, cid);
     }
