@@ -143,7 +143,7 @@ test('the small window opens, swaps files and closes', { skip: process.platform 
     go('--nabbit-file', v); console.log(await until(/^shown video small\.mp4 .*maximized/, n)); await wait(1200); // (stays maximized)
     n = lines().length;
     go('--nabbit-file', a); console.log(await until(/^shown audio 1 söng\.flac (?!.*maximized)/, n));
-    assert.deepStrictEqual(lines().filter((l) => !/^(shown|sound through) /.test(l)), []);
+    assert.deepStrictEqual(lines().filter((l) => !/^(shown|sound through|plays) /.test(l)), []);
   } finally {
     go('--nabbit-file-quit');
     const code = await Promise.race([ended, wait(8000).then(() => 'still open')]);
@@ -151,5 +151,38 @@ test('the small window opens, swaps files and closes', { skip: process.platform 
     await wait(500);
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* let go of later */ }
     assert.strictEqual(code, 0);
+  }
+});
+// On Windows: one of each kind of file really plays there (its own player and its own ffmpeg).
+test('every kind of file plays in the small window', { skip: process.platform !== 'win32' && !process.env.NABBIT_TEST_WINDOW, timeout: 240000 }, async () => {
+  const { spawn } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nabbit kinds ')), ff = require('ffmpeg-static'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const snd = ['-f', 'lavfi', '-i', 'sine=d=6'], pic = ['-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=15:d=6', ...snd, '-pix_fmt', 'yuv420p'], x264 = ['-c:v', 'libx264', '-preset', 'ultrafast'];
+  const kinds = {
+    'a.mp3': snd, 'a.flac': snd, 'a.wav': snd, 'a.ogg': [...snd, '-c:a', 'libvorbis'], 'a.opus': [...snd, '-c:a', 'libopus'], 'aac.m4a': [...snd, '-c:a', 'aac'], 'a.aac': [...snd, '-c:a', 'aac'],
+    'alac.m4a': [...snd, '-c:a', 'alac'], 'a.aiff': snd, 'a.wv': [...snd, '-c:a', 'wavpack'], 'a.wma': [...snd, '-c:a', 'wmav2'], '#1 100% sure & (it\'s) 日本.mp3': snd,
+    'v.mp4': [...pic, ...x264], 'v.mkv': [...pic, ...x264, '-c:a', 'ac3'], 'v.webm': [...pic, '-c:v', 'libvpx', '-deadline', 'realtime', '-c:a', 'libvorbis'], 'v.mov': [...pic, ...x264], 'v.avi': [...pic, '-c:v', 'mpeg4', '-c:a', 'mp3'],
+    'v.wmv': [...pic, '-c:v', 'wmv2', '-c:a', 'wmav2'], 'v.flv': [...pic, ...x264, '-c:a', 'aac'], 'v.mpg': [...pic, '-r', '25', '-c:v', 'mpeg2video', '-c:a', 'mp2'], ...(process.platform === 'win32' ? { 'v.ts': [...pic, ...x264, '-c:a', 'aac'] } : {}), // (Linux's ffmpeg-static crashes on .ts)
+  };
+  for (const [n, a] of Object.entries(kinds)) execFileSync(ff, ['-v', 'error', '-y', ...a, path.join(dir, n)]);
+  const args = [path.join(__dirname, '..'), `--user-data-dir=${path.join(dir, 'data')}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
+  const go = (...x) => spawn(require('electron'), [...args, ...x], { env: { ...process.env, NABBIT_OPEN_TRACE: '1' }, stdio: 'ignore' });
+  const lines = () => { try { return fs.readFileSync(path.join(dir, 'data', 'open-window', 'log.txt'), 'utf8').split('\n').map((l) => l.replace(/^\[[^\]]*\] /, '')); } catch { return []; } };
+  const bad = [];
+  const first = go('--nabbit-file', path.join(dir, 'a.mp3')), ended = new Promise((r) => first.on('exit', r));
+  try {
+    for (const n of Object.keys(kinds)) {
+      if (n !== 'a.mp3') { await wait(700); go('--nabbit-file', path.join(dir, n)); }
+      let l = null;
+      for (let i = 0; i < 100 && !l; i++) { await wait(100); l = lines().find((x) => x.startsWith(`plays ${n} `) || x.startsWith(`fails ${n} `)); }
+      if (!l || l.startsWith('fails')) bad.push(l || `nothing from ${n}`);
+      console.log(l || `nothing from ${n}`);
+    }
+    assert.deepStrictEqual(bad, []);
+  } finally {
+    go('--nabbit-file-quit');
+    await Promise.race([ended, wait(8000).then(() => first.kill())]);
+    await wait(500);
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* let go of later */ }
   }
 });

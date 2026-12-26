@@ -124,6 +124,7 @@
   function fail(text) {
     busy(null);
     body.classList.add('bad');
+    api.played('');
     if (cur.kind === 'video') busy(text); else { $('artist').textContent = ''; $('more').textContent = text; }
   }
   const toggle = () => { if (!cur || body.classList.contains('bad')) return; if (media.paused || media.ended) { if (media.ended) seek(0); start(); } else media.pause(); };
@@ -131,6 +132,7 @@
   media.addEventListener('ended', () => { if (loop) { seek(0); start(); } else move(1); });
   for (const ev of ['play', 'pause', 'ended']) media.addEventListener(ev, () => { const on = !media.paused && !media.ended; body.classList.toggle('playing', on); $('play').setAttribute('aria-label', on ? 'Pause' : 'Play'); wake(); tick(); });
   media.addEventListener('playing', () => busy(null));
+  media.addEventListener('timeupdate', () => { if (cur && !cur.told && media.currentTime > 0.3) { cur.told = true; api.played(cur.mode); } });
   media.addEventListener('waiting', () => { if (cur && cur.kind === 'video' && cur.mode !== 'direct') busy(cur.mode === 'transcode' ? 'Converting as it plays…' : 'Loading…'); });
   media.addEventListener('durationchange', () => paint());
   media.addEventListener('seeked', () => paint());

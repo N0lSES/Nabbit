@@ -161,3 +161,15 @@ test('shows: grouped into seasons in order; the rest kept apart', () => {
 test('watch order: plain names by their numbers', () => {
   assert.deepStrictEqual(V.watchOrder(['/a/part 10.mp4', '/a/part 2.mp4', '/a/part 1.mp4']).map((x) => x.split('/').pop()), ['part 1.mp4', 'part 2.mp4', 'part 10.mp4']);
 });
+test('a song in a lossless format is passed on as FLAC; one channel stays one', () => {
+  const V = require('../lib/video/video-player');
+  const info = (codec, ch, rate, pic) => V.probeInfo({ format: { format_name: 'mov,mp4,m4a' }, streams: [...(pic ? [{ codec_type: 'video', codec_name: 'h264', pix_fmt: 'yuv420p', width: 10, height: 10 }] : []), { codec_type: 'audio', codec_name: codec, channels: ch, sample_rate: rate }] }, 'x.m4a');
+  const alac = info('alac', 2, '192000'), p = V.plan(alac, 0);
+  assert.deepStrictEqual(p, { mode: 'remux', audio: 'flac' });
+  assert.strictEqual(V.trackMimes(alac, p, 0).a, 'audio/mp4; codecs="flac"');
+  const args = V.trackArgs('x.m4a', p, 'a', 0, 0, alac).join(' ');
+  assert.match(args, /-c:a flac .*-ac 2 -ar 96000/);
+  assert.strictEqual(V.plan(info('wmav2', 2, '44100'), 0).audio, 'aac');
+  assert.strictEqual(V.plan(info('pcm_s16le', 2, '48000', true), 0).audio, 'aac'); // (a video's sound: as before)
+  assert.match(V.trackArgs('x', { mode: 'remux', audio: 'aac' }, 'a', 0, 0, info('wmav2', 1, '44100')).join(' '), /-c:a aac .*-ac 1 /);
+});
