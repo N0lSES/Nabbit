@@ -782,8 +782,16 @@ const shellIcon = () => (app.isPackaged ? `${process.execPath},0` : path.join(__
 function tellApps() {
   try { fs.writeFileSync(path.join(app.getPath('userData'), 'nabbit.json'), JSON.stringify({ version: app.getVersion(), launch: shellLaunch(), can: ['trim', 'convert', 'compress', 'friend'] })); } catch { /* they do without */ }
 }
+// (one at a time, each in a file of its own: at the start the right-click menu and Opening files both come through
+// here, and the second couldn't write over the first's while Windows was reading it)
+let regLast = Promise.resolve(), regN = 0;
 function importReg(text) {
-  const file = path.join(app.getPath('temp'), `nabbit-menu-${process.pid}.reg`);
+  const p = regLast.then(() => importRegNow(text));
+  regLast = p.catch(() => {});
+  return p;
+}
+function importRegNow(text) {
+  const file = path.join(app.getPath('temp'), `nabbit-menu-${process.pid}-${++regN}.reg`);
   // .reg files are UTF-16 LE with a byte-order mark.
   fs.writeFileSync(file, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]));
   return new Promise((resolve, reject) => {
@@ -3213,14 +3221,17 @@ function loopStart(d) {
 }
 function loopCut(input, ss, out) {
   const tmp = `${out}.part.mp4`;
+  let why = '';
   // Upright (3:4), from the middle: the panel shows it zoomed to fill the top of the panel.
   const scale = 'fps=30,scale=480:640:force_original_aspect_ratio=increase,crop=480:640,format=yuv420p';
   const blend = `[0:v]${scale},split[a][b];[a]trim=1:${LOOP_S + 1},setpts=PTS-STARTPTS[m];[b]trim=0:1,setpts=PTS-STARTPTS[h];[m][h]xfade=transition=fade:duration=1:offset=${LOOP_S - 1}[v]`;
   const run = (filter) => new Promise((resolve) => bgExecFile(FFMPEG, ['-v', 'error', '-y', ...(ss ? ['-ss', String(ss)] : []), '-i', input, '-t', String(LOOP_S + 1), '-an',
     '-filter_complex', filter, '-map', '[v]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-threads', '2', '-movflags', '+faststart', '-f', 'mp4', tmp],
-  { windowsHide: true, timeout: 60000 }, (err) => resolve(!err && fs.existsSync(tmp) && fs.statSync(tmp).size > 0)));
-  return run(blend).then((ok) => ok || run(`[0:v]${scale},trim=0:${LOOP_S},setpts=PTS-STARTPTS[v]`)).then((ok) => {
-    if (!ok) { fs.rm(tmp, { force: true }, () => {}); throw new Error("Couldn't make the loop."); }
+  { windowsHide: true, timeout: 60000 }, (err, _out, said) => { if (err) why = String(said || err.message).trim().split('\n').pop().slice(0, 200) || (err.killed ? 'it took over a minute' : ''); resolve(!err && fs.existsSync(tmp) && fs.statSync(tmp).size > 1024); })); // (one with no pictures in it is a few hundred bytes)
+  const plain = `[0:v]${scale},trim=0:${LOOP_S},setpts=PTS-STARTPTS[v]`;
+  // (the last: from the beginning, for a video that's over before the part that was asked for)
+  return run(blend).then((ok) => ok || run(plain)).then((ok) => { if (ok || !ss) return ok; ss = 0; return run(plain); }).then((ok) => {
+    if (!ok) { fs.rm(tmp, { force: true }, () => {}); throw new Error(`Couldn't make the loop${why ? ` (${why})` : ''}.`); }
     moveFile(tmp, out);
   });
 }
@@ -9807,6 +9818,9 @@ function dbotLookNow() {
 }
 ipcMain.on('dbot-look', (_e, o = {}) => {
   try {
+    // (sent at every start, and making the GIFs holds everything else up for a moment: only when he looks different)
+    const sig = sha12(require('v8').serialize([app.getVersion(), o.avatar, o.banner])), sigFile = path.join(app.getPath('userData'), 'discord-bot-look.txt');
+    try { if (fs.readFileSync(sigFile, 'utf8') === sig && dbotGif('avatar') && dbotGif('banner')) return; } catch { /* not made yet */ }
     const out = {};
     for (const [k, max, scale] of [['avatar', { w: 64, h: 64, frames: 12 }, 0], ['banner', { w: 160, h: 64, frames: 16 }, 8]]) {
       const sp = dbotLib.lookCheck(o[k], max);
@@ -9823,6 +9837,7 @@ ipcMain.on('dbot-look', (_e, o = {}) => {
     }
     // Him and his pet on a clear background, for friends' apps when listening together.
     if (typeof o.sheet === 'string' && o.sheet.startsWith('data:image/png;base64,') && o.sheet.length < 200000) fs.writeFileSync(dbotSheetFile(), Buffer.from(o.sheet.slice(22), 'base64'));
+    fs.writeFileSync(sigFile, sig);
     if (changed) setTimeout(dbotAvatarSync, 5000);
   } catch (e) { dbotLog(`look: ${e.message}`); }
 });
