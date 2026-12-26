@@ -238,8 +238,10 @@
   new ResizeObserver(() => { gone = -1; paint(); }).observe($('wave-box'));
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { colours(); paint(); });
   const seekBar = $('seek');
-  seekBar.addEventListener('input', () => { drag = true; const T = (seekBar.value / 1000) * dur(); paint(T); if (!cur.ms || loaded(T)) media.currentTime = T; });
-  seekBar.addEventListener('change', () => { drag = false; seek((seekBar.value / 1000) * dur()); tick(); });
+  let went = null; // where the bar has already taken it, while it's held
+  seekBar.addEventListener('input', () => { drag = true; const T = (seekBar.value / 1000) * dur(); paint(T); went = !cur.ms || loaded(T) ? seekBar.value : null; if (went != null) media.currentTime = T; });
+  // (let go: it's there already and playing on, so no second jump; only a part that has to be read first is sought now)
+  seekBar.addEventListener('change', () => { drag = false; if (went !== seekBar.value) seek((seekBar.value / 1000) * dur()); went = null; tick(); });
   seekBar.addEventListener('keydown', (e) => { if (/^(Arrow|Page|Home|End)/.test(e.key)) e.preventDefault(); }); // (the keys below)
   $('wave-box').addEventListener('pointermove', (e) => {
     const b = $('wave-box').getBoundingClientRect(), k = Math.max(0, Math.min(1, (e.clientX - b.left) / b.width));
