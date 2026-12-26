@@ -1,0 +1,55 @@
+/* The effects panel in the small window (open.js loads it once a song plays): the same rules as in styles.css. */
+.lp-fx-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; }
+.lp-fx-head .dim { color: var(--muted); letter-spacing: .08em; }
+.lp-fx-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; counter-reset: fx; }
+.lp-fx-item { border: 1px solid var(--line); counter-increment: fx; }
+.lp-fx-item.on { border-color: var(--muted); }
+.lp-fx-top { display: flex; align-items: center; gap: 6px; padding: 4px 6px; }
+.lp-fx-top::before { content: counter(fx); width: 12px; color: var(--muted); font: 10px var(--pixel); }
+.lp-fx-sw { width: 38px; height: 20px; padding: 0; border: 1px solid var(--line); background: none; color: var(--muted); font: 9px var(--mono); letter-spacing: .12em; text-transform: uppercase; cursor: pointer; }
+.lp-fx-item.on .lp-fx-sw { background: var(--red); border-color: var(--red); color: var(--on-red); }
+.lp-fx-name { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: 700 11.5px var(--mono); text-align: left; cursor: pointer; }
+.lp-fx-name:not(.flat)::after { content: ' ▾'; color: var(--muted); font-weight: 400; }
+.lp-fx-item.open .lp-fx-name::after { content: ' ▴'; }
+.lp-fx-name.flat { cursor: default; }
+.lp-fx-mv { width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; }
+.lp-fx-mv:hover:not(:disabled) { color: var(--text); border-color: var(--text); }
+.lp-fx-mv:disabled { opacity: .3; cursor: default; }
+.lp-fx-note { margin: 0; padding: 0 8px 6px 26px; color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+.lp-fx-body { padding: 4px 8px 8px; border-top: 1px dashed var(--line); }
+.lp-fx-sl { display: grid; grid-template-columns: 44px 1fr 40px; align-items: center; gap: 8px; margin: 4px 0; color: var(--muted); }
+.lp-fx-sl em { font-style: normal; text-align: right; color: var(--text); font: 10.5px var(--pixel); }
+.lp-fx-cuts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.lp-fx-chip { height: 20px; padding: 0 8px; border: 1px solid var(--line); background: none; color: var(--muted); font: 9px var(--mono); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
+.lp-fx-chip.on { border-color: var(--red); color: var(--text); }
+.lp-fx-chip:hover { border-color: var(--text); color: var(--text); }
+.lp-fx-eqcv { display: block; width: 100%; height: 150px; border: 1px solid var(--line); background: var(--panel); touch-action: none; margin-top: 4px; }
+.lp-fx-read { min-height: 28px; margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.4; }
+.lp-fx-note.err { color: var(--red); padding-left: 0; }
+.lp-fx-sw.small { width: 34px; height: 18px; }
+.lp-fx-sel { flex: 1; min-width: 0; height: 22px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 11px var(--mono); }
+.lp-fx-limit { margin-top: 8px; list-style: none; }
+.lp-fx-grm { flex: 0 0 54px; height: 6px; margin-left: auto; background: color-mix(in srgb, var(--text) 12%, transparent); overflow: hidden; direction: rtl; }
+.lp-fx-grm.hidden { display: none; }
+.lp-fx-grbar { display: block; height: 100%; width: 0; background: var(--accent); transition: width .08s linear; }
+.lp-fx-gr { min-width: 52px; text-align: right; font: 10px var(--mono); color: var(--muted); }
+.lp-fx-gr.hot { color: var(--accent); }
+.lp-fx-limit .lp-fx-sl { grid-template-columns: 52px 1fr 62px; }
+.lp-fx-limit .lp-fx-sl em { white-space: nowrap; }
+.lp-fx-more { width: 100%; height: 28px; }
+.lp-fx-adder { position: sticky; bottom: -12px; z-index: 1; margin: 0 -12px -12px; padding: 8px 12px 12px; background: var(--panel); }
+.lp-fx-tag { flex: none; padding: 0 5px; border: 1px solid var(--line-strong); color: var(--muted); font-size: 9.5px; line-height: 16px; }
+.lp-fx-sl.lp-fx-wide { grid-template-columns: 62px 1fr 70px; }
+.lp-fx-wide em { white-space: nowrap; }
+.lp-fx-sl.lp-fx-op { grid-template-columns: 62px 1fr; }
+.lp-fx-body .lp-fx-cuts { margin: 2px 0 8px; }
+.lp-fx-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 8px; color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+.lp-fx-out { flex: none; margin: 0; padding: 2px 0; border: 0; background: none; color: var(--text); font: 10.5px var(--mono); text-decoration: underline; cursor: pointer; }
+.lp-fx-out:hover { color: var(--red); }
+.eqp { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.eqp select, .eqp input { height: 22px; min-width: 0; max-width: 168px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 11px var(--mono); }
+.eqp button { height: 22px; padding: 0 8px; border: 1px solid var(--line); color: var(--muted); font: 10px var(--mono); }
+/* Room to read, at the side. */
+.lp-fxpop { padding: 14px 14px 14px; font-size: 12px; }
+.lp-fxpop button { font-weight: 400; }
+.lp-fx-adder { bottom: -14px; margin: 0 -14px -14px; background: var(--bg); }

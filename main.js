@@ -5999,10 +5999,7 @@ ipcMain.handle('pl-set', (_e, list) => {
   return clean;
 });
 // The effects' AudioWorklet is built from these (mastering.js's stages, player-core.js's plugin delay, the extra effects).
-ipcMain.handle('fx-source', () => {
-  if (!masteringSrc) masteringSrc = fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'mastering.js'), 'utf8');
-  return `${masteringSrc}\n${fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'fx-more.js'), 'utf8')}\n${fs.readFileSync(path.join(__dirname, 'lib', 'player', 'player-core.js'), 'utf8')}\n${fs.readFileSync(path.join(__dirname, 'lib', 'audio', 'pitch.js'), 'utf8')}`;
-});
+ipcMain.handle('fx-source', () => require('./lib/audio/fx-source')());
 // Dragging the playing song out of the play bar: the file itself (its cover as the drag picture).
 ipcMain.on('lib-drag', (e, p, cover) => {
   if (!libKnown(p) || !isFile(p)) return;

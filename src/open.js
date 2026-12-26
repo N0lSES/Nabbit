@@ -1,7 +1,7 @@
 // The small window (open.html): one file opened with Nabbit from Windows, playing. lib/system/open-window.js
 // opens the files, reads them and sizes the window; this plays them and shows what they are.
 (() => {
-  const $ = (id) => document.getElementById(id), body = document.body, media = $('media'), api = window.api;
+  const $ = (id) => document.getElementById(id), body = document.body, root = document.documentElement, media = $('lp-video'), api = window.api;
   const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* not kept */ } } };
   const clock = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
   const extOf = (f) => (/\.([^.\\/]+)$/.exec(f) || ['', ''])[1].toLowerCase();
@@ -26,9 +26,9 @@
   }
   function letGo() { drop(); media.pause(); media.removeAttribute('src'); media.load(); } // (the file is free: to move, rename, delete)
   // As it is, from the file.
-  function direct(url, T) {
+  function direct(T) {
     cur.mode = 'direct';
-    media.src = url;
+    media.src = cur.web;
     if (T > 0) media.currentTime = T;
   }
   // Read by ffmpeg as it plays (repacked, or converted): the picture and the sound each in a buffer of
@@ -36,11 +36,11 @@
   async function source(T, play) {
     const c = cur, still = () => c === cur;
     try {
-      if (!c.id) { const r = await api.vpOpen(c.file); if (!still()) return; c.id = r.id; c.info = r.info; c.url = r.url; const d = r.info.audio.findIndex((x) => x.def); c.a = d > 0 ? d : 0; opened(); }
+      if (!c.id) { const r = await api.vpOpen(c.file); if (!still()) return; c.id = r.id; c.info = r.info; const d = r.info.audio.findIndex((x) => x.def); c.a = d > 0 ? d : 0; opened(); }
       const s = await api.vpSrc(c.id, T, c.a, c.tried.includes('remux') ? 'transcode' : c.tried.includes('direct') ? 'remux' : null);
       if (!still()) return;
       drop();
-      if (s.mode === 'direct') { direct(s.url, T); if (play) start(); return; }
+      if (s.mode === 'direct') { direct(T); if (play) start(); return; }
       c.mode = s.mode;
       const ms = new MediaSource();
       media.src = URL.createObjectURL(ms);
@@ -175,11 +175,15 @@
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   api.onOpen((p) => {
     drop();
+    const was = body.dataset.kind;
     closeMenu(); $('tags').hidden = true;
-    cur = { ...p, id: null, info: null, a: 0, tried: [], mode: '', ms: null, cues: [], sub: '' };
+    cur = { ...p, web: p.url, id: null, info: null, a: 0, tried: [], mode: '', ms: null, cues: [], sub: '' };
     wave = null; gone = 0; drag = false; // (a bar held as another file opened: let go)
-    if (p.accent) { const [r, g, b] = hex(p.accent); body.style.setProperty('--red', p.accent); body.style.setProperty('--on-red', 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? '#0c0c0c' : '#fff'); } else { body.style.removeProperty('--red'); body.style.removeProperty('--on-red'); }
+    if (p.accent) { const [r, g, b] = hex(p.accent); root.style.setProperty('--red', p.accent); root.style.setProperty('--on-red', 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? '#0c0c0c' : '#fff'); } else { root.style.removeProperty('--red'); root.style.removeProperty('--on-red'); }
     body.dataset.kind = p.kind;
+    if (p.kind === 'video') { root.dataset.film = ''; if (side === 'lyr') setSide(''); } else { delete root.dataset.film; if (was === 'video' && side) setSide(''); }
+    applyRate();
+    setLyrics(p.lyrics);
     body.classList.remove('bad');
     busy(null);
     $('cues').textContent = '';
@@ -189,17 +193,17 @@
     colours();
     if (p.kind === 'audio') { paintSong(p.track); setCover(p.cover); }
     paint(0);
-    if (p.bad) { letGo(); fail(p.bad); } else if (p.kind === 'audio' && AS_IS.includes(extOf(p.name))) { direct(p.url, 0); start(); } else source(0, true);
+    if (p.bad) { letGo(); fail(p.bad); } else if (p.kind === 'audio' && AS_IS.includes(extOf(p.name))) { direct(0); start(); } else source(0, true);
     wake();
     api.shown(p.seq);
   });
   const mine = (v) => cur && v.seq === cur.seq;
-  api.onInfo((v) => { if (!mine(v)) return; if (v.bad && !media.duration) { fail(v.bad); return; } cur.track = v.track; paintSong(v.track); paint(); });
+  api.onInfo((v) => { if (!mine(v)) return; if (v.bad && !media.duration) { fail(v.bad); return; } cur.track = v.track; paintSong(v.track); setLyrics(v.lyrics); paint(); });
   function setCover(url) { cur.cover = url || null; if (url) $('cover').style.backgroundImage = `url("${url}")`; }
   api.onCover((v) => { if (mine(v)) setCover(v.url); });
   api.onWave((v) => { if (mine(v)) { wave = v; gone = -1; paint(); } });
   api.onList((v) => { if (cur) { cur.list = v.list; cur.at = v.at; paintList(); } });
-  api.onStop(() => { letGo(); cur = null; wave = null; body.className = ''; $('cues').textContent = ''; $('title').textContent = ''; });
+  api.onStop(() => { letGo(); cur = null; wave = null; const live = body.classList.contains('live'); setSide('', false); rateMode = 'speed'; pct = 0; semis = 0; applyRate(); setLyrics(null); body.className = live ? 'live' : ''; $('cues').textContent = ''; $('title').textContent = ''; });
   api.onFrame((v) => { body.classList.toggle('max', v.max && !v.full); body.classList.toggle('fs', v.full); $('max').setAttribute('aria-label', v.max ? 'Restore' : 'Maximize'); wake(); });
 
   // ---------- Where it is: the waveform (a song), the line (a video) ----------
@@ -231,7 +235,7 @@
     if (all !== saidAll || film !== paint.film) { saidAll = all; paint.film = film; document.querySelector('#times .all').textContent = all; document.querySelector('#clock .all').textContent = all && `/ ${all}`; }
     if (!drag) $('seek').value = d ? (T / d) * 1000 : 0;
     if (film) $('line').firstElementChild.style.width = `${d ? Math.min(100, (T / d) * 100) : 0}%`; else drawWave(T);
-    if (film) paintCue(T);
+    if (film) paintCue(T); else paintLine(T);
   }
   let going = 0;
   function tick() { cancelAnimationFrame(going); if (!cur) return; if (!drag) paint(); if (!media.paused) going = requestAnimationFrame(tick); }
@@ -253,27 +257,150 @@
 
   // ---------- Volume, loop, on top (kept) ----------
   let vol = Math.max(0, Math.min(1, Number(store.get('vol', '0.8')) || 0)), muted = store.get('muted', '0') === '1';
+  // (once the sound goes through the effects the volume comes after them, so the meter shows what you hear)
+  function applyVol() {
+    if (window.PlayerFx && window.PlayerFx.output(muted ? 0 : vol) && body.classList.contains('live')) { media.volume = 1; media.muted = false; } else { media.volume = vol; media.muted = muted; }
+  }
   function setVol(v, m = false) {
     vol = Math.max(0, Math.min(1, v)); muted = m;
-    media.volume = vol; media.muted = muted;
+    applyVol();
     $('vol').value = muted ? 0 : Math.round(vol * 100);
-    $('vol').style.setProperty('--b', `calc(4px + (100% - 8px) * ${muted ? 0 : vol})`); // (up to the cap)
     body.classList.toggle('muted', muted || !vol); $('mute').setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
     store.set('vol', vol); store.set('muted', muted ? '1' : '0');
   }
   const mute = () => setVol(vol || 0.5, !muted && vol > 0);
   $('vol').addEventListener('input', () => setVol($('vol').value / 100));
   $('mute').onclick = mute;
-  addEventListener('wheel', (e) => { if (e.ctrlKey || e.target.closest('.menu, #files, #tags')) return; setVol((muted ? 0 : vol) + (e.deltaY < 0 ? 0.05 : -0.05)); wake(); }, { passive: true });
+  addEventListener('wheel', (e) => { if (e.ctrlKey || e.target.closest('.menu, #files, #tags, #speed, #lyr, .lp-fxpop')) return; setVol((muted ? 0 : vol) + (e.deltaY < 0 ? 0.05 : -0.05)); wake(); }, { passive: true });
   const setLoop = (on) => { loop = on; $('loop').setAttribute('aria-pressed', String(on)); store.set('loop', on ? '1' : '0'); };
   $('loop').onclick = () => setLoop(!loop);
   const setPin = (on) => { $('pin').setAttribute('aria-pressed', String(on)); store.set('pin', on ? '1' : '0'); api.frame('pin', on); };
   $('pin').onclick = () => setPin($('pin').getAttribute('aria-pressed') !== 'true');
   setVol(vol, muted); setLoop(loop); if (store.get('pin', '0') === '1') setPin(true);
 
+  // ---------- The sound's own things: the meter, the oscilloscope, effects ----------
+  // The app's (player-fx.js), here without plugins. Read only once something is playing, so nothing waits for it.
+  window.NabbitFxHost = { vst: false, dock: true, onToggle: (open) => { if (open) setSide('fx'); else if (side === 'fx') setSide(''); } };
+  let gotSound = null;
+  function getSound() {
+    if (!gotSound) gotSound = new Promise((ok) => {
+      window.PlayerMedia = { reroute() { body.classList.add('live'); applyVol(); api.live(); ok(true); } }; // (called when the sound goes through)
+      const css = document.createElement('link');
+      css.rel = 'stylesheet'; css.href = 'open-fx.css';
+      document.head.append(css);
+      const files = ['ranges.js', '../lib/audio/mastering.js', '../lib/audio/fx-more.js', 'eq-editor.js', 'eq-presets.js', 'limiter-dsp.js', 'player-fx.js'];
+      for (const f of files) {
+        const el = document.createElement('script');
+        el.src = f; el.async = false; // (in this order)
+        el.onerror = () => { api.log(`Couldn't read ${f}`); ok(false); };
+        if (f === 'player-fx.js') el.onload = () => { if (window.PlayerFx) window.PlayerFx.output(muted ? 0 : vol); setTimeout(() => ok(false), 8000); };
+        document.body.append(el);
+      }
+    });
+    return gotSound;
+  }
+  media.addEventListener('playing', () => { if (!gotSound) setTimeout(getSound, 200); });
+  $('lp-fx').addEventListener('click', () => { if (!window.PlayerFx) getSound().then(() => { if (window.PlayerFx) window.PlayerFx.openPanel(); }); }); // (after that, its own)
+
+  // ---------- Beside the song: the lyrics, or the effects ----------
+  let side = '', words = null, line = -1, readAt = 0;
+  function setSide(to, tell = true) {
+    if (to === side) return;
+    const was = side;
+    side = to;
+    if (was === 'fx' && window.PlayerFx) window.PlayerFx.closePanel();
+    $('lyr').hidden = to !== 'lyr';
+    $('lyr-b').setAttribute('aria-pressed', String(to === 'lyr'));
+    body.classList.toggle('side', !!to);
+    if (tell && cur && cur.kind === 'audio') api.frame('side', !!to);
+    gone = -1;
+    if (to === 'lyr') { line = -1; paintLine(media.currentTime || 0, true); }
+    wake();
+  }
+  // l: { lines } (timed), { text }, null (none in the file), undefined (not read yet)
+  function setLyrics(l) {
+    const box = $('lyr'), b = $('lyr-b');
+    words = l || null; line = -1; readAt = 0;
+    box.textContent = ''; box.scrollTop = 0;
+    box.classList.toggle('plain', !!(l && l.text));
+    b.disabled = !l; b.title = l ? 'Lyrics (Y)' : l === null ? 'No lyrics in this file' : 'Lyrics';
+    if (l && l.text) box.textContent = l.text;
+    if (l && l.lines) for (const x of l.lines) { const p = document.createElement('button'); p.type = 'button'; p.tabIndex = -1; p.textContent = x.text || '♪'; p.onclick = () => { readAt = 0; seek(x.t); }; box.append(p); }
+    if (l === undefined || !cur || cur.kind !== 'audio') return;
+    // (open before: open again for the next song that has them)
+    if (l && !side && store.get('lyr', '0') === '1') setSide('lyr'); else if (!l && side === 'lyr') setSide('');
+    if (l && side === 'lyr') paintLine(media.currentTime || 0, true);
+  }
+  function paintLine(T, now) {
+    if (side !== 'lyr' || !words || !words.lines) return;
+    let i = -1;
+    while (i + 1 < words.lines.length && words.lines[i + 1].t <= T + 0.05) i++;
+    if (i === line && !now) return;
+    const box = $('lyr'), all = box.children;
+    if (all[line]) all[line].classList.remove('sung');
+    line = i;
+    const el = all[Math.max(0, i)];
+    if (i >= 0 && el) el.classList.add('sung');
+    // (not while you're reading further along)
+    if (el && performance.now() - readAt > 4000) box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2, behavior: now || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+  $('lyr').addEventListener('wheel', () => { readAt = performance.now(); }, { passive: true });
+  const lyrics = () => { if ($('lyr-b').disabled) return; const on = side !== 'lyr'; store.set('lyr', on ? '1' : '0'); setSide(on ? 'lyr' : ''); };
+  $('lyr-b').onclick = lyrics;
+
+  // ---------- Speed (like a record), stretch (the pitch kept), pitch (the speed kept) ----------
+  // One slider, as in the app: click its name or right-click to go to the next. Back to 100 % when the window closes.
+  let rateMode = 'speed', pitchView = false, pct = 0, semis = 0, pitched = false;
+  const semi = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${+Math.abs(n).toFixed(1)}`;
+  function applyRate(ended = true) {
+    const r = Math.max(0.5, Math.min(2, 1 + pct / 100));
+    media.preservesPitch = rateMode === 'stretch' || r === 1;
+    media.defaultPlaybackRate = r; // (kept for the next file)
+    media.playbackRate = r;
+    applyPitch(ended);
+    paintRate();
+  }
+  function applyPitch(ended) {
+    if (!semis && !pitched) return;
+    getSound().then((ok) => {
+      if (!ok) return;
+      // (at 0 it's taken out again once the slider is let go, not as it crosses)
+      const on = !!semis || (pitched && !ended);
+      window.PlayerFx.pitch(media, on ? 2 ** (semis / 12) : null, { dip: !media.paused });
+      pitched = on;
+    });
+  }
+  function paintRate() {
+    const el = $('rate'), name = pitchView ? 'Pitch' : rateMode === 'stretch' ? 'Stretch' : 'Speed', lo = pitchView ? -12 : -50, hi = pitchView ? 12 : 100, v = pitchView ? semis : pct;
+    el.min = lo; el.max = hi; el.value = v;
+    el.setAttribute('aria-label', name); el.setAttribute('aria-valuetext', pitchView ? `${semi(v)} semitones` : `${Math.round(100 + v)}%`);
+    const at = (x) => `calc(4px + (100% - 8px) * ${(x - lo) / (hi - lo)})`;
+    el.style.setProperty('--a', at(Math.min(0, v))); el.style.setProperty('--b', at(Math.max(0, v)));
+    $('speed-mode').textContent = name;
+    $('speed-mode').title = `${{ Speed: 'Speed: like a record, faster is higher', Stretch: 'Stretch: faster or slower, the pitch kept', Pitch: 'Pitch: higher or lower, the speed kept' }[name]}. Click for ${{ Speed: 'Stretch', Stretch: 'Pitch', Pitch: 'Speed' }[name]}`;
+    el.title = 'Scroll: one semitone. Double-click: back to normal';
+    const other = pitchView ? (pct ? ` · ${Math.round(100 + pct)}%` : '') : semis ? ` · ${semi(semis)}` : '';
+    $('rate-v').textContent = (pitchView ? `${semi(semis)} st` : `${+(100 + pct).toFixed(1)}%`) + other;
+    $('speed-b').setAttribute('aria-pressed', String(!!(pct || semis)));
+  }
+  const nextRate = () => { if (pitchView) { pitchView = false; rateMode = 'speed'; } else if (rateMode === 'speed') rateMode = 'stretch'; else pitchView = true; applyRate(); };
+  $('speed-mode').onclick = nextRate;
+  $('speed').addEventListener('contextmenu', (e) => { e.preventDefault(); nextRate(); });
+  const setRate = (v, ended) => { if (pitchView) semis = Math.max(-12, Math.min(12, v)); else pct = Math.max(-50, Math.min(100, v)); applyRate(ended); };
+  $('rate').addEventListener('input', () => setRate(Number($('rate').value), false));
+  $('rate').addEventListener('change', () => setRate(Number($('rate').value), true));
+  $('rate').addEventListener('dblclick', () => setRate(0, true));
+  $('speed').addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const now = pitchView ? semis : 12 * Math.log2(1 + pct / 100), to = e.deltaY < 0 ? Math.floor(now + 0.03) + 1 : Math.ceil(now - 0.03) - 1;
+    setRate(pitchView ? to : (2 ** (to / 12) - 1) * 100, true);
+  }, { passive: false });
+  const speedHome = $('speed').nextElementSibling;
+  $('speed-b').onclick = () => openMenu($('speed-b'), (el) => el.append($('speed')), 'dialog');
+
   // ---------- Menus ----------
   let menu = null;
-  function closeMenu(back) { if (!menu) return; menu.el.remove(); menu.btn.setAttribute('aria-expanded', 'false'); if (back) menu.btn.focus(); menu = null; }
+  function closeMenu(back) { if (!menu) return; if (menu.el.contains($('speed'))) speedHome.before($('speed')); menu.el.remove(); menu.btn.setAttribute('aria-expanded', 'false'); if (back) menu.btn.focus(); menu = null; }
   function openMenu(btn, fill, role = 'menu') {
     const same = menu && menu.btn === btn;
     closeMenu();
@@ -343,11 +470,11 @@
     const save = form.querySelector('[type=submit]');
     save.disabled = true; $('tags-note').textContent = 'Saving…';
     letGo(); // (Windows won't change a file that's open)
-    try { const t = await api.saveTags(tags); if (c !== cur) return; if (t) { c.track = t; paintSong(t); } closeForm(); } catch (x) { if (c === cur) $('tags-note').textContent = clean(x); }
+    try { const t = await api.saveTags(tags); if (c !== cur) return; if (t) { c.track = t.track; c.web = t.url; paintSong(t.track); } closeForm(); } catch (x) { if (c === cur) $('tags-note').textContent = clean(x); }
     save.disabled = false;
     if (c !== cur) return;
     c.id = null; // (its id goes by when it was changed)
-    if (c.mode === 'direct') { direct(c.url, T); if (on) start(); } else source(T, on);
+    if (c.mode === 'direct') { direct(T); if (on) start(); } else source(T, on);
   });
 
   // ---------- The window, the keys ----------
@@ -358,17 +485,19 @@
   $('stage').addEventListener('click', () => { clearTimeout(clicks); clicks = setTimeout(toggle, 220); });
   $('stage').addEventListener('dblclick', () => { clearTimeout(clicks); api.frame('full'); });
   let calm = 0;
-  function wake() { body.classList.remove('calm'); clearTimeout(calm); calm = setTimeout(() => { if (cur && !media.paused && !menu && !drag && !document.querySelector('.over:hover')) body.classList.add('calm'); }, 2200); }
+  function wake() { body.classList.remove('calm'); clearTimeout(calm); calm = setTimeout(() => { if (cur && !media.paused && !menu && !drag && !side && !document.querySelector('.over:hover')) body.classList.add('calm'); }, 2200); }
   addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) wake(); });
   addEventListener('keydown', (e) => {
     wake();
-    if (e.key === 'Escape') { if (menu) closeMenu(true); else if (!form.hidden) closeForm(); else if (body.classList.contains('fs')) api.frame('full', false); return; }
+    if (e.key === 'Escape') { if (menu) closeMenu(true); else if (!form.hidden) closeForm(); else if (side) { if (side === 'lyr') lyrics(); else setSide(''); } else if (body.classList.contains('fs')) api.frame('full', false); return; }
     if (e.ctrlKey && e.key.toLowerCase() === 'w') { api.frame('close'); return; }
+    if (e.target.id === 'rate' && /^(Arrow|Home|End|Page)/.test(e.key)) return;
+    if (e.target.closest('.lp-fxpop') && e.target.matches('input, select, textarea')) return;
     if (menu && /^Arrow(Up|Down)$/.test(e.key)) { e.preventDefault(); const b = [...menu.el.querySelectorAll('button')], i = b.indexOf(document.activeElement); if (b.length) b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length].focus(); return; }
     if (!form.hidden || menu || e.ctrlKey || e.altKey || e.metaKey || !cur) return;
     const film = cur.kind === 'video', T = media.currentTime || 0;
     const key = { ' ': toggle, k: toggle, ArrowLeft: () => seek(T - 5), ArrowRight: () => seek(T + 5), j: () => seek(T - 10), ArrowUp: () => setVol((muted ? 0 : vol) + 0.05), ArrowDown: () => setVol((muted ? 0 : vol) - 0.05), Home: () => seek(0),
-      m: mute, l: () => setLoop(!loop), n: () => move(1), p: () => move(-1), f: () => film && api.frame('full'), F11: () => film && api.frame('full'), i: () => film && about() }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+      m: mute, l: () => setLoop(!loop), y: () => !film && lyrics(), e: () => $('lp-fx').click(), n: () => move(1), p: () => move(-1), f: () => film && api.frame('full'), F11: () => film && api.frame('full'), i: () => film && about() }[e.key.length === 1 ? e.key.toLowerCase() : e.key];
     if (!key || (e.key === ' ' && document.activeElement.matches('button:focus-visible'))) return;
     e.preventDefault();
     if (e.repeat && !/^Arrow/.test(e.key)) return;
@@ -377,5 +506,8 @@
   // A file dropped on it: opened here.
   addEventListener('dragover', (e) => e.preventDefault());
   addEventListener('drop', (e) => { e.preventDefault(); const files = [...e.dataTransfer.files].map((f) => api.pathOf(f)).filter(Boolean); if (files.length) api.act({ files }); });
+  paintRate();
+  // (effects left on last time: fetched at once, so they come in early)
+  try { const f = JSON.parse(localStorage.getItem('nabbit.lpFx') || 'null'); if (f && ((f.limit && f.limit.on) || Object.values(f.on || {}).some(Boolean))) getSound(); } catch { /* none */ }
   api.ready();
 })();

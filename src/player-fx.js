@@ -13,6 +13,9 @@
   const mediaEls = [$('lp-video'), $('lp-video-b')].filter(Boolean);
   let media = mediaEls[0];
   const btn = $('lp-fx');
+  // The small window (open.js): no plugins, and the panel stays open at the side: { vst: false, dock: true, onToggle(open) }.
+  const HOST = window.NabbitFxHost || {};
+  const hidden = (k) => k === 'vst' && HOST.vst === false;
   if (!M || !media || !btn) return;
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
@@ -567,6 +570,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       if (pop.parentNode !== host) host.append(pop);
       toggle(true);
     },
+    closePanel() { toggle(false); },
     /** The effects as they are (for a playlist to keep: its own). */
     snapshot: () => pick(fx),
     /** A playlist's effects on (onEdit(snapshot): changed meanwhile), or yours back (null). */
@@ -1488,7 +1492,8 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     if (failed) pop.append(el('p', 'lp-fx-note err', failed));
     if (mine) pop.append(el('p', 'lp-fx-note', `The playlist “${presetName || 'this playlist'}”’s own effects: what you change here is saved to it. Yours come back after its songs.`));
     const list = el('ol', 'lp-fx-chain');
-    fx.order.forEach((k, i) => {
+    const shown = fx.order.filter((k) => !hidden(k));
+    shown.forEach((k, i) => {
       const li = el('li', 'lp-fx-item' + (fx.on[k] ? ' on' : '') + (fx.open === k ? ' open' : ''));
       const top = el('div', 'lp-fx-top');
       const sw = el('button', 'lp-fx-sw', fx.on[k] ? 'On' : 'Off');
@@ -1508,9 +1513,9 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       const mv = (d) => {
         const b = el('button', 'lp-fx-mv', d < 0 ? '↑' : '↓');
         b.type = 'button';
-        b.disabled = d < 0 ? i === 0 : i === fx.order.length - 1;
+        b.disabled = d < 0 ? i === 0 : i === shown.length - 1;
         b.setAttribute('aria-label', `Move ${nameOf(k)} ${d < 0 ? 'up' : 'down'}`);
-        b.addEventListener('click', () => { const j = i + d; [fx.order[i], fx.order[j]] = [fx.order[j], fx.order[i]]; changed(); paint(); });
+        b.addEventListener('click', () => { const a = fx.order.indexOf(k), z = fx.order.indexOf(shown[i + d]); [fx.order[a], fx.order[z]] = [fx.order[z], fx.order[a]]; changed(); paint(); });
         return b;
       };
       top.append(sw, name);
@@ -1641,6 +1646,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   const paintIfOpen = () => { if (!pop.classList.contains('hidden')) paint(); };
   let panelAnchor = null;
   function place() {
+    if (HOST.dock) return;
     const r = (panelAnchor && panelAnchor.isConnected ? panelAnchor : btn).getBoundingClientRect();
     pop.style.right = `${Math.max(8, window.innerWidth - r.right - 60)}px`;
     pop.style.bottom = `${window.innerHeight - r.top + 10}px`;
@@ -1649,6 +1655,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     if (open) { paint(); place(); }
     pop.classList.toggle('hidden', !open);
     btn.setAttribute('aria-expanded', String(open));
+    if (HOST.onToggle) HOST.onToggle(open);
     if (!open) { panelAnchor = null; if (pop.parentNode !== document.body) document.body.append(pop); }
     if (!open && onPanelClose) { const f = onPanelClose; onPanelClose = null; f(); }
   }
@@ -1656,8 +1663,8 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   btn.setAttribute('aria-haspopup', 'dialog');
   btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
   // A dropdown's list (selects.js draws it on top of the page, outside this panel) counts as inside.
-  document.addEventListener('mousedown', (e) => { if (!pop.classList.contains('hidden') && !pop.contains(e.target) && !btn.contains(e.target) && !(panelAnchor && panelAnchor.contains(e.target)) && !(e.target.closest && e.target.closest('.dd-pop, .pk-pop'))) toggle(false); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.classList.contains('hidden')) toggle(false); });
+  document.addEventListener('mousedown', (e) => { if (!HOST.dock && !pop.classList.contains('hidden') && !pop.contains(e.target) && !btn.contains(e.target) && !(panelAnchor && panelAnchor.contains(e.target)) && !(e.target.closest && e.target.closest('.dd-pop, .pk-pop'))) toggle(false); });
+  document.addEventListener('keydown', (e) => { if (!HOST.dock && e.key === 'Escape' && !pop.classList.contains('hidden')) toggle(false); });
   window.addEventListener('resize', () => { if (!pop.classList.contains('hidden')) place(); });
   btn.classList.toggle('on', anyOn());
   btn.title = anyOn() ? `Effects: ${onNames().join(' → ')}` : 'Effects';

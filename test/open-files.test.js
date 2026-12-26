@@ -134,6 +134,7 @@ test('the small window opens, swaps files and closes', { skip: process.platform 
   const ended = new Promise((r) => first.on('exit', r));
   try {
     console.log(await until(/^shown audio 1 söng\.flac .*list 1/));
+    console.log(await until(/^sound through the effects/)); // (the meter, the oscilloscope, the effects)
     await wait(1200);
     go('--nabbit-file', b); console.log(await until(/^shown audio 2 two\.mp3 .*list 1/)); await wait(1200);
     go('--nabbit-file', v); console.log(await until(/^shown video small\.mp4 (?!.*maximized)/)); await wait(1200);
@@ -142,7 +143,7 @@ test('the small window opens, swaps files and closes', { skip: process.platform 
     go('--nabbit-file', v); console.log(await until(/^shown video small\.mp4 .*maximized/, n)); await wait(1200); // (stays maximized)
     n = lines().length;
     go('--nabbit-file', a); console.log(await until(/^shown audio 1 söng\.flac (?!.*maximized)/, n));
-    assert.deepStrictEqual(lines().filter((l) => !l.startsWith('shown ')), []);
+    assert.deepStrictEqual(lines().filter((l) => !/^(shown|sound through) /.test(l)), []);
   } finally {
     go('--nabbit-file-quit');
     const code = await Promise.race([ended, wait(8000).then(() => 'still open')]);
