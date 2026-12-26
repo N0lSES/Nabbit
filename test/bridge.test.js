@@ -78,7 +78,7 @@ test("the extension's api.js pairs, opens links and disconnects", async () => {
     runtime: { getBrowserInfo: async () => ({ name: 'Firefox' }), getManifest: () => ({ version: '0.7.1' }) },
   };
   const src = fs.readFileSync(path.join(__dirname, '..', 'extension', 'firefox', 'api.js'), 'utf8').replaceAll('47815', String(PORT));
-  const ctx = vm.createContext({ browser, fetch, crypto: globalThis.crypto, URL, console });
+  const ctx = vm.createContext({ browser, fetch, crypto: globalThis.crypto, URL, AbortSignal, console });
   vm.runInContext(`${src}\nthis.api = { nabbitStatus, nabbitPair, nabbitOpen, nabbitUnpair, nabbitOptions, nabbitDownload, pairingCode, sendable };`, ctx);
   const api = ctx.api;
 
