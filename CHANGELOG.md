@@ -2,6 +2,35 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.12.0
+
+Double-click a song or a video in Windows, and it opens in Nabbit.
+
+### 🎵 Opens your files
+- **A small window of its own** for a song or a video, without opening the whole app. Another file you open takes its place, and Nabbit keeps playing what it was
+- **Songs** show the cover, the waveform, lyrics and a level meter. Speed, stretch, pitch and effects are there too, and so is editing the details
+- **Videos** open at their own size, or fill the screen if they're bigger, with subtitles, sound tracks and full screen
+- **Open in Nabbit** hands the file over to the full app
+- It only plays the file: nothing is looked up online, and your queue and history are left alone
+
+### 🗂️ Make it the default
+- **Settings → Opening files:** choose what Nabbit opens, and whether that's in the small window or the full app
+- **Make Nabbit the default** takes every type nothing opens yet, then shows Windows' own page for the rest, with a list that ticks them off as you go
+
+### 🎨 Covers
+- Music without a cover gets a drawn one in Nabbit's style, instead of a blank square
+
+### 🧩 Browser extension
+- Firefox can ask for permission from the right-click menu
+- The menu closes and switches the way it should
+- It rests while Nabbit is closed
+- After Nabbit updates, press reload on the extension once, then refresh your open tabs
+
+### 🔧 Fixed
+- Videos in `.ts` files play with their sound
+- Short videos work as moving covers
+- Nabbit does less while it starts
+
 ## 0.11.1
 
 A desktop recorder to go with it.
