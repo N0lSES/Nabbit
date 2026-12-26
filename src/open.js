@@ -124,7 +124,7 @@
   function fail(text) {
     busy(null);
     body.classList.add('bad');
-    api.played('');
+    api.played('', text);
     if (cur.kind === 'video') busy(text); else { $('artist').textContent = ''; $('more').textContent = text; }
   }
   const toggle = () => { if (!cur || body.classList.contains('bad')) return; if (media.paused || media.ended) { if (media.ended) seek(0); start(); } else media.pause(); };
