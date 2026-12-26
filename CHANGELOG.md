@@ -24,7 +24,7 @@ Double-click a song or a video in Windows, and it opens in Nabbit.
 - Firefox can ask for permission from the right-click menu
 - The menu closes and switches the way it should
 - It rests while Nabbit is closed
-- After Nabbit updates, press reload on the extension once, then refresh your open tabs
+- The extension updates separately: Firefox gets it from Firefox Add-ons once it's been put there. For Chrome, get `nabbit-chrome.zip` below and load it again
 
 ### 🔧 Fixed
 - Videos in `.ts` files play with their sound
