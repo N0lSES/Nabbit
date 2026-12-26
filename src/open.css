@@ -68,7 +68,15 @@ button.solid:hover { background: var(--solid); opacity: .88; }
 #row > #play { width: 52px; height: 52px; }
 .i-pause { display: none; } body.playing .i-play { display: none; } body.playing .i-pause { display: inline; }
 .body { fill: currentColor; } .i-off { display: none; } body.muted .i-on { display: none; } body.muted .i-off { display: inline; }
-#vol { width: 130px; accent-color: var(--text); cursor: pointer; }
+/* The fader, as everywhere in Nabbit (styles.css, Sliders): a hairline track with tick marks, a square cap with a notch. */
+#vol { -webkit-appearance: none; appearance: none; width: 130px; height: 28px; margin: 0 4px; background: none; cursor: pointer; --b: 0%; }
+#vol::-webkit-slider-runnable-track { height: 6px; box-sizing: border-box; border: 1px solid var(--line2); background:
+  linear-gradient(to right, var(--text) var(--b), transparent var(--b)),
+  repeating-linear-gradient(to right, var(--line2) 0 1px, transparent 1px 10%), var(--bg); }
+#vol::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 9px; height: 18px; margin-top: -7px; border: 1px solid var(--panel);
+  background: linear-gradient(to right, var(--text) 0 2px, var(--panel) 2px 5px, var(--text) 5px); box-shadow: 0 0 0 1px var(--text); }
+#vol:hover::-webkit-slider-thumb { box-shadow: 0 0 0 1px var(--red); }
+#vol:active::-webkit-slider-thumb { box-shadow: 0 0 0 1px var(--red); background: linear-gradient(to right, var(--red) 0 2px, var(--panel) 2px 5px, var(--red) 5px); }
 body:not(.many) .many, body:not([data-kind="video"]) .film { display: none !important; }
 
 #facts { flex: none; margin: 16px 24px 0; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -110,7 +118,7 @@ body[data-kind="video"] #controls { height: var(--bar); padding: 4px 14px 0; bac
 body[data-kind="video"] #wave-box { height: 22px; }
 body[data-kind="video"] #line { display: block; position: absolute; left: 0; right: 0; top: 9px; height: 4px; background: var(--rest); }
 #line i { position: relative; display: block; height: 100%; width: 0; background: var(--red); }
-#line i::after { content: ''; position: absolute; right: -6px; top: -4px; width: 12px; height: 12px; background: var(--red); }
+#line i::after { content: ''; position: absolute; right: -5px; top: -6px; width: 9px; height: 16px; background: linear-gradient(to right, var(--red) 0 3px, var(--panel) 3px 6px, var(--red) 6px); box-shadow: 0 0 0 1px var(--panel); }
 body[data-kind="video"] #hint { top: -24px; }
 body[data-kind="video"] #row { padding-top: 0; }
 body[data-kind="video"] #row > #play { width: 46px; height: 46px; background: none; color: var(--text); margin: 0; }

@@ -253,6 +253,7 @@
     vol = Math.max(0, Math.min(1, v)); muted = m;
     media.volume = vol; media.muted = muted;
     $('vol').value = muted ? 0 : Math.round(vol * 100);
+    $('vol').style.setProperty('--b', `calc(4px + (100% - 8px) * ${muted ? 0 : vol})`); // (up to the cap)
     body.classList.toggle('muted', muted || !vol); $('mute').setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
     store.set('vol', vol); store.set('muted', muted ? '1' : '0');
   }
