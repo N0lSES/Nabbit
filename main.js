@@ -827,7 +827,15 @@ async function registerOpenFiles(claimed = []) {
   if (!isWin) return;
   await importReg(openFiles.buildReg({ launch: shellLaunch(), icon: shellIcon(), on: openFiles.prefs(readSettings()), claimed }));
 }
-app.whenReady().then(() => setTimeout(() => registerOpenFiles().catch((e) => errLog(`Opening files: ${e.message}`)), 3000));
+app.whenReady().then(() => setTimeout(async () => {
+  if (!isWin) return;
+  try {
+    await registerOpenFiles();
+    // (what's registered is new: File Explorer is told, or it keeps the old icons)
+    const now = require('crypto').createHash('sha1').update(openFiles.buildReg({ launch: shellLaunch(), icon: shellIcon(), on: openFiles.prefs(readSettings()) })).digest('hex');
+    if (readSettings().openFilesTold !== now) { await openOwners(true); writeSettings({ openFilesTold: now }); }
+  } catch (e) { errLog(`Opening files: ${e.message}`); }
+}, 3000));
 // What opens each type now (open-files.js ownersFrom); {} when Windows can't be asked.
 const openOwners = (tell = false) => (!isWin ? Promise.resolve({}) : new Promise((resolve) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', openFiles.ASK],
   { windowsHide: true, timeout: 30000, maxBuffer: 4 << 20, env: { ...process.env, NABBIT_EXTS: Object.values(openFiles.TYPES).flat().join(','), NABBIT_TELL: tell ? '1' : '' } }, (err, out) => {

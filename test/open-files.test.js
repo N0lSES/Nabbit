@@ -38,6 +38,8 @@ test('the registry: what Nabbit opens', () => {
   const t = F.buildReg({ launch: ['C:\\Program Files\\Nabbit\\Nabbit.exe'], icon: 'C:\\Program Files\\Nabbit\\Nabbit.exe,0', on: { ...all, playlist: false } });
   assert.ok(t.startsWith('Windows Registry Editor Version 5.00\r\n'));
   assert.ok(t.includes('@="\\"C:\\\\Program Files\\\\Nabbit\\\\Nabbit.exe\\" \\"--nabbit-file\\"') || t.includes('@="\\"C:\\\\Program Files\\\\Nabbit\\\\Nabbit.exe\\" --nabbit-file \\"%1\\""'));
+  assert.ok(t.includes('"TypeOverlay"="C:\\\\Program Files\\\\Nabbit\\\\Nabbit.exe,0"'));
+  assert.ok(F.buildReg({ launch: ['e.exe'], icon: 'F:\\i.ico', on: all }).includes('"TypeOverlay"="F:\\\\i.ico,0"'));
   assert.ok(t.includes('".flac"="Nabbit.Audio"') && t.includes('".mkv"="Nabbit.Video"') && !t.includes('".m3u"='));
   assert.ok(t.includes('"Nabbit.Playlist"=-') && t.includes('[-HKEY_CURRENT_USER\\Software\\Classes\\Nabbit.Playlist]'));
   assert.ok(F.buildReg({ launch: ['x'], icon: 'x', on: { audio: false, video: false, playlist: false } }).includes('"Nabbit"=-'));
