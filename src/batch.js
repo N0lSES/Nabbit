@@ -189,13 +189,8 @@
     const list = isVideo() && !!many && many.items.length > 0;
     $('vf').classList.toggle('hidden', !one && !list);
     $('vf-go').classList.toggle('hidden', !one && !list);
-    $('vf-card-acts').classList.toggle('hidden', !one);
+    $('vf-card-acts').classList.toggle('hidden', !(one && window.VideoDl && window.VideoDl.inPlaylist($('dl-url').value.trim())));
     $('vf-many').classList.toggle('hidden', !list);
-    if (one) {
-      $('vf-page').classList.toggle('hidden', !info().webpageUrl);
-      $('vf-pic').classList.toggle('hidden', $('dl-thumb-btn').classList.contains('hidden') || !info().thumbnail);
-      $('vf-whole').classList.toggle('hidden', !(window.VideoDl && window.VideoDl.inPlaylist($('dl-url').value.trim())));
-    }
     $('download').classList.toggle('exact', exact && one);
     $('vf-exact').setAttribute('aria-expanded', String(exact));
     $('vf-exact').textContent = exact ? 'Hide the exact choices' : 'Choose exactly…';
@@ -243,8 +238,6 @@
   }
   const paintDir = () => { $('vf-dir').textContent = $('dl-out').value; $('vf-dir').title = $('dl-out').value; };
   $('dl-url').addEventListener('input', paint);
-  $('vf-page').addEventListener('click', () => { if (info() && info().webpageUrl) window.api.openExternal(info().webpageUrl); });
-  $('vf-pic').addEventListener('click', (e) => { e.stopPropagation(); $('dl-thumb-btn').click(); });
   $('vf-whole').addEventListener('click', () => {
     const url = $('dl-url').value.trim();
     $('dl-card').classList.add('hidden');
