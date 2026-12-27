@@ -1961,7 +1961,10 @@ const tools = {
     const tmpTag = `.nabbit-part-${job.id}-${Date.now()}`;
     // Music Downloader: name files "Artist - Title" and write title / artist / album tags into the file.
     const baseName = o.music ? '%(artist,creator,uploader)s - %(track,title)s' : '%(title)s';
-    const outName = (post ? `${baseName}${tmpTag}` : baseName) + '.%(ext)s';
+    // Only a part of it (the Video Downloader): cut where you said, in a file named after the part.
+    const cut = videoOpts.section(o.section);
+    const partName = cut ? cut.name : '';
+    const outName = (post ? `${baseName}${partName}${tmpTag}` : baseName + partName) + '.%(ext)s';
     const args = ['--newline', '--no-playlist', '--ffmpeg-location', dlFfmpeg(), '-P', o.outDir, '-o', outName];
     if (o.music) args.push('--embed-metadata', ...music.musicTagArgs(), ...extras.args);
     if (videoId && audioId) args.push('-f', `${videoId}+${audioId}`, '--merge-output-format', container || 'mkv');
@@ -1974,7 +1977,9 @@ const tools = {
     else if (o.music) args.push('-f', 'ba/b', '-x', '--audio-format', 'mp3'); // no separate audio: extract it as MP3
     else args.push('-f', 'bv*+ba/b'); // site offered no format list: best available
     // Video downloads: Settings → Video Downloader (SponsorBlock, chapters, pauses between downloads).
-    if (!o.music) args.push(...videoOpts.args(readSettings().videoDl, { batch: o.batch === true }));
+    // (Ticked for this one: o.vopts. A part: no chapters, subtitles or cuts, which are timed to the whole video.)
+    if (!o.music) args.push(...videoOpts.args(videoOpts.override(readSettings().videoDl, cut ? { subs: false, chapters: false, sb: false } : o.vopts), { batch: o.batch === true }));
+    if (cut) args.push(...cut.args);
     // A YouTube video: its details (channel, date, description) written into the file and noted for the
     // Video section (youtube-home.js: channels, the player's details and SponsorBlock).
     const ytMeta = !o.music && ytHome && ytHome.isYt(o.url) ? path.join(os.tmpdir(), `nabbit-ytmeta-${job.id}-${Date.now()}.jsonl`) : null;
@@ -1995,6 +2000,9 @@ const tools = {
         return null;
       }
       if (/^\[Merger\]/.test(line)) { job.status('Merging'); return 100; }
+      // (A part is fetched and cut by ffmpeg, which says how far along it is instead.)
+      const at = cut && cut.length ? ffmpegTime(line) : null;
+      if (at != null) { job.status('Downloading that part'); return Math.min(100, (at / cut.length) * 100); }
       const pct = ytPercent(line);
       if (pct == null) return null;
       const i = Math.max(0, part);
@@ -2253,7 +2261,7 @@ const tools = {
     const mode = o.mode === 'music' ? 'music' : 'video';
     const opts = quick.normalize(mode, o.options);
     const outDir = typeof o.outDir === 'string' && fs.existsSync(o.outDir) ? o.outDir : downloadDir();
-    if (mode === 'video') return tools.download(job, { url: o.url, outDir, ...quick.videoArgs(opts), batch: o.batch === true });
+    if (mode === 'video') return tools.download(job, { url: o.url, outDir, ...quick.videoArgs(opts), batch: o.batch === true, vopts: o.vopts, section: o.section });
     // Music: an album / playlist downloads as one, numbered and in its own folder (or zip).
     job.status('Looking up');
     const single = /[?&]v=|youtu\.be\//i.test(o.url) && !/\/playlist\?/i.test(o.url);
@@ -2279,7 +2287,7 @@ const tools = {
       return tools['slsk-auto'](job, { mode: 'songs', kind: opts.format.slice(5), target: { artist, title, album: json.album || '', length: Number(json.duration) || null },
         meta: { album: json.album || '', artist, year: json.release_year || '', cover: json.thumbnail || '' }, fallback: { tool: 'download', opts: { ...quick.trackJob(o.url, opts), outDir } } });
     }
-    return tools.download(job, { ...quick.trackJob(o.url, opts), outDir });
+    return tools.download(job, { ...quick.trackJob(o.url, opts), outDir, section: o.section });
   },
 
   // Thumbnail image (from the Downloader card's thumbnail menu)
@@ -6040,10 +6048,10 @@ ipcMain.on('recent-drag', async (e, p) => {
   e.sender.startDrag({ file: p, icon });
 });
 // Batch: what a link holds: a playlist's videos, or the one video (title, length, thumbnail).
-ipcMain.handle('batch-resolve', async (_e, url) => {
+ipcMain.handle('batch-resolve', async (_e, url, whole = false) => {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error('Not a link.');
   // A video in a playlist: just the video, or the whole playlist (Settings → Video Downloader).
-  const one = videoOpts.videoInPlaylist(url) && videoOpts.normalize(readSettings().videoDl).preferVideo;
+  const one = whole !== true && videoOpts.videoInPlaylist(url) && videoOpts.normalize(readSettings().videoDl).preferVideo;
   const json = await ytDlpJson(url, one ? ['--no-playlist'] : ['--flat-playlist', '--yes-playlist'], 90000, { shared: false });
   const pick = (j, fallback) => ({
     url: j.webpage_url || j.url || fallback,

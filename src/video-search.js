@@ -28,6 +28,8 @@
     const box = $('dl-results');
     box.innerHTML = '';
     for (const r of results) {
+      const cell = document.createElement('div');
+      cell.className = 'vs-cell';
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'vs-item';
@@ -44,12 +46,27 @@
       const sub = Object.assign(document.createElement('span'), { className: 'vs-sub', textContent: [r.channel, views(r.views)].filter(Boolean).join(' · ') });
       b.append(pic, t, sub);
       b.onclick = () => open(r);
-      box.append(b);
+      cell.append(b);
+      // One click: as the choice used last (batch.js). Choose…: like a click on it.
+      if (window.VideoFlow && !r.live) {
+        const row = document.createElement('div');
+        row.className = 'vs-acts';
+        const get = Object.assign(document.createElement('button'), { type: 'button', className: 'vs-get', textContent: `Get ${window.VideoFlow.pickName()}` });
+        get.setAttribute('aria-label', `Get ${r.title}, ${window.VideoFlow.pickName()}`);
+        get.onclick = () => window.VideoFlow.quick(r);
+        const more = Object.assign(document.createElement('button'), { type: 'button', className: 'vs-choose', textContent: 'Choose…' });
+        more.setAttribute('aria-label', `Choose how to get ${r.title}`);
+        more.onclick = () => open(r);
+        row.append(get, more);
+        cell.append(row);
+      }
+      box.append(cell);
     }
   }
 
   async function search(q, more = false) {
     query = words(q);
+    if (window.VideoFlow) window.VideoFlow.close();
     const my = ++seq;
     if (!more) { asked = 20; results = []; fromResults = false; }
     else asked = Math.min(60, asked + 20);
@@ -98,6 +115,7 @@
     $('dl-search').disabled = false;
     $('dl-url').value = query;
     fromResults = false;
+    render(); // ("Get …" names the choice used last)
     showResults(true);
   };
   // Clearing the box: the results go too.

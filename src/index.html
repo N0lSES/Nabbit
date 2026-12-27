@@ -89,11 +89,11 @@
     <section class="panel active" id="download">
             <div class="hud-tag" aria-hidden="true"><span>■ <b class="v-code">01</b><b class="m-code">02</b>* ——— Downloader</span><span class="sys">SYS.READY <i class="dia">◆</i><i class="dia">◆</i><i class="dia">◆</i></span></div>
       <div class="hud-title"><h1 id="dl-heading">Video Downloader</h1><span class="caret" aria-hidden="true"></span><span class="ticks wipe" aria-hidden="true"></span></div>
-      <p class="hint" id="dl-hint">Paste a link to a video, or search YouTube.</p>
+      <p class="hint" id="dl-hint"></p>
 
       <form id="dl-form" class="searchbar" autocomplete="off">
         <img class="sb-ico hud-ink" src="assets/hud/crosshair.svg" alt="" />
-        <input id="dl-url" type="text" value="" placeholder="Paste a link, or search YouTube" spellcheck="false" />
+        <input id="dl-url" type="text" value="" placeholder="Paste a link or a whole list, or type to search YouTube" spellcheck="false" />
         <button type="button" class="icon-btn" id="dl-clear" title="Clear" aria-label="Clear"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
         <button type="submit" class="search-btn" id="dl-search">Search</button>
       </form>
@@ -101,38 +101,9 @@
       <!-- A link copied in another app (Settings → Video Downloader → Links you copy) -->
       <div class="dl-clip video-only hidden" id="dl-clip" role="status">
         <span class="dl-clip-lab">Copied link</span><span class="dl-clip-url" id="dl-clip-url"></span>
-        <button type="button" class="ghost" id="dl-clip-go">Look it up</button>
+        <button type="button" class="ghost" id="dl-clip-go">Use it</button>
         <button type="button" class="icon-btn" id="dl-clip-x" title="Not this one" aria-label="Dismiss"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
       </div>
-      <!-- Video Downloader: one link, or a batch of links (and playlists) downloaded as a queue -->
-      <div class="dl-modes video-only" role="radiogroup" aria-label="Links">
-        <button type="button" class="dl-mode on" data-bmode="one" role="radio" aria-checked="true">One link</button>
-        <button type="button" class="dl-mode" data-bmode="batch" role="radio" aria-checked="false">Batch<span id="bq-mode-n"></span></button>
-      </div>
-      <div class="bq-in video-only hidden" id="bq-in">
-        <label for="bq-links" class="sr-only">Links, one per line</label>
-        <textarea id="bq-links" rows="4" spellcheck="false" placeholder="Paste links, one per line (a playlist adds every video)"></textarea>
-        <div class="bq-in-foot">
-          <span class="bq-lab">Each as</span>
-          <select id="bq-quality" aria-label="Quality"></select>
-          <select id="bq-container" aria-label="Format"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WEBM</option><option value="mp3">Audio · MP3</option><option value="m4a">Audio · M4A</option></select>
-          <span class="bq-note hint small" id="bq-note"></span>
-          <button type="button" class="ghost" id="bq-clear-in">Clear</button>
-          <button type="button" class="primary" id="bq-add">Add to queue</button>
-        </div>
-      </div>
-      <div class="bq video-only hidden" id="bq">
-        <div class="bq-head">
-          <span>■ Queue</span><b id="bq-count">00</b><span class="bq-dim" id="bq-par" title="Downloads running at the same time">2 at a time</span>
-          <span class="bq-sp"></span>
-          <span class="bq-dim" id="bq-left"></span>
-          <button type="button" class="vz-btn" id="bq-pause">Pause</button>
-          <button type="button" class="vz-btn" id="bq-clear-done" title="Remove finished and failed rows">Clear done</button>
-        </div>
-        <ol class="bq-list" id="bq-list"></ol>
-        <div class="bq-foot hint small">Drag rows to reorder · ✕ removes a row (a running one is cancelled)</div>
-      </div>
-
       <!-- Music Downloader: what to search for when the box holds words instead of a link -->
       <div id="mu-types" class="mu-types music-only" role="radiogroup" aria-label="Search for">
         <button type="button" class="chip active" data-type="songs" role="radio" aria-checked="true">Songs</button>
@@ -226,6 +197,33 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
       </div>
 
 
+      <!-- Video Downloader (batch.js): several links or a playlist, what to save, extras, Download -->
+      <section id="vf" class="vf video-only hidden" aria-label="Download">
+        <div id="vf-card-acts" class="vf-acts hidden">
+          <button type="button" class="ghost" id="vf-page">Open the page</button>
+          <button type="button" class="ghost" id="vf-pic">Save picture</button>
+          <button type="button" class="ghost hidden" id="vf-whole">Get the whole playlist</button>
+        </div>
+        <div id="vf-many" class="vf-many hidden">
+          <div class="vf-many-head"><b id="vf-many-title"></b><button type="button" class="ghost" id="vf-all">Pick none</button></div>
+          <ol id="vf-list" class="vf-list"></ol>
+        </div>
+        <div id="vf-picks" class="vf-picks" role="group" aria-label="Save as"></div>
+        <div class="vf-extras">
+          <label class="check" id="vf-x-subs-l"><input type="checkbox" id="vf-x-subs" /> Subtitles</label>
+          <label class="check" id="vf-x-chapters-l"><input type="checkbox" id="vf-x-chapters" /> Chapters</label>
+          <label class="check" id="vf-x-sb-l"><input type="checkbox" id="vf-x-sb" /> <span id="vf-x-sb-t">Cut out sponsors</span></label>
+          <label class="check" id="vf-x-part-l"><input type="checkbox" id="vf-x-part" /> Only a part</label>
+          <span class="vf-sp"></span>
+          <button type="button" class="link-btn" id="vf-exact" aria-expanded="false" aria-controls="dl-options">Choose exactly…</button>
+        </div>
+        <div id="vf-part" class="vf-part hidden">
+          <label for="vf-from">From</label><input type="text" id="vf-from" value="0:00" spellcheck="false" inputmode="numeric" aria-describedby="vf-part-err" />
+          <label for="vf-to">to</label><input type="text" id="vf-to" spellcheck="false" inputmode="numeric" aria-describedby="vf-part-err" />
+          <span id="vf-part-err" aria-live="polite"></span>
+        </div>
+      </section>
+
       <!-- Download options: each dropdown only offers what the site actually has for the choices to its left -->
       <div id="dl-options" class="dl-options hidden">
         <div class="opt-row" id="dl-vrow">
@@ -250,6 +248,11 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
           <select id="dl-abr" title="Audio bitrate"></select>
           <span class="opt-size" id="dl-asize" title="Estimated file size"></span>
         </div>
+      </div>
+      <div id="vf-go" class="vf-go video-only hidden">
+        <button type="button" class="primary" id="vf-dl">Download</button>
+        <span class="vf-to">to <span id="vf-dir"></span></span>
+        <button type="button" class="ghost" id="vf-folder">Change folder…</button>
       </div>
     </section>
 
@@ -1551,6 +1554,15 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
         <button class="primary" id="dl-go">Download</button>
       </div>
     </div>
+    <!-- Video Downloader (batch.js): what it's downloading, docked at the bottom -->
+    <section id="bq" class="bq hidden" aria-label="Downloads">
+      <div class="bq-head">
+        <b>Downloads</b><span class="bq-dim" id="bq-left"></span><span class="bq-sp"></span>
+        <button type="button" class="link-btn" id="bq-pause">Pause</button>
+        <button type="button" class="link-btn" id="bq-clear-done" title="Remove finished and failed ones from this list (the files stay)">Clear finished</button>
+      </div>
+      <ol class="bq-list" id="bq-list"></ol>
+    </section>
     <!-- Video mode (video-player.js): the player -->
     <div class="vp home" id="vp" aria-label="Video player">
       <!-- Home: what you're watching, your shows and videos, with pictures; a show's own page (src/video-player.js) -->

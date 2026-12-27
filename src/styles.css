@@ -1590,11 +1590,10 @@ body.recent-over .recent { position: fixed; right: 0; top: 32px; bottom: 0; z-in
 
 /* ---------- Video Downloader · batch / queue ---------- */
 #download.music .video-only { display: none !important; }
-.dl-modes { display: inline-flex; margin: 10px 0 12px; }
-.dl-mode, .cv-mode { height: 28px; padding: 0 14px; border: 1px solid var(--line); background: none; color: var(--muted); font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; cursor: pointer; }
-.dl-mode + .dl-mode, .cv-mode + .cv-mode { margin-left: -1px; }
-.dl-mode:hover, .cv-mode:hover { color: var(--text); }
-.dl-mode.on, .cv-mode.on { background: var(--text); color: var(--bg); border-color: var(--text); position: relative; }
+.cv-mode { height: 28px; padding: 0 14px; border: 1px solid var(--line); background: none; color: var(--muted); font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; cursor: pointer; }
+.cv-mode + .cv-mode { margin-left: -1px; }
+.cv-mode:hover { color: var(--text); }
+.cv-mode.on { background: var(--text); color: var(--bg); border-color: var(--text); position: relative; }
 .bq-in { border: 1px solid var(--text); background: var(--panel); margin-bottom: 14px; }
 .bq-in textarea { display: block; width: 100%; box-sizing: border-box; min-height: 92px; resize: vertical; margin: 0; padding: 10px 12px; border: 0; background: none; color: var(--text);
   font: 12px/1.8 var(--mono); outline: none; user-select: text; -webkit-user-select: text; }
@@ -1603,34 +1602,80 @@ body.recent-over .recent { position: fixed; right: 0; top: 32px; bottom: 0; z-in
 .bq-lab { font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .bq-note { flex: 1; margin: 0; text-align: right; }
 .bq-in-foot button { margin: 0; height: 34px; }
-.bq { border: 1px solid var(--text); background: var(--panel); margin-bottom: 16px; }
-.bq-head { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-bottom: 1px solid var(--text); font-size: 9.5px; letter-spacing: .16em; text-transform: uppercase; }
-.bq-head b { font: 11px var(--pixel); letter-spacing: 0; }
-.bq-dim { color: var(--muted); }
-.bq-sp { flex: 1; }
 .vz-btn.on { background: var(--red); color: var(--on-red); border-color: var(--red); }
-.bq-list { list-style: none; margin: 0; padding: 0; max-height: 46vh; overflow-y: auto; }
-.bq-list li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px dashed var(--line); }
-.bq-list li[draggable="true"] { cursor: grab; }
-.bq-list li.dragging { opacity: .4; }
-.bq-list li.drop { box-shadow: inset 0 2px 0 var(--red); }
-.bq-n { font: 11px var(--pixel); color: var(--muted); width: 18px; flex: none; }
-.bq-thumb { flex: none; width: 64px; height: 36px; border: 1px solid var(--line); background: repeating-linear-gradient(135deg, var(--panel-2) 0 6px, var(--hover) 6px 12px); background-size: cover; background-position: center; }
-.bq-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.bq-tx b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bq-tx small { font-size: 10px; color: var(--muted); }
-.bq-bar { display: block; height: 4px; border: 1px solid var(--line); position: relative; }
-.bq-bar b { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--red); transition: width .2s linear; }
-.bq-row.queued .bq-bar b, .bq-row.looking .bq-bar b { background: var(--muted); }
-.bq-row.done .bq-bar b { background: var(--text); }
-.bq-row.err .bq-bar b { background: var(--err); }
-.bq-state { width: 130px; flex: none; text-align: right; font-size: 9.5px; letter-spacing: .1em; color: var(--text); }
-.bq-row.queued .bq-state, .bq-row.looking .bq-state { color: var(--muted); }
-.bq-row.err .bq-state { color: var(--err); cursor: help; }
-.bq-foot { margin: 0; padding: 6px 10px; }
+/* What to save: one link (its card above) or a list */
+.vf { margin-top: 12px; font: 13px/1.5 var(--mono); }
+.vf .vf-sp, .bq-sp { flex: 1; }
+.vf-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.vf-acts .ghost, .vf-many-head .ghost { margin: 0; padding: 6px 12px; font-size: 12px; }
+.vf-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.vf-pick { min-width: 0; min-height: 78px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; border: 1px solid var(--line); background: var(--panel);
+  color: var(--text); font: 12px/1.4 var(--mono); text-align: left; cursor: pointer; }
+.vf-pick:hover, .vf-pick:focus-visible { border-color: var(--text); }
+.vf-pick b { font-size: 15px; }
+.vf-pick span { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+.vf-pick[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.vf-extras:not(:has(> :not(.hidden):not(.vf-sp))) { display: none; }
+.vf-extras { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; min-height: 40px; margin-top: 8px; }
+.vf-extras label.check { flex: none; margin: 0; padding: 8px 0; color: var(--text); font: 13px var(--mono); letter-spacing: 0; text-transform: none; cursor: pointer; }
+.vf-extras .link-btn { padding: 8px 0; font-size: 13px; text-decoration: underline; text-underline-offset: 4px; }
+.vf-part { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 4px; }
+.vf-part label { flex: none; margin: 0; color: var(--text); font: 13px var(--mono); letter-spacing: 0; text-transform: none; }
+.vf-part input[type=text] { width: 92px; margin: 0; padding: 7px 9px; font: 13px var(--mono); }
+.vf-part input.bad { border-color: var(--err); }
+#vf-part-err { color: var(--muted); font-size: 12px; }
+#vf-part-err.bad { color: var(--err); }
+#download:not(.music):not(.exact) #dl-options { display: none; }
+.vf-go { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 10px 0 0; padding: 10px 12px; font: 13px var(--mono);
+  position: sticky; bottom: -28px; z-index: 6; background: var(--panel); border: 1px solid var(--line); } /* (always in reach, under a long list too) */
+.vf-go .primary { margin: 0; }
+.vf-go .ghost { margin: 0; font-size: 12px; }
+.vf-to { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+/* A list to pick from */
+.vf-many { margin-bottom: 14px; }
+.vf-many-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.vf-many-head b { flex: 1; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vf-list { list-style: none; margin: 0; padding: 0; max-height: max(164px, 34vh); overflow-y: auto; border-top: 1px solid var(--line); }
+.vf-list li { border-bottom: 1px solid var(--line); }
+.vf-list label { display: flex; align-items: center; gap: 12px; min-height: 40px; margin: 0; padding: 0 4px; color: var(--text); font: 13px var(--mono); letter-spacing: 0; text-transform: none; cursor: pointer; }
+.vf-list label:hover { background: var(--hover); }
+.vf-list li.off label { color: var(--muted); }
+.vf-list .vf-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vf-list .vf-d { flex: none; width: 62px; text-align: right; }
+.vf-list .vf-s { flex: none; width: 88px; text-align: right; }
+/* The downloads, docked at the bottom */
+.bq { flex: none; border-top: 1px solid var(--text); background: var(--panel); padding: 0 20px 6px; font: 13px/1.4 var(--mono); }
+.bq-head { display: flex; align-items: center; gap: 14px; min-height: 42px; }
+.bq-head .link-btn { padding: 8px 0; font-size: 12px; }
+.bq-head .link-btn:hover { text-decoration: underline; text-underline-offset: 4px; }
+.bq-dim { color: var(--muted); font-size: 12px; }
+.bq-list { list-style: none; margin: 0; padding: 0; max-height: min(168px, 26vh); overflow-y: auto; }
+.bq-row { display: flex; align-items: center; gap: 14px; min-height: 42px; border-top: 1px solid var(--line); }
+.bq-row[draggable="true"] { cursor: grab; }
+.bq-row.dragging { opacity: .4; }
+.bq-row.drop { box-shadow: inset 0 2px 0 var(--red); }
+.bq-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bq-as { flex: none; width: 90px; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bq-bar { flex: 0 1 150px; min-width: 50px; height: 6px; background: var(--line); }
+.bq-bar b { display: block; height: 100%; width: 0; background: var(--red); transition: width .2s linear; }
+.bq-state { flex: none; width: 170px; text-align: right; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bq-row.queued .bq-state { color: var(--muted); }
+.bq-row.err .bq-state { flex: 1 1 170px; color: var(--err); }
+.bq-row:not(.running) .bq-bar { display: none; }
+.bq-row.done .bq-state { display: none; }
+.bq-acts { flex: none; display: flex; justify-content: flex-end; gap: 8px; }
+.bq-row.done .bq-acts { width: 334px; } /* (as wide as the bar and its words: the columns line up) */
+.bq-acts:empty { display: none; }
+.bq-acts .ghost { margin: 0; padding: 5px 10px; font-size: 12px; }
+@media (max-width: 1000px) { .bq-as { display: none; } .bq-state { width: 130px; } }
+.vs-cell { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.vs-cell .vs-item { flex: 1; justify-content: flex-start; }
+.vs-acts { display: flex; gap: 6px; }
+.vs-get, .vs-choose { height: 34px; padding: 0 10px; border: 1px solid var(--line); background: none; color: var(--text); font: 12px var(--mono); cursor: pointer; white-space: nowrap; }
+.vs-get { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 700; }
+.vs-choose:hover, .vs-choose:focus-visible { border-color: var(--text); }
 .recent .job details:not(.job-trk), .recent .job .cancel { display: none; }
 .recent .job { margin-bottom: 6px; }
-body.dl-batching #dl-go, body.dl-batching #dl-play { display: none !important; }
 
 /* ---------- Toolbox / Player switch ---------- */
 .mode-switch { display: flex; gap: 18px; margin: 8px 4px 6px; border-bottom: 1px solid var(--line); }
@@ -1640,13 +1685,13 @@ body.dl-batching #dl-go, body.dl-batching #dl-play { display: none !important; }
 .mode-switch button.on { color: var(--text); border-bottom-color: var(--red); }
 .lib-side, .lp { display: none; }
 body.mode-player .sidebar nav, body.mode-player .sidebar .side-label, body.mode-player .sidebar .side-deco, body.mode-player #recent-toggle,
-body.mode-player main > .content, body.mode-player #player, body.mode-player .recent, body.mode-player #dl-bar { display: none !important; }
+body.mode-player main > .content, body.mode-player #player, body.mode-player .recent, body.mode-player #dl-bar, body.mode-player #bq { display: none !important; }
 body.mode-player .lib-side { display: flex; }
 body.mode-player .lp { display: flex; }
 /* Video mode (video-player.js): its sidebar list and the player, in place of the tools; no music bar. */
 .vp-side, .vp { display: none; }
 body.mode-video .sidebar nav, body.mode-video .sidebar .side-label, body.mode-video .sidebar .side-deco, body.mode-video #recent-toggle,
-body.mode-video main > .content, body.mode-video #player, body.mode-video .recent, body.mode-video #dl-bar, body.mode-video .lp-bar, body.mode-video .lp-status { display: none !important; }
+body.mode-video main > .content, body.mode-video #player, body.mode-video .recent, body.mode-video #dl-bar, body.mode-video #bq, body.mode-video .lp-bar, body.mode-video .lp-status { display: none !important; }
 body.mode-video.lp-on { padding-bottom: 0; }
 body.mode-video .vp-side { display: flex; flex: 1 1 0 !important; flex-shrink: 1 !important; } /* (shrinks to the sidebar's room and scrolls: the sidebar's children otherwise don't shrink) */
 body.mode-video .vp { display: flex; }
@@ -2577,7 +2622,7 @@ button.rc-grip.file-play.now-playing { background: var(--red); color: var(--on-r
 .ao-fine { font: 10.5px var(--mono); color: var(--muted); }
 #st-ext-promo .addon-promo { margin-top: 12px; }
 /* Only while the Downloader has nothing else to show */
-#download:has(#dl-card:not(.hidden)) #addon-promo-dl, #download:has(#bq:not(.hidden)) #addon-promo-dl, #download:has(#bq-in:not(.hidden)) #addon-promo-dl,
+#download:has(#dl-card:not(.hidden)) #addon-promo-dl, #download:has(#vf:not(.hidden)) #addon-promo-dl, #download:has(#dl-results:not(.hidden)) #addon-promo-dl,
 #download:has(#mu-results:not(.hidden)) #addon-promo-dl, #download:has(#mu-album:not(.hidden)) #addon-promo-dl, #download:has(#mu-artist-page:not(.hidden)) #addon-promo-dl { display: none; }
 /* An artist's page in Player mode's YouTube Music / SoundCloud tab (home-ui.js) */
 .hm-artist { padding-bottom: 20px; }
@@ -3895,7 +3940,6 @@ body.pop-win { padding-top: 0; display: block; height: 100vh; overflow: hidden; 
 .vs-title { font-size: 12.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .vs-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vs-more { display: block; margin: 0 auto 16px; }
-body.dl-batching #dl-results, body.dl-batching #dl-more, body.dl-batching #dl-back { display: none; }
 
 /* Settings → Downloads → Tidy up the music folder (music-tidy.js) */
 .mt { width: min(760px, 100%); }

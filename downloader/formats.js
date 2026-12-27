@@ -62,6 +62,7 @@
           id: String(f.format_id),
           ext: String(f.ext || '').toLowerCase(),
           codec,
+          ...(num(f.language_preference) ? { main: true } : {}), // the video's own language, when there are dubs
           key: (original ? [String(f.ext || '').toUpperCase() || codec, 'Original file', lang]
             : [String(f.ext || '').toUpperCase(), codec, lang]).filter(Boolean).join(' · '),
           original,
@@ -84,7 +85,7 @@
     return [...best.entries()].sort((a, b) => rank(b[1]) - rank(a[1])).map(([key]) => key);
   }
   const videoRank = (f) => (f.height || 0) * 1e6 + (f.fps || 0) * 1e3 + (f.kbps || 0) / 1e3;
-  const audioRank = (f) => (f.original ? 1e9 : 0) + (f.kbps || 0) * 1e3 + (f.asr || 0) / 1e3;
+  const audioRank = (f) => (f.original ? 1e9 : 0) + (f.main ? 1e8 : 0) + (f.kbps || 0) * 1e3 + (f.asr || 0) / 1e3;
 
   // ---------- Remux / convert targets (the Converter's output formats) ----------
   // fits(stream): can this source stream be copied into the container as-is (remux, no quality loss)?
@@ -307,6 +308,23 @@
         if (transform && transform.sampleRate) plan.post.sampleRate = transform.sampleRate;
       }
       return plan;
+    },
+    // The Video Downloader's one-click choices: the streams for "at most this tall" (0: as good as it gets).
+    // The most frames, then the format that plays in the most places; sound that fits it, in the video's
+    // own language. Null when the site gave no list.
+    simplePick(p, max = 0) {
+      if (!p || !p.video.length) return null;
+      const hs = unique(p.video.map((f) => f.height || 0)).sort((a, b) => a - b);
+      const under = hs.filter((h) => !max || h <= max);
+      const h = under.length ? under[under.length - 1] : hs[0];
+      const RANK = { 'H.264': 5, AV1: 4, VP9: 3, 'H.265': 2 };
+      const rank = (f) => (/HDR|DV|HLG/.test(f.key) ? 0 : 1e9) + (f.fps || 0) * 1e6 + (RANK[f.codec] || 1) * 1e5 + (f.hasAudio ? 0 : 5e4) + Math.min(49999, f.kbps || 0);
+      const v = p.video.filter((f) => (f.height || 0) === h).sort((a, b) => rank(b) - rank(a))[0];
+      const fits = MERGE_AUDIO[v.ext] || (() => true);
+      const arank = (a) => (a.main ? 1e6 : 0) + (/drc/i.test(a.id) ? 0 : 5e5) + (fits(a) ? 1e5 : 0) + (a.kbps || 0);
+      const a = v.hasAudio ? null : p.audio.slice().sort((x, y) => arank(y) - arank(x))[0] || null;
+      const size = v.size && (!a || a.size) ? { bytes: v.size.bytes + (a ? a.size.bytes : 0), estimated: v.size.estimated || !!(a && a.size.estimated) } : null;
+      return { v, a, height: h || null, merge: a ? (/^(H\.26[45]|AV1|VP9)$/.test(v.codec) && /AAC|MP3|Opus/.test(a.codec) ? 'mp4' : 'mkv') : null, size };
     },
     sizeOf,
     bestSource,

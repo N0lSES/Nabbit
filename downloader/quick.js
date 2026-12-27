@@ -77,7 +77,8 @@ function normalize(mode, o = {}) {
 // Video: yt-dlp format sorting picks the best streams up to the chosen height, preferring ones that
 // fit the container (H.264 + AAC for MP4, VP9 / AV1 + Opus for WEBM).
 function videoArgs({ quality, container }) {
-  const sort = [quality === 'best' ? null : `res:${quality}`,
+  // (Best: the tallest first. By codec alone, MP4 stopped at the 1080p that YouTube has in H.264.)
+  const sort = [quality === 'best' ? (container === 'mkv' ? null : 'res,fps') : `res:${quality}`,
     container === 'mp4' ? 'vcodec:h264,ext:mp4:m4a' : container === 'webm' ? 'ext:webm:webm' : null].filter(Boolean).join(',');
   return { selector: 'bv*+ba/b', sort: sort || null, container };
 }

@@ -32,3 +32,15 @@ test('a video in a playlist', () => {
   assert.ok(!vo.videoInPlaylist('https://www.youtube.com/playlist?list=PL123abc'));
   assert.strictEqual(vo.normalize({ clipboard: 'x' }).clipboard, 'suggest');
 });
+
+test('ticked for one download: only yes or no, only the three', () => {
+  const o = vo.override({ sb: false, chapters: true, subs: false }, { sb: true, chapters: false, subs: 'yes', delay: true });
+  assert.deepEqual([o.sb, o.chapters, o.subs, o.delay], [true, false, false, false]);
+  assert.equal(vo.override({ subs: true }, null).subs, true);
+});
+test('only a part: its times, and a name of its own', () => {
+  const s = vo.section({ from: 65, to: 90 });
+  assert.deepEqual([s.length, s.name, s.args[1]], [25, ' (1.05 to 1.30)', '*65-90']);
+  assert.equal(vo.section({ from: 3700, to: null }).args[1], '*3700-inf');
+  for (const bad of [null, {}, { from: 0, to: null }, { from: 9, to: 3 }, { from: '1;x', to: 5 }, { from: -1, to: 4 }]) assert.equal(vo.section(bad), null);
+});

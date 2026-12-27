@@ -368,8 +368,10 @@ window.api.convEngine().then((e) => {
 function updateDlBar() {
   const card = !$('dl-card').classList.contains('hidden');
   const album = !$('mu-album').classList.contains('hidden');
-  const show = $('download').classList.contains('active') && (card || album);
   const music = $('download').classList.contains('music');
+  // (A video's Download button and folder are on the page, under its choices: batch.js.)
+  const show = music && $('download').classList.contains('active') && (card || album);
+  if (window.VideoFlow) window.VideoFlow.paint();
   const song = music && card && !album;
   $('dl-bar').classList.toggle('hidden', !show);
   // Music: the format options sit in the bar; "Get album" / "Get song" save to your music folder.
@@ -521,13 +523,27 @@ async function dlSearch() {
   // Music Downloader: words → search; a link → song card or album view.
   if (dlMode === 'music' && muProvider === 'soulseek') return slskInput(url);
   if (dlMode === 'music') return /^https?:\/\//i.test(url) ? musicOpen(url) : musicSearch(url);
+  // Several links, or a playlist: picked from a list (batch.js). One link among words: just the link.
+  if (window.VideoFlow) {
+    window.VideoFlow.close();
+    const found = window.VideoFlow.links(url);
+    if (found.length === 1 && /\s/.test(url)) $('dl-url').value = url = found[0];
+    if (window.VideoFlow.takes(url)) {
+      if (window.VideoSearch) window.VideoSearch.leave();
+      dlSearchSeq++;
+      dlInfo = null;
+      $('dl-card').classList.add('hidden');
+      $('dl-options').classList.add('hidden');
+      $('dl-search').disabled = false;
+      dlState(null);
+      return window.VideoFlow.many(found);
+    }
+  }
   // Words, not a link: a YouTube search (video-search.js).
   if (window.VideoSearch && window.VideoSearch.isWords(url)) return window.VideoSearch.search(url);
   // A link typed without its start ("youtube.com/watch?v=…"): https:// added.
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) { url = `https://${url}`; $('dl-url').value = url; }
   if (window.VideoSearch) window.VideoSearch.leave();
-  // A video in a playlist, with Settings → Video Downloader set to the whole playlist: to Batch.
-  if (window.VideoDl && window.VideoDl.toBatch(url)) { $('dl-url').value = URL_PREFIX; return; }
   const seq = ++dlSearchSeq;
   $('dl-card').classList.add('hidden');
   $('dl-options').classList.add('hidden');
@@ -564,7 +580,12 @@ $('dl-form').addEventListener('submit', (e) => {
 // Pasting a full link replaces the box (instead of "https://https://…") and searches right away
 $('dl-url').addEventListener('paste', (e) => {
   const text = (e.clipboardData.getData('text') || '').trim();
-  if (/^https?:\/\/\S+$/i.test(text)) {
+  // A list of links (the Video Downloader): all of them.
+  if (dlMode === 'video' && window.VideoFlow && window.VideoFlow.links(text).length > 1) {
+    e.preventDefault();
+    $('dl-url').value = window.VideoFlow.links(text).join(' ');
+    dlSearch();
+  } else if (/^https?:\/\/\S+$/i.test(text)) {
     e.preventDefault();
     $('dl-url').value = text;
     dlSearch();
@@ -574,6 +595,7 @@ $('dl-url').addEventListener('paste', (e) => {
 });
 $('dl-clear').onclick = () => {
   dlSearchSeq++;
+  if (window.VideoFlow) window.VideoFlow.close();
   window.api.cancelVideoInfo();
   $('dl-url').value = dlMode === 'music' ? '' : URL_PREFIX;
   $('dl-card').classList.add('hidden');
@@ -643,6 +665,8 @@ $('dl-go').onclick = async () => {
       meta: { album: info.album || '', artist: target.artist, year: info.year || info.release_year || '', cover: info.thumbnail || '' },
       fallback: { tool: 'download', opts: orig } }, `Music · ${info.title} · Soulseek${kind === 'mp3' ? ' MP3' : ''}`);
   }
+  // A video: in the list of downloads at the bottom, with what's ticked for it.
+  if (dlMode === 'video' && window.VideoFlow) return window.VideoFlow.take({ type: 'download', opts, title, name: dlInfo.title });
   start('download', opts, title);
 };
 
@@ -1090,6 +1114,20 @@ function renderOptions(info) {
   updateSelection();
 }
 
+// The Video Downloader's "Choose exactly…" starts on the one-click choice that's picked (batch.js): the
+// same streams, in the dropdowns. sound: only the sound, as MP3.
+function setExact(pick, sound) {
+  if (!dlFormats) return;
+  const set = (id, v) => { const s = $(id); if ([...s.options].some((o) => o.value === String(v))) s.value = String(v); };
+  audioTouched = false;
+  set('dl-vfmt', sound || !pick ? NONE : pick.v.key);
+  cascadeVideo();
+  if (!sound && pick) { set('dl-vres', pick.v.height); cascadeVideo(); set('dl-vfps', pick.v.fps); cascadeVideo(); set('dl-vbr', pick.v.id); }
+  cascadeAudio();
+  if (sound) { audioTouched = true; set('dl-afmt', 'convert:mp3'); cascadeAudio(); set('dl-abr', 320); }
+  else if (pick && pick.a) { audioTouched = true; set('dl-afmt', pick.a.key); cascadeAudio(); set('dl-asr', pick.a.asr); cascadeAudio(); set('dl-abr', pick.a.id); }
+  updateSelection();
+}
 const onVideoChange = () => { cascadeVideo(); cascadeAudio(); updateSelection(); };
 $('dl-vfmt').addEventListener('change', () => {
   // Picking a video while audio is an audio-only format (remux/convert): go back to a matching original track.
@@ -1120,7 +1158,7 @@ let dlMode = 'video';
 const dlSaved = { video: null, music: null };
 const SEL_IDS = ['dl-vfmt', 'dl-vres', 'dl-vfps', 'dl-vbr', 'dl-afmt', 'dl-asr', 'dl-abr', 'dl-abits'];
 const MODE_TEXT = {
-  video: ['Video Downloader', 'Paste a link to a video, or search YouTube.'],
+  video: ['Video Downloader', ''],
   music: ['Music Downloader', 'Search YouTube Music, SoundCloud or Soulseek for songs, albums or playlists, or paste a link. Only the audio is saved, tagged with cover art and lyrics.'],
 };
 
@@ -1145,7 +1183,7 @@ function setDlMode(mode) {
 
   const saved = dlSaved[mode];
   $('dl-url').value = saved ? saved.url : mode === 'music' ? '' : URL_PREFIX;
-  $('dl-url').placeholder = mode === 'music' ? 'Search songs, albums, playlists… or paste a link' : 'Paste a link, or search YouTube';
+  $('dl-url').placeholder = mode === 'music' ? 'Search songs, albums, playlists… or paste a link' : 'Paste a link or a whole list, or type to search YouTube';
   showMusicView(null);
   if (mode === 'music' && saved && saved.music && saved.music.view && saved.music.view !== 'card') {
     dlInfo = null;

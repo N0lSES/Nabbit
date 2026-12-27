@@ -253,7 +253,7 @@ contextBridge.exposeInMainWorld('api', {
   onVstAudio: (cb) => ipcRenderer.on('vst-audio', (_e, b) => cb(b)),
   onVstEvent: (cb) => ipcRenderer.on('vst-event', (_e, m) => cb(m)),
   onRecentChanged: (cb) => ipcRenderer.on('recent-changed', () => cb()),
-  batchResolve: (url) => ipcRenderer.invoke('batch-resolve', url),
+  batchResolve: (url, whole) => ipcRenderer.invoke('batch-resolve', url, whole),
   // Player mode: music library
   libGet: () => ipcRenderer.invoke('lib-get'),
   playFilesInfo: (paths) => ipcRenderer.invoke('play-files-info', paths), // any media files, to play from the Toolbox

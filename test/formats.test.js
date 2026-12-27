@@ -205,3 +205,21 @@ test('highest quality possible: source and result', () => {
   assert.deepStrictEqual(F.planDownload('__none__', null, 'best:mp3', opus).post, { type: 'best', ext: 'mp3' });
   assert.deepStrictEqual(F.planDownload('__none__', null, 'best:flac', opus), { videoId: null, audioId: '251', merge: null, post: { type: 'best', ext: 'flac' } });
 });
+
+test('simplePick: one click takes the streams you would have picked', () => {
+  const v = (id, height, ext, vcodec, fps = 30, more = {}) => ({ format_id: id, ext, vcodec, acodec: 'none', height, width: height * 2, fps, vbr: 1000, filesize: height * 1000, ...more });
+  const a = (id, ext, acodec, abr, more = {}) => ({ format_id: id, ext, vcodec: 'none', acodec, abr, filesize: 500, ...more });
+  const p = F.parseFormats({ duration: 60, formats: [v('401', 2160, 'mp4', 'av01.0'), v('313', 2160, 'webm', 'vp9'), v('701', 2160, 'mp4', 'av01.0', 30, { dynamic_range: 'HDR10' }),
+    v('137', 1080, 'mp4', 'avc1.64'), v('299', 1080, 'mp4', 'avc1.64', 60), v('303', 1080, 'webm', 'vp9', 60), v('136', 720, 'mp4', 'avc1.64'),
+    a('140', 'm4a', 'mp4a.40.2', 129, { language: 'en', language_preference: 10 }), a('140-1', 'm4a', 'mp4a.40.2', 130, { language: 'es', language_preference: -1 }),
+    a('140-drc', 'm4a', 'mp4a.40.2', 129, { language: 'en', language_preference: 10 }), a('251', 'webm', 'opus', 140, { language: 'en', language_preference: 10 })] });
+  const ids = (max) => { const s = F.simplePick(p, max); return [s.v.id, s.a.id, s.merge, s.height]; };
+  assert.deepEqual(ids(0), ['401', '140', 'mp4', 2160]);
+  assert.deepEqual(ids(1080), ['299', '140', 'mp4', 1080]);
+  assert.deepEqual(ids(720), ['136', '140', 'mp4', 720]);
+  assert.deepEqual(ids(360), ['136', '140', 'mp4', 720], 'nothing that small: the smallest there is');
+  assert.equal(F.simplePick(p, 720).size.bytes, 720500);
+  const both = F.parseFormats({ formats: [{ format_id: 'x', ext: 'mp4', height: 480, vcodec: 'avc1', acodec: 'mp4a.40.2' }] });
+  assert.deepEqual([F.simplePick(both).a, F.simplePick(both).merge], [null, null]);
+  assert.equal(F.simplePick({ video: [], audio: [] }), null);
+});

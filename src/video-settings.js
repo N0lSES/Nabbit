@@ -1,6 +1,6 @@
 // Settings → Video Downloader (video-opts.js in the main process turns these into yt-dlp options),
-// the copied-link offer above the Video Downloader, and links to a video in a playlist going to Batch
-// when you'd rather have the whole playlist.
+// the copied-link offer above the Video Downloader, and links to a video in a playlist opening as the whole
+// playlist when you'd rather have that.
 (() => {
   const api = window.api;
   const $ = (id) => document.getElementById(id);
@@ -107,7 +107,7 @@
   const empty = () => !urlBox || /^\s*(https?:\/\/)?\s*$/i.test(urlBox.value);
   const videoTab = () => {
     const t = document.querySelector('.tab.active');
-    return !!t && t.dataset.tool === 'download' && t.dataset.mode === 'video' && !document.body.classList.contains('dl-batching')
+    return !!t && t.dataset.tool === 'download' && t.dataset.mode === 'video' && !(window.VideoFlow && window.VideoFlow.busy)
       && !document.body.classList.contains('mode-player');
   };
   function hideClip() { $('dl-clip').classList.add('hidden'); }
@@ -139,13 +139,11 @@
   setTimeout(checkClip, 1500);
 
   // ---------- A video in a playlist, when you'd rather have the playlist ----------
-  // (dlSearch asks: with "the video, not the whole playlist" off, the link goes to Batch, every video.)
+  // (batch.js asks: with "the video, not the whole playlist" off, the link opens as its list of videos.)
   const inPlaylist = (u) => /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/watch\?|youtu\.be\/)/i.test(u) && /[?&]list=[\w-]+/.test(u);
   window.VideoDl = {
-    toBatch(url) {
-      if (!v || v.preferVideo || !inPlaylist(url) || !window.BatchQueue) return false;
-      window.BatchQueue.add([url]);
-      return true;
-    },
+    get settings() { return v; },
+    inPlaylist,
+    wholePlaylist: (url) => !!v && !v.preferVideo && inPlaylist(url),
   };
 })();
