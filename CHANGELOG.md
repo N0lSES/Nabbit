@@ -2,6 +2,33 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.13.0
+
+The Video Downloader, redone.
+
+### ⬇️ Video Downloader
+- **One box for everything:** a link, a whole list of links, a playlist, or words to search YouTube
+- **Four choices with their sizes:** Best, 1080p, Small or Sound only. Your last one is remembered
+- **Choose exactly…** opens the format, resolution, frame rate and bitrate, set to the choice you had
+- **For each video:** subtitles, chapters and cutting out sponsors, without changing your settings
+- **Only a part:** type where it starts and ends, and only that is saved, as a file of its own
+- **Playlists** open as a list to pick from, and a video that's in one can open the rest
+- **Search results** download with one click, the way you downloaded last
+- **Downloads** are listed at the bottom, with Play, Show in folder and Try again
+
+### 🧩 Browser extension
+- The same formats as the app, starting on the same ones (no more FLAC by default)
+- Cover art, synced lyrics and only the sound of a video
+- Play, add to the queue, watch later and convert a playlist, from the menu, the popup or a right-click
+- YouTube and SoundCloud each remember what you picked
+
+### 🎬 The small window
+- A click on a video no longer pauses it. Space and the pause button do, and a double-click is still full screen
+
+### 🔧 Fixed
+- Best in MP4 stopped at 1080p for lists of videos and the browser extension. It's the tallest there is now
+- Videos with dubs download in their own language
+
 ## 0.12.0
 
 Double-click a song or a video in Windows, and it opens in Nabbit.
