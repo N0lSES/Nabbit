@@ -99,8 +99,8 @@ test("the extension's api.js pairs, opens links and disconnects", async () => {
   await api.nabbitOpen('https://soundcloud.com/olswel/sets/obey-me', 'music');
   await assert.rejects(api.nabbitOpen('javascript:alert(1)', 'video'), /Only http/);
   assert.deepEqual(opened, [
-    { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', mode: 'video' },
-    { url: 'https://soundcloud.com/olswel/sets/obey-me', mode: 'music' },
+    { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', mode: 'video', title: null },
+    { url: 'https://soundcloud.com/olswel/sets/obey-me', mode: 'music', title: null },
   ]);
   assert.equal(api.sendable('about:blank'), false);
 
@@ -115,4 +115,13 @@ test("the extension's api.js pairs, opens links and disconnects", async () => {
   assert.equal(storage.token, undefined);
   assert.equal((await api.nabbitStatus()).paired, false);
   assert.equal(bridge.clients().length, 0);
+});
+
+test('play, queue and convert reach the app; anything else is a video', async () => {
+  allow = true;
+  const { token } = await (await post('/v1/pair', { code: 'PLY234', name: 'x' }, { Origin: 'moz-extension://1-a' })).json();
+  opened.length = 0;
+  for (const mode of ['play', 'queue', 'convert', 'music', 'delete']) await post('/v1/open', { url: 'https://youtu.be/x', mode, title: 'A\u0007 song' }, { Authorization: `Bearer ${token}` });
+  assert.deepEqual(opened.map((o) => o.mode), ['play', 'queue', 'convert', 'music', 'video']);
+  assert.equal(opened[0].title, 'A song');
 });

@@ -63,13 +63,15 @@ async function nabbitUnpair() {
   await browser.storage.local.remove('token');
 }
 
-// mode: 'video' | 'music'
-async function nabbitOpen(url, mode) {
+// mode: 'video' | 'music' (looked up in the downloader), 'play' | 'queue' (in the player), 'convert' (a playlist)
+async function nabbitOpen(url, mode, title = '') {
   const token = await getToken();
   if (!token) throw new NabbitError('unpaired', 'Not connected to Nabbit yet.');
-  return call('/v1/open', { method: 'POST', body: { url, mode }, token });
+  return call('/v1/open', { method: 'POST', body: { url, mode, title: String(title || '').slice(0, 150) }, token });
 }
 
+// Playlists on services Nabbit can't download from: it finds the same songs elsewhere.
+const convertible = (url) => /^https?:\/\/(open\.spotify\.com\/(intl-[a-z-]+\/)?playlist\/|music\.apple\.com\/.*\/playlist\/|(www\.)?deezer\.com\/.*playlist\/|(listen\.)?tidal\.com\/.*playlist\/|music\.youtube\.com\/playlist\?|soundcloud\.com\/[^/]+\/sets\/)/i.test(url || '');
 const sendable = (url) => /^https?:\/\//i.test(url || '');
 
 // The download menu's choices (formats, qualities …), from the app.

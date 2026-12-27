@@ -57,3 +57,7 @@ button.link:hover:not(:disabled) { color: var(--red); background: none; }
 .msg { margin: 10px 0 0; font-size: 11px; } .msg.err { color: var(--err); } .msg.ok { color: var(--text); }
 .msg.err::before { content: '! '; } .msg.ok::before { content: '▸ '; color: var(--red); }
 #pairing { margin-top: 12px; }
+
+.more { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.more button { flex: 1 1 40%; padding: 7px 8px; font-size: 11px; }
+.more[hidden], .more button[hidden] { display: none; }

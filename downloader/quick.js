@@ -4,16 +4,19 @@
 const Formats = require('./formats');
 const music = require('./music');
 
+// The same choices, in the same order and words, as an album in the Music Downloader (src/renderer.js).
+const inGroup = (group, items) => items.map((x) => ({ group, ...x }));
 const MUSIC_FORMATS = [
-  { group: 'Best', value: 'best:flac', label: 'Highest quality · FLAC (up to 48 kHz)' },
-  { group: 'Best', value: 'best:mp3', label: 'Highest quality · MP3 320 (up to 48 kHz)' },
-  { group: 'Original', value: 'orig:best', label: 'Best · Original' },
-  { group: 'Original', value: 'orig:m4a', label: 'Best · M4A (AAC)' },
-  { group: 'Original', value: 'orig:opus', label: 'Best · WEBM (Opus)' },
-  { group: 'Remux (lossless)', value: 'remux:aac', label: 'AAC (remux)' },
-  { group: 'Remux (lossless)', value: 'remux:ogg', label: 'OGG (remux)' },
-  ...['mp3', 'aac', 'ogg', 'flac', 'wav'].map((x) => ({ group: 'Convert (re-encode)', value: `convert:${x}`, label: `${x.toUpperCase()} (convert)` })),
+  ...inGroup('Best', Formats.BEST_ITEMS),
+  ...inGroup('Remux (lossless)', [{ value: 'remux:aac', label: 'AAC (remux)' }, { value: 'remux:ogg', label: 'OGG (remux)' }]),
+  ...inGroup('Convert (re-encode)', ['aac', 'mp3', 'ogg', 'flac', 'wav'].map((x) => ({ value: `convert:${x}`, label: `${x.toUpperCase()} (convert)` }))),
+  ...inGroup('Original', [{ value: 'orig:best', label: 'Best · Original file if offered' }, { value: 'orig:m4a', label: 'Best · M4A (AAC)' }, { value: 'orig:opus', label: 'Best · WEBM (Opus)' }]),
 ];
+const SLSK_FORMATS = inGroup('Soulseek', Formats.SLSK_ITEMS); // (once you're signed in to it)
+// What each starts on, until something else is picked: as in the app.
+const DEFAULTS = { youtube: 'best:mp3', other: 'orig:best', video: { quality: 'best', container: 'mp4' } };
+// What this Nabbit can do for the extension, so a newer one doesn't offer an older app what it hasn't got.
+const CAN = ['play', 'queue', 'later', 'convert', 'extras', 'audio'];
 const VIDEO_QUALITIES = [
   { value: 'best', label: 'Best quality' },
   ...[2160, 1440, 1080, 720, 480, 360].map((h) => ({ value: String(h), label: `${h}p` })),
@@ -25,19 +28,21 @@ const VIDEO_CONTAINERS = [
 ];
 
 // Everything the menu needs to draw its dropdowns.
-function options() {
+function options({ soulseek = false } = {}) {
   const rates = {};
   for (const ext of ['mp3', 'aac', 'ogg', 'flac', 'wav']) rates[ext] = Formats.ratesFor(ext);
   return {
     music: {
-      formats: MUSIC_FORMATS,
+      formats: soulseek ? [...SLSK_FORMATS, ...MUSIC_FORMATS] : MUSIC_FORMATS,
       kbps: Formats.AUDIO_KBPS,
       bits: Formats.SAMPLE_BITS,
       lossless: Formats.LOSSLESS,
       rates,
       packages: [{ value: 'folder', label: 'Folder' }, { value: 'zip', label: 'Zip' }],
     },
-    video: { qualities: VIDEO_QUALITIES, containers: VIDEO_CONTAINERS },
+    video: { qualities: VIDEO_QUALITIES, containers: VIDEO_CONTAINERS, audio: [{ value: 'convert:mp3', label: 'Only the sound · MP3' }, { value: 'orig:m4a', label: 'Only the sound · M4A' }] },
+    defaults: DEFAULTS,
+    can: CAN,
   };
 }
 
@@ -51,7 +56,7 @@ function normalize(mode, o = {}) {
       container: pick(VIDEO_CONTAINERS, String(o.container || ''), 'mp4'),
     };
   }
-  const format = pick(MUSIC_FORMATS, String(o.format || ''), 'best:flac');
+  const format = pick([...MUSIC_FORMATS, ...SLSK_FORMATS], String(o.format || ''), DEFAULTS.youtube);
   const [kind, ext] = format.split(':');
   const convert = kind === 'convert';
   const lossless = convert && Formats.LOSSLESS.includes(ext);
@@ -64,6 +69,8 @@ function normalize(mode, o = {}) {
     sampleBits: lossless ? (Formats.SAMPLE_BITS.includes(bits) ? bits : 16) : null,
     sampleRate: convert && Formats.ratesFor(ext).includes(rate) ? rate : null,
     package: o.package === 'zip' ? 'zip' : 'folder',
+    cover: o.cover !== false,
+    lyrics: o.lyrics !== false,
   };
 }
 
@@ -79,14 +86,16 @@ function videoArgs({ quality, container }) {
 function trackJob(url, opts) {
   // "Highest quality possible" is for YouTube only; elsewhere it means the best original.
   const notYt = !/(^|\.)(youtube\.com|youtu\.be)\//i.test(String(url).replace(/^https?:\/\//, ''));
-  const format = notYt && opts.format === 'best:flac' ? 'orig:best' : notYt && opts.format === 'best:mp3' ? 'convert:mp3' : opts.format;
+  const format = notYt && opts.format === 'best:flac' ? 'orig:best' : notYt && opts.format === 'best:mp3' ? 'convert:mp3' : /^slsk:/.test(opts.format) ? 'orig:best' : opts.format; // (Soulseek's: what it falls back on)
   const fmt = music.albumFormat(format);
   return {
     url,
     music: true,
+    cover: opts.cover !== false,
+    lyrics: opts.lyrics !== false,
     selector: fmt.selector,
     post: fmt.post ? { ...fmt.post, audioKbps: opts.audioKbps, sampleBits: opts.sampleBits, sampleRate: opts.sampleRate } : null,
   };
 }
 
-module.exports = { MUSIC_FORMATS, VIDEO_QUALITIES, VIDEO_CONTAINERS, options, normalize, videoArgs, trackJob };
+module.exports = { MUSIC_FORMATS, DEFAULTS, VIDEO_QUALITIES, VIDEO_CONTAINERS, options, normalize, videoArgs, trackJob };

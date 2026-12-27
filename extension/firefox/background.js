@@ -2,7 +2,10 @@
 const MENU = [
   { id: 'nabbit-video', title: 'Open in Video Downloader', mode: 'video' },
   { id: 'nabbit-music', title: 'Open in Music Downloader', mode: 'music' },
+  { id: 'nabbit-play', title: 'Play in Nabbit', mode: 'play' },
+  { id: 'nabbit-queue', title: 'Add to Nabbit’s queue', mode: 'queue' },
   { id: 'nabbit-later', title: 'Watch later in Nabbit', mode: 'later' },
+  { id: 'nabbit-convert', title: 'Convert this playlist', mode: 'convert' },
 ];
 
 browser.runtime.onInstalled.addListener(() => {
@@ -40,7 +43,11 @@ async function hand(url, canAsk, act) {
     return fail(e.message);
   }
 }
-const sendTo = (url, mode, { canAsk = true } = {}) => hand(url, canAsk, () => nabbitOpen(url, mode));
+const sendTo = (url, mode, { canAsk = true, title = '' } = {}) => hand(url, canAsk, async () => {
+  // (an older Nabbit would open the Video Downloader for these)
+  if (['play', 'queue', 'convert'].includes(mode) && !((await nabbitOptions()).can || []).includes(mode)) throw new NabbitError('other', 'That needs the newest Nabbit. Update it in Settings.');
+  return nabbitOpen(url, mode, title);
+});
 // Watch later: downloaded straight into the app's Video section (no format to pick).
 const sendLater = (url, title, { canAsk = true } = {}) => hand(url, canAsk, () => nabbitDownload(url, 'later', {}, String(title || '').slice(0, 150)));
 
@@ -51,7 +58,7 @@ browser.contextMenus.onClicked.addListener((info, tab) => {
   const media = sendable(info.srcUrl) ? info.srcUrl : null;
   const url = info.linkUrl || media || info.pageUrl || (tab && tab.url);
   if (m.mode === 'later') sendLater(url, info.linkUrl ? info.linkText || '' : (tab && tab.title) || '');
-  else sendTo(url, m.mode);
+  else sendTo(url, m.mode, { title: info.linkUrl ? info.linkText || '' : (tab && tab.title) || '' });
 });
 
 browser.commands.onCommand.addListener(async (command, tab) => {
@@ -203,8 +210,8 @@ async function runScJobsNow() {
 let pairing = null;
 browser.runtime.onMessage.addListener((msg, sender) => {
   // A download button on a YouTube / SoundCloud page.
-  if (msg && msg.type === 'send' && sender.tab && (msg.mode === 'video' || msg.mode === 'music')) {
-    return sendTo(String(msg.url || ''), msg.mode, { canAsk: false });
+  if (msg && msg.type === 'send' && sender.tab && ['video', 'music', 'play', 'queue'].includes(msg.mode)) {
+    return sendTo(String(msg.url || ''), msg.mode, { canAsk: false, title: String(msg.title || '') });
   }
   // The Watch later button on a YouTube page.
   if (msg && msg.type === 'later' && sender.tab) return sendLater(String(msg.url || ''), String(msg.title || ''), { canAsk: false });

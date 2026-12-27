@@ -484,9 +484,8 @@
   $('play').onclick = toggle; $('prev').onclick = () => move(-1); $('next').onclick = () => move(1);
   for (const w of ['min', 'max', 'close']) $(w).onclick = () => api.frame(w);
   $('full').onclick = () => api.frame('full');
-  let clicks = 0;
-  $('stage').addEventListener('click', () => { clearTimeout(clicks); clicks = setTimeout(toggle, 220); });
-  $('stage').addEventListener('dblclick', () => { clearTimeout(clicks); api.frame('full'); });
+  // (a click on the picture does nothing: Space or the button pauses)
+  $('stage').addEventListener('dblclick', () => api.frame('full'));
   let calm = 0;
   function wake() { body.classList.remove('calm'); clearTimeout(calm); calm = setTimeout(() => { if (cur && !media.paused && !menu && !drag && !side && !document.querySelector('.over:hover')) body.classList.add('calm'); }, 2200); }
   addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) wake(); });

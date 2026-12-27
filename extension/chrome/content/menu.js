@@ -44,6 +44,17 @@ var nabbitMenu; // shared with the other content scripts
     .dd-item:hover, .dd-item:focus-visible { background-size: 100% 100%; outline: none; }
     .dd-item.on { background: var(--text); color: var(--bg); }
     .dd-item.on::before { content: '▸'; color: var(--red); }
+    .checks { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; }
+    .checks label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+    .checks input { appearance: none; width: 14px; height: 14px; margin: 0; border: 1px solid var(--text); background: var(--bg); cursor: pointer; display: grid; place-items: center; }
+    .checks input:checked::after { content: ''; width: 8px; height: 8px; background: var(--red); }
+    .checks input:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--hover), 2px 2px 0 var(--red); }
+    .also { display: flex; margin: 12px -12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .also button { flex: 1; padding: 8px 6px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: 11.5px; cursor: pointer; }
+    .also button:first-child { border-left: 0; }
+    .also button:hover { background: var(--hover); }
+    .also button:focus-visible { outline: 2px solid var(--red); outline-offset: -2px; }
+    .also button[data-state="ok"] { color: #3fae66; } .also button[data-state="err"] { color: var(--err); }
     .buttons { display: flex; gap: 10px; margin-top: 14px; }
     button.b { flex: 1; padding: 8px 10px; font: inherit; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; cursor: pointer; border: 1px solid var(--text);
       color: var(--text); background: linear-gradient(var(--text), var(--text)) left / 0% 100% no-repeat var(--bg); transition: background-size .28s var(--ease), color .2s ease; }
@@ -282,19 +293,33 @@ var nabbitMenu; // shared with the other content scripts
     panel.classList.toggle('light', o.theme === 'light');
     if (/^#[0-9a-f]{6}$/i.test(o.accent || '')) panel.style.setProperty('--red', o.accent);
     try { browser.storage.local.set({ theme: o.theme, accent: o.accent || '' }); } catch {}
-    const saved = (await browser.storage.local.get('quickOpts')).quickOpts || {};
+    // (kept only once you've picked something yourself: until then it starts where the app does)
+    const saved = (await browser.storage.local.get('picks')).picks || {};
+    browser.storage.local.remove('quickOpts').catch(() => {});
     if (panel !== mine) return;
-    const prefs = saved[mode] || {};
+    const can = (x) => (o.can || []).includes(x), starts = o.defaults || { youtube: 'best:mp3', other: 'orig:best', video: { quality: 'best', container: 'mp4' } };
+    const yt = /(^|\.)(youtube\.com|youtu\.be)$/i.test(new URL(url).hostname);
+    const place_ = mode === 'music' && !yt ? 'music-other' : mode; // (YouTube and SoundCloud each remember their own)
+    const prefs = saved[place_] || {};
+    let picked = !!saved[place_];
     const grid = el('div', { className: 'grid' });
     let read;
+    const extras = {};
 
     if (mode === 'video') {
       const q = el('select');
       const c = el('select');
-      fill(q, o.video.qualities, prefs.quality || 'best');
-      fill(c, o.video.containers, prefs.container || 'mp4');
+      const only = can('audio') && o.video.audio ? o.video.audio : [];
+      fill(q, o.video.qualities, prefs.quality || starts.video.quality);
+      fill(c, [...o.video.containers, ...only], prefs.container || starts.video.container);
+      const sound = () => only.some((x) => x.value === c.value);
+      const lock = () => { if (sound()) off(q, 'Best available'); else if (q.disabled) fill(q, o.video.qualities, prefs.quality || starts.video.quality); };
+      c.addEventListener('change', lock);
+      lock();
+      for (const x of [q, c]) x.addEventListener('change', () => { picked = true; });
       grid.append(field('Quality', q), field('Format', c));
-      read = () => ({ quality: q.value, container: c.value });
+      // (only the sound: a song, as far as Nabbit's concerned)
+      read = () => (sound() ? { as: 'music', keep: { ...prefs, container: c.value }, format: c.value, kbps: c.value === 'convert:mp3' ? 320 : null } : { quality: q.value, container: c.value });
     } else {
       const m = o.music;
       const f = el('select');
@@ -302,21 +327,23 @@ var nabbitMenu; // shared with the other content scripts
       const sr = el('select');
       const pk = el('select');
       // "Highest quality possible" is for YouTube only (SoundCloud's streams don't go that high).
-      const yt = /(^|\.)(youtube\.com|youtu\.be)$/i.test(new URL(url).hostname);
       const formats = yt ? m.formats : m.formats.filter((x) => !String(x.value).startsWith('best:'));
-      fill(f, formats, prefs.format && formats.some((x) => x.value === prefs.format) ? prefs.format : yt ? 'best:flac' : 'orig:best');
+      fill(f, formats, prefs.format && formats.some((x) => x.value === prefs.format) ? prefs.format : yt ? starts.youtube : starts.other);
       const update = () => {
         const [kind, ext] = f.value.split(':');
         if (kind === 'convert' && m.lossless.includes(ext)) fill(q, m.bits.map((b) => ({ value: `bits:${b}`, label: `${b}-bit` })), prefs.quality && prefs.quality.startsWith('bits:') ? prefs.quality : 'bits:16');
         else if (kind === 'convert') fill(q, [{ value: 'auto', label: 'Auto (preset quality)' }, ...m.kbps.map((k) => ({ value: `kbps:${k}`, label: `${k} kbps` }))], prefs.quality || 'auto');
-        else off(q, 'Best available');
+        else off(q, kind === 'slsk' ? 'Best copy' : f.value === 'best:mp3' ? '320 kbps' : f.value === 'best:flac' ? '16-bit' : 'Best available');
         if (kind === 'convert') fill(sr, [{ value: 'auto', label: 'Auto (source)' }, ...(m.rates[ext] || []).map((r) => ({ value: String(r), label: khz(r) }))], prefs.sampleRate || 'auto');
-        else off(sr, 'Source rate');
+        else off(sr, kind === 'slsk' ? 'Best copy' : kind === 'best' ? 'Up to 48 kHz' : 'Source rate');
       };
       f.onchange = update;
+      for (const x of [f, q, sr, pk]) x.addEventListener('change', () => { picked = true; });
       update();
       fill(pk, m.packages, prefs.package || 'folder');
-      grid.append(field('Format', f), field('Quality', q), field('Sample rate', sr));
+      const first = field('Format', f);
+      first.style.gridColumn = '1 / -1'; // (its names are long, and the end of one is what matters)
+      grid.append(first, field('Quality', q), field('Sample rate', sr));
       if (isList) grid.append(field('Save as', pk));
       read = () => ({
         format: f.value,
@@ -325,8 +352,21 @@ var nabbitMenu; // shared with the other content scripts
         bits: !q.disabled && q.value.startsWith('bits:') ? Number(q.value.slice(5)) : null,
         sampleRate: !sr.disabled && /^\d+$/.test(sr.value) ? Number(sr.value) : null,
         package: pk.value,
+        ...(extras.cover ? { cover: extras.cover.checked, lyrics: extras.lyrics.checked } : {}),
       });
+      if (can('extras')) for (const [k, name, about] of [['cover', 'Cover art', 'The cover, saved inside the file'], ['lyrics', 'Synced lyrics', 'Timed lyrics from LRCLIB, saved inside the file']]) {
+        extras[k] = el('input', { type: 'checkbox', checked: prefs[k] !== false });
+        extras[k].onchange = () => { picked = true; };
+        extras[`${k}Row`] = el('label', { title: about }, [extras[k], name]);
+      }
     }
+
+    // Without downloading: played, queued, or kept to watch.
+    const also = el('div', { className: 'also' });
+    const act = (text, about, fn) => { const b = el('button', { type: 'button', title: about }, [el('span', { className: 'nabbit-label', textContent: text })]); b.dataset.title = about; b.onclick = () => fn(b); also.append(b); };
+    if (can('play')) act(mode === 'music' ? '▶ Play' : '▶ Listen', 'Play it in Nabbit now', (b) => nabbitSend(b, url, 'play', title));
+    if (can('queue')) act('+ Queue', 'Add it to the queue in Nabbit', (b) => nabbitSend(b, url, 'queue', title));
+    if (mode === 'video' && yt) act('⏱ Watch later', 'Download it to watch later in Nabbit', async (b) => { const l = b.firstChild; const r2 = await browser.runtime.sendMessage({ type: 'later', url, title }).catch(() => null); b.dataset.state = r2 && r2.ok ? 'ok' : 'err'; l.textContent = r2 && r2.ok ? 'Saved' : 'Couldn’t send'; });
 
     const status = el('div', { className: 'msg' });
     const app = el('button', { className: 'b', textContent: 'Show in app' });
@@ -334,11 +374,11 @@ var nabbitMenu; // shared with the other content scripts
     app.onclick = () => { nabbitSend(app, url, mode); closeIn(600); };
     go.onclick = async () => {
       const choice = read();
-      saved[mode] = { ...choice, sampleRate: choice.sampleRate ? String(choice.sampleRate) : 'auto' };
-      browser.storage.local.set({ quickOpts: saved }).catch(() => {});
+      const { as, keep, ...send } = choice;
+      if (picked) { saved[place_] = keep || { ...send, sampleRate: send.sampleRate ? String(send.sampleRate) : 'auto' }; browser.storage.local.set({ picks: saved }).catch(() => {}); }
       go.disabled = true;
       go.textContent = 'Starting…';
-      const r = await browser.runtime.sendMessage({ type: 'download', url, mode, options: choice, title }).catch(() => null);
+      const r = await browser.runtime.sendMessage({ type: 'download', url, mode: as || mode, options: send, title }).catch(() => null);
       if (r && r.ok) {
         status.className = 'msg ok';
         status.textContent = 'Downloading — progress is in the Nabbit jobs window.';
@@ -352,7 +392,7 @@ var nabbitMenu; // shared with the other content scripts
       }
       place();
     };
-    panel.append(grid, el('div', { className: 'buttons' }, [app, go]), status);
+    panel.append(grid, ...(extras.cover ? [el('div', { className: 'checks' }, [extras.coverRow, extras.lyricsRow])] : []), ...(also.children.length ? [also] : []), el('div', { className: 'buttons' }, [app, go]), status);
     place();
     go.focus();
   };

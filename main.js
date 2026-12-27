@@ -1125,7 +1125,7 @@ function startBridge() {
       });
       return response === 0;
     },
-    options: () => ({ ...quick.options(), theme: currentTheme(), accent: extAccent() }),
+    options: () => ({ ...quick.options({ soulseek: slskSignedUp() }), theme: currentTheme(), accent: extAccent() }),
     theme: () => currentTheme(),
     accent: () => extAccent(), // the accent colour (Settings → Appearance), so the extension matches
     // Signing in from your browser (Player → YouTube Music / SoundCloud): only while asked for.
@@ -1137,10 +1137,11 @@ function startBridge() {
     scJobs,
     download: ({ url, mode, options, title }) => (mode === 'later' && ytHome ? ytHome.later(url, title, true) : startJob('quick', { url, mode, options },
       `${mode === 'music' ? 'Music' : 'Video'} · ${title || url}`, { fromBrowser: true })),
-    open: ({ url, mode }) => {
-      showWindow();
-      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => send('ext-open', { url, mode }));
-      else send('ext-open', { url, mode });
+    open: ({ url, mode, title }) => {
+      const quiet = mode === 'play' || mode === 'queue'; // (you're reading a page: only the sound changes)
+      if (!quiet || !win || win.isDestroyed()) showWindow();
+      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => send('ext-open', { url, mode, title }));
+      else send('ext-open', { url, mode, title });
     },
   });
 }
@@ -2260,11 +2261,23 @@ const tools = {
     if (json._type === 'playlist') {
       const album = music.albumInfo(json);
       if (!album.count) throw new Error('That album or playlist has no playable tracks.');
-      return tools.album(job, {
+      const slsk = /^slsk:/.test(opts.format);
+      const whole = {
         url: o.url, outDir, items: album.entries.map((t) => t.index), total: album.count,
-        format: opts.format, audioKbps: opts.audioKbps, sampleBits: opts.sampleBits, sampleRate: opts.sampleRate,
-        package: opts.package, folderName: [album.artist, album.title].filter(Boolean).join(' - '),
-      });
+        format: slsk ? 'orig:best' : opts.format, audioKbps: opts.audioKbps, sampleBits: opts.sampleBits, sampleRate: opts.sampleRate,
+        package: opts.package, folderName: [album.artist, album.title].filter(Boolean).join(' - '), cover: opts.cover, lyrics: opts.lyrics,
+      };
+      // (a playlist isn't one folder anyone shares: only a real album is looked for on Soulseek)
+      if (slsk && slskSignedUp() && album.isAlbum) {
+        return tools['slsk-auto'](job, { mode: 'albums', kind: opts.format.slice(5), target: { artist: album.artist || '', album: album.title || '', title: album.title || '', tracks: album.count },
+          meta: { album: album.title || '', artist: album.artist || '', year: album.year || '', cover: album.thumbnail || '' }, fallback: { tool: 'album', opts: whole } });
+      }
+      return tools.album(job, whole);
+    }
+    if (/^slsk:/.test(opts.format) && slskSignedUp()) {
+      const artist = json.artist || json.creator || String(json.uploader || '').replace(/ - Topic$/, ''), title = json.track || json.title || '';
+      return tools['slsk-auto'](job, { mode: 'songs', kind: opts.format.slice(5), target: { artist, title, album: json.album || '', length: Number(json.duration) || null },
+        meta: { album: json.album || '', artist, year: json.release_year || '', cover: json.thumbnail || '' }, fallback: { tool: 'download', opts: { ...quick.trackJob(o.url, opts), outDir } } });
     }
     return tools.download(job, { ...quick.trackJob(o.url, opts), outDir });
   },

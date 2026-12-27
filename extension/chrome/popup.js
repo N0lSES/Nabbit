@@ -50,6 +50,16 @@ function showReady() {
   $('page-url').textContent = ok ? tab.url : 'This page has no web link to send.';
   $('send-video').disabled = !ok;
   $('send-music').disabled = !ok;
+  $('more').hidden = true;
+  if (ok) nabbitOptions().then((o) => {
+    const can = (x) => (o.can || []).includes(x), host = new URL(tab.url).hostname, u = tab.url;
+    const song = /(^|\.)(youtube\.com|youtu\.be|soundcloud\.com|spotify\.com|bandcamp\.com)$|^music\.apple\.com$/i.test(host);
+    $('do-play').hidden = !(song && can('play'));
+    $('do-queue').hidden = !(song && can('queue'));
+    $('do-later').hidden = !/^https:\/\/(www\.|m\.)?youtube\.com\/(watch|shorts)/i.test(u);
+    $('do-convert').hidden = !(convertible(u) && can('convert'));
+    $('more').hidden = [...$('more').children].every((b) => b.hidden);
+  }).catch(() => {});
 }
 
 // Nabbit is waiting to be signed in (Player → Sign in → in your browser).
@@ -119,7 +129,8 @@ $('pair').onclick = async () => {
 async function send(mode) {
   message('');
   try {
-    await nabbitOpen(tab.url, mode);
+    if (mode === 'later') await nabbitDownload(tab.url, 'later', {}, String(tab.title || '').slice(0, 150));
+    else await nabbitOpen(tab.url, mode, tab.title);
     window.close();
   } catch (e) {
     if (e.kind === 'unpaired') { await browser.storage.local.remove('token'); view('v-pair', 'wait'); }
@@ -129,6 +140,7 @@ async function send(mode) {
 }
 $('send-video').onclick = () => send('video');
 $('send-music').onclick = () => send('music');
+for (const m of ['play', 'queue', 'later', 'convert']) $(`do-${m}`).onclick = () => send(m);
 
 $('unpair').onclick = async () => {
   await nabbitUnpair();

@@ -1975,10 +1975,32 @@ function restoreMusicState(st) {
   }
 }
 
+// ---------- Browser extension: "Play in Nabbit" and "Add to queue" ----------
+// A song, or a whole album or playlist, streamed (a Spotify or Apple Music link: the same from YouTube Music).
+async function extPlay(url, mode, title) {
+  const P = window.Player;
+  if (!P) return;
+  P.toast(mode === 'play' ? `Getting ${title || 'that'} ready…` : `Adding ${title || 'that'} to the queue…`);
+  let items = [];
+  try {
+    const r = await window.api.musicInfo(url);
+    if (r.kind === 'album') {
+      const a = r.album, whole = a.isAlbum !== false;
+      items = (a.entries || []).filter((t) => t.url).map((t) => playItem({ url: t.url, title: t.title, artist: t.artist || (whole ? a.artist : null), album: whole ? a.title : null, albumUrl: whole ? a.webpageUrl : null, thumbnail: whole ? a.thumbnail || t.thumbnail : t.thumbnail || null, duration: t.duration }));
+    } else if (r.info) items = [playItem({ url: r.info.webpageUrl || url, title: r.info.track || r.info.title, artist: r.info.artist || r.info.uploader, album: r.info.album, thumbnail: r.info.thumbnail, duration: r.info.duration })];
+  } catch (e) { P.toast(String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); return; }
+  if (!items.length) { P.toast('Nothing to play there.'); return; }
+  if (mode === 'play') { await P.play(items[0], items, 0); return; }
+  P.addItemsToQueue(Math.max(0, P.queueList.findIndex((q) => q.playing)), items);
+}
+
 // ---------- Browser extension: "Open in Nabbit" ----------
 // The extension sends a link and which downloader to use; it's looked up like a pasted link.
 // Nothing downloads until you pick a format and click Download.
-window.api.onExtOpen(({ url, mode }) => {
+window.api.onExtOpen(({ url, mode, title }) => {
+  if (mode === 'play' || mode === 'queue') return extPlay(url, mode, title);
+  if (mode === 'convert' && window.PlaylistConverter) return window.PlaylistConverter.open({ text: url });
+  if (window.Player && window.Player.toToolbox) window.Player.toToolbox(); // (it may be on the player or a video)
   const tab = document.querySelector(`.tab[data-mode="${mode === 'music' ? 'music' : 'video'}"]`);
   if (tab && !tab.classList.contains('active')) tab.click();
   $('dl-url').value = url;
