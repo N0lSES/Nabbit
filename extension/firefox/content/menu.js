@@ -4,84 +4,59 @@
 // eslint-disable-next-line no-var
 var nabbitMenu; // shared with the other content scripts
 (function () {
-  // The app's HUD look (square edges, mono type, red accent), light or dark to match the app (the theme
-  // comes with the options). Fonts come from the extension (see loadFonts); system fonts stand in until then.
+  // Nabbit's look (two grays, one light button, IBM VGA), light or dark to match the app (the theme comes with
+  // the options). The font comes from the extension (see loadFonts); a system font stands in until then.
   const CSS = `
     :host { all: initial; }
-    .panel { --bg: #0c0c0c; --panel: #151514; --line: #3a3a38; --text: #e9e9e6; --muted: #9c9c98; --hover: #20201f; --red: #ff2a1f; --err: #ff5a4f;
-      --mono: 'Nabbit Space Mono', 'Space Mono', Consolas, 'Cascadia Mono', ui-monospace, monospace; --display: 'Nabbit Michroma', Michroma, Bahnschrift, 'Segoe UI', sans-serif; --ease: cubic-bezier(.2, .8, .2, 1); }
-    .panel.light { --bg: #e8e8e5; --panel: #f3f3f1; --line: #b9b9b6; --text: #0e0e0e; --muted: #5e5e5e; --hover: #dcdcd9; --err: #c62828; }
-    * { box-sizing: border-box; border-radius: 0; }
-    .panel { position: fixed; z-index: 2147483646; width: 350px; padding: 0 12px 12px; background: var(--panel); border: 1px solid var(--text);
-      box-shadow: 4px 4px 0 var(--red), 8px 8px 0 var(--text); color: var(--text); font: 12px/1.45 var(--mono); }
-    .head { display: flex; align-items: center; gap: 8px; margin: 0 -12px 8px; padding: 8px 8px 7px 12px; border-bottom: 1px solid var(--text);
-      font-size: 11px; letter-spacing: .14em; text-transform: uppercase; background: var(--bg); }
-    .head .logo { width: 18px; height: 18px; image-rendering: pixelated; flex: none; }
-    .head .nm { font-family: var(--display); letter-spacing: .08em; }
+    .panel { --bg: #141414; --panel: #1f1f1f; --box: #292929; --line: rgba(235,235,230,.13); --text: #ebebe6; --muted: #bfbfba; --btn: rgba(235,235,230,.1); --edge: #4a4a48; --lo: #141414; --ink: none; }
+    .panel.light { --bg: #ecece6; --panel: #dcdcd6; --box: #dcdcd6; --line: rgba(34,34,34,.16); --text: #222222; --muted: #4c4c4a; --btn: rgba(34,34,34,.1); --edge: #b0b0aa; --lo: #ecece6; --ink: invert(1); }
+    * { box-sizing: border-box; }
+    .panel { position: fixed; z-index: 2147483646; width: 350px; padding: 0 12px 12px; background: var(--box); border: 1px solid var(--edge); color: var(--text); font: 16px/18px 'Nabbit VGA', 'IBM Plex Mono', Consolas, monospace; }
+    .head { display: flex; align-items: center; gap: 8px; height: 40px; margin: 0 -12px 12px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--line); }
+    .head .logo { width: 20px; height: 20px; image-rendering: pixelated; flex: none; filter: var(--ink); }
     .head .mode { color: var(--muted); }
-    .head .x { margin-left: auto; width: 24px; height: 24px; border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; }
-    .head .x:hover { border-color: var(--text); color: var(--text); }
-    .ticks { height: 5px; margin: 0 -12px 10px; opacity: .3; background: linear-gradient(90deg, var(--text) 0 1px, transparent 1px) 0 0 / 8px 100% repeat-x; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .lbl { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+    .head .x { margin-left: auto; width: 28px; height: 28px; border: 0; background: none; color: var(--text); cursor: pointer; font: inherit; }
+    .ticks { display: none; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 10px; }
+    .lbl { display: flex; flex-direction: column; gap: 5px; min-width: 0; color: var(--muted); }
     .dd-native { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; margin: 0; padding: 0; border: 0; }
-    .dd-btn { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border: 1px solid var(--text); background: var(--bg); color: var(--text);
-      font: inherit; font-size: 12px; letter-spacing: 0; text-transform: none; text-align: left; cursor: pointer; transition: box-shadow .2s ease; }
-    .dd-btn:hover:not(:disabled) { box-shadow: 0 0 0 3px var(--hover); }
-    .dd-btn:focus-visible, .dd-btn[aria-expanded="true"] { outline: none; box-shadow: 0 0 0 3px var(--hover), 3px 3px 0 var(--red); }
-    .dd-btn:disabled { color: var(--muted); border-color: var(--line); cursor: default; }
+    .dd-btn { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border: 0; background: var(--lo); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+    .dd-btn:disabled { color: var(--muted); opacity: .6; cursor: default; }
     .dd-val { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .dd-caret { font-size: 9px; transition: transform .2s var(--ease); }
+    .dd-caret { width: 10px; height: 6px; font-size: 0; background: linear-gradient(var(--text) 0 0) 0 0 / 10px 2px no-repeat, linear-gradient(var(--text) 0 0) 2px 2px / 6px 2px no-repeat, linear-gradient(var(--text) 0 0) 4px 4px / 2px 2px no-repeat; }
     .dd-btn[aria-expanded="true"] .dd-caret { transform: rotate(180deg); }
-    .dd-pop { position: fixed; z-index: 2; max-height: 240px; overflow-y: auto; padding: 4px 0; background: var(--panel); border: 1px solid var(--text);
-      box-shadow: 4px 4px 0 var(--text); scrollbar-width: thin; }
-    .dd-pop.up { box-shadow: 4px -4px 0 var(--text); }
-    .dd-group { padding: 7px 10px 3px; font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); border-top: 1px dashed var(--line); }
-    .dd-group:first-child { border-top: 0; }
-    .dd-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px; border: 0; color: var(--text); font: inherit; font-size: 12px;
-      text-align: left; cursor: pointer; background: linear-gradient(var(--hover), var(--hover)) left / 0% 100% no-repeat; transition: background-size .2s var(--ease); }
-    .dd-group ~ .dd-item { padding-left: 18px; }
-    .dd-item:hover, .dd-item:focus-visible { background-size: 100% 100%; outline: none; }
-    .dd-item.on { background: var(--text); color: var(--bg); }
-    .dd-item.on::before { content: '▸'; color: var(--red); }
-    .checks { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; }
-    .checks label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
-    .checks input { appearance: none; width: 14px; height: 14px; margin: 0; border: 1px solid var(--text); background: var(--bg); cursor: pointer; display: grid; place-items: center; }
-    .checks input:checked::after { content: ''; width: 8px; height: 8px; background: var(--red); }
-    .checks input:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--hover), 2px 2px 0 var(--red); }
-    .also { display: flex; margin: 12px -12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-    .also button { flex: 1; padding: 8px 6px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: 11.5px; cursor: pointer; }
-    .also button:first-child { border-left: 0; }
-    .also button:hover { background: var(--hover); }
-    .also button:focus-visible { outline: 2px solid var(--red); outline-offset: -2px; }
-    .also button[data-state="ok"] { color: #3fae66; } .also button[data-state="err"] { color: var(--err); }
-    .buttons { display: flex; gap: 10px; margin-top: 14px; }
-    button.b { flex: 1; padding: 8px 10px; font: inherit; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; cursor: pointer; border: 1px solid var(--text);
-      color: var(--text); background: linear-gradient(var(--text), var(--text)) left / 0% 100% no-repeat var(--bg); transition: background-size .28s var(--ease), color .2s ease; }
-    button.b:hover:not(:disabled) { background-size: 100% 100%; color: var(--bg); }
-    button.go { border: 0; background: var(--text); color: var(--bg); font-weight: 700; transition: transform .15s ease, box-shadow .15s ease; }
-    button.go::after { content: ' ▸▸'; }
-    button.go:hover:not(:disabled) { transform: translate(-3px, -3px); box-shadow: 3px 3px 0 var(--red), 6px 6px 0 var(--text); }
-    button.go:active:not(:disabled) { transform: none; box-shadow: none; }
-    button.b:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--hover), 3px 3px 0 var(--red); }
+    .dd-pop { position: fixed; z-index: 2; max-height: 240px; overflow-y: auto; padding: 4px; background: var(--box); border: 1px solid var(--edge); scrollbar-width: thin; }
+    .dd-group { padding: 7px 8px 4px; color: var(--muted); }
+    .dd-item { display: block; width: 100%; padding: 6px 8px; border: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; background: none; }
+    .dd-group ~ .dd-item { padding-left: 16px; }
+    .dd-item:hover, .dd-item:focus-visible, .dd-item.on { background: var(--btn); outline: none; }
+    .dd-item.on { box-shadow: inset 4px 0 0 var(--text); }
+    .checks { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 14px; }
+    .checks label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+    .checks input { appearance: none; -webkit-appearance: none; flex: none; width: 16px; height: 16px; margin: 0; border: 0; cursor: pointer; background: color-mix(in srgb, var(--text) 62%, transparent); -webkit-mask: var(--i) 0 0 / 16px 16px; mask: var(--i) 0 0 / 16px 16px; --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'><path d='M0 0h2v1h-2zM0 1h1v6h-1zM0 7h2v1h-2zM6 0h2v1h-2zM7 1h1v6h-1zM6 7h2v1h-2z'/></svg>"); }
+    .checks input:checked { background: var(--text); --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'><path d='M0 0h2v1h-2zM0 1h1v6h-1zM0 7h2v1h-2zM6 0h2v1h-2zM7 1h1v6h-1zM6 7h2v1h-2zM2 2h4v4h-4z'/></svg>"); }
+    .also { display: flex; margin: 12px 0 0; }
+    .also button { flex: 1; }
+    .also button, button.b { padding: 8px 6px; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 1px; }
+    .also button:hover, button.b:hover:not(:disabled), .head .x:hover { filter: brightness(1.25); } button:active:not(:disabled) { transform: translateY(2px); }
+    button:focus-visible, .checks input:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+    .buttons { display: flex; align-items: center; gap: 10px; margin-top: 10px; } button.b { flex: 1; }
+    button.b.go { background: var(--rs, linear-gradient(var(--text), var(--text))) 0 0 / 100% 1600% no-repeat; image-rendering: pixelated; color: var(--lo); border: 0; padding: 0 30px 0 12px; min-height: 38px; text-decoration: none; }
+    button.b.go:hover:not(:disabled) { filter: none; animation: run 1.28s steps(16) infinite; }
+    @keyframes run { to { background-position: 0 106.6667%; } }
     button.b:disabled { opacity: .5; cursor: default; }
-    .msg { margin-top: 10px; font-size: 11px; color: var(--muted); }
-    .msg.err { color: var(--err); } .msg.err::before { content: '! '; }
-    .msg.ok { color: var(--text); } .msg.ok::before { content: '▸ '; color: var(--red); }
-    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }`;
+    .msg { margin-top: 12px; color: var(--muted); } .msg.err, .msg.ok { color: var(--text); } .msg.err::before { content: '! '; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }`;
 
-  // The app's fonts, from the extension. Declared on the page (fonts declared inside a shadow root aren't
-  // used), under names of their own so they can't clash with the page's fonts. Only added once a menu opens.
+  // The app's font, from the extension. Declared on the page (fonts declared inside a shadow root aren't
+  // used), under a name of its own so it can't clash with the page's fonts. Only added once a menu opens.
   let fontsLoaded = false;
   function loadFonts() {
     if (fontsLoaded) return;
     fontsLoaded = true;
     try {
-      const url = (f) => browser.runtime.getURL(`fonts/${f}`);
       const st = document.createElement('style');
-      st.textContent = `@font-face { font-family: 'Nabbit Space Mono'; src: url('${url('SpaceMono-Regular.ttf')}') format('truetype'); font-weight: 400; }
-        @font-face { font-family: 'Nabbit Space Mono'; src: url('${url('SpaceMono-Bold.ttf')}') format('truetype'); font-weight: 700; }
-        @font-face { font-family: 'Nabbit Michroma'; src: url('${url('Michroma-Regular.ttf')}') format('truetype'); }`;
+      st.textContent = `@font-face { font-family: 'Nabbit VGA'; src: url('${browser.runtime.getURL('fonts/IBMVGA-Nabbit.woff2')}') format('woff2'); }`;
       document.documentElement.append(st);
     } catch {}
   }
@@ -115,10 +90,11 @@ var nabbitMenu; // shared with the other content scripts
 
   function place() {
     const r = anchor.getBoundingClientRect();
-    const w = panel.offsetWidth + 8; // (with its shadow)
+    const w = panel.offsetWidth;
     const left = Math.max(8, Math.min(r.left, (document.documentElement.clientWidth || window.innerWidth) - w - 8));
     panel.style.left = `${left}px`;
     const h = panel.offsetHeight || 220;
+    panel.querySelectorAll('button.go').forEach(nabbitButton);
     // Open below the button unless there's no room; then keep that side while scrolling.
     if (!panel.dataset.side) panel.dataset.side = r.bottom + 8 + h > window.innerHeight - 8 && r.top - h - 8 > 8 ? 'above' : 'below';
     panel.style.top = `${panel.dataset.side === 'above' ? r.top - h - 8 : r.bottom + 8}px`;
@@ -261,7 +237,7 @@ var nabbitMenu; // shared with the other content scripts
     const root = host.attachShadow({ mode: 'closed' });
     root.append(el('style', { textContent: CSS }));
     const mine = panel = el('div', { className: 'panel' });
-    browser.storage.local.get(['theme', 'accent']).then((t) => { if (!panel) return; if (t.theme === 'light') panel.classList.add('light'); if (/^#[0-9a-f]{6}$/i.test(t.accent || '')) panel.style.setProperty('--red', t.accent); }).catch(() => {});
+    browser.storage.local.get(['theme']).then((t) => { if (!panel) return; if (t.theme === 'light') panel.classList.add('light'); }).catch(() => {});
     root.append(panel);
     panel.addEventListener('pointerdown', (e) => { if (dd.pop && !e.composedPath().some((n) => n === dd.pop || n === dd.btn)) ddClose(); });
     document.documentElement.append(host);
@@ -274,7 +250,7 @@ var nabbitMenu; // shared with the other content scripts
     const msg = el('div', { className: 'msg', textContent: 'Loading options…' });
     const x = el('button', { className: 'x', textContent: '✕', title: 'Close' });
     x.onclick = close;
-    panel.append(el('div', { className: 'head' }, [el('img', { className: 'logo', src: browser.runtime.getURL('icons/icon-48.png'), alt: '' }), el('span', { className: 'nm', textContent: 'Nabbit' }), el('span', { className: 'mode', textContent: mode === 'music' ? '// Music' : '// Video' }), x]),
+    panel.append(el('div', { className: 'head' }, [el('img', { className: 'logo', src: browser.runtime.getURL('images/logo.png'), alt: '' }), el('span', { className: 'nm', textContent: 'Nabbit' }), el('span', { className: 'mode', textContent: mode === 'music' ? 'Music' : 'Video' }), x]),
       el('div', { className: 'ticks' }), msg);
     place();
 
@@ -291,8 +267,7 @@ var nabbitMenu; // shared with the other content scripts
     msg.remove();
     const o = res.options;
     panel.classList.toggle('light', o.theme === 'light');
-    if (/^#[0-9a-f]{6}$/i.test(o.accent || '')) panel.style.setProperty('--red', o.accent);
-    try { browser.storage.local.set({ theme: o.theme, accent: o.accent || '' }); } catch {}
+    try { browser.storage.local.set({ theme: o.theme }); } catch {}
     // (kept only once you've picked something yourself: until then it starts where the app does)
     const saved = (await browser.storage.local.get('picks')).picks || {};
     browser.storage.local.remove('quickOpts').catch(() => {});
