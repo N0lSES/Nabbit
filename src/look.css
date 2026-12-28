@@ -413,3 +413,5 @@ body.vp-watching :is(.k-edge, .k-back, .k-lamp) { display: none; } body.vp-watch
 .fr-dlg button, .fr-n { filter: grayscale(1); } .fsl-lines, .fsl-lines *, .vp-subs { font-family: var(--mono) !important; letter-spacing: 0; }
 .lp-tr, .hp-row, .sp-row, .bq-in-foot { border-style: solid; border-width: 0 0 1px; } .lp-tr { border-width: 0; }
 .st-row-seg, #st-theme { border: 0 !important; }
+/* Covers have no border: a see-through one shows the picture's opposite edge, repeating under it. */
+:is(.pic, .lp-acover, .lp-gcover, .lp-cover, .lp-mini, .lp-bar-art, .lp-np-thumb, .ml-c, .si-pic):not(#z) { border: 0 !important; background-origin: border-box; background-repeat: no-repeat; }
