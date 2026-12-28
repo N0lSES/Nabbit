@@ -5738,3 +5738,7 @@ html:not(.k-on) :is(.k-tb, .k-back, .k-edge, .k-lamp, .k-logo, .k-name, .k-head,
 .me-chip:not(#z):is(:hover, :focus-visible) { color: var(--text); } .me-chip:focus-visible { outline: 1px solid var(--text); outline-offset: 1px; }
 .me-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .me-chip canvas { flex: none; image-rendering: pixelated; }
 .set-ver { width: 100%; border-width: 1px 0 0; border-style: solid; background: none; font-family: var(--mono); text-align: left; cursor: pointer; } .set-ver:hover { color: var(--text); }
+
+/* Pitch's engine, beside its value (only while the slider is Pitch; not on the full-screen bar, which is too narrow) */
+.lp-speed-on .dd { flex: 0 1 auto; width: auto; margin: -3px 0 -3px auto; } .lp-speed-on .pk-val { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .lp-speed-on em { flex: none; } .lp-speed-on .dd .pk-btn { height: 20px; min-height: 0; padding: 0 6px; font-size: 10px; } .lp-speed-on .dd + em { margin-left: 0; }
+.lp-speed:not(.as-pitch) .lp-speed-on .dd, .lp-speed.in-bar .lp-speed-on .dd { display: none; } .lp-speed:not(.as-pitch) .lp-speed-on em, .lp-speed.in-bar .lp-speed-on em { margin-left: auto; }

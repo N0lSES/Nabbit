@@ -2598,7 +2598,7 @@
     // (once on it stays on while the slider is Pitch, at 0 too: no switching as you drag across it)
     const want = away(shift) || (pitchOn && pitchView && $('lp-speed-on').checked);
     if (want) {
-      if (window.PlayerFx.useAlgo) window.PlayerFx.useAlgo(el, 'pv'); // (its own engine: not Audio Tools' settings)
+      if (window.PlayerFx.useAlgo) window.PlayerFx.useAlgo(el, pitchView || semisSet() ? pitchEng : 'pv'); // (its own engine: not Audio Tools' settings)
       window.PlayerFx.pitch(el, shift, pitchOn ? {} : { dip: !el.paused && !mix });
     } else if (pitchOn) window.PlayerFx.pitch(el, null, { dip: !el.paused && !mix });
   }
@@ -3773,6 +3773,32 @@
   // Or Pitch: higher or lower by semitones, the speed left as it is (a slider of its own, #lp-pitch,
   // shown in its place; it adds to Speed or Stretch).
   let sliderMode = 'speed', pitchView = false;
+  // Pitch's engine, picked beside it (lib/audio's, as in Audio Tools; not Chord: that one needs notes). Kept for next time.
+  // A song open in Audio Tools → Change pitch and tempo has the engine picked there, so for it this is the same one.
+  const PITCH_ENGS = [
+    ['pv', 'Phase vocoder', 'Smooth: best on full mixes and held notes'],
+    ['wsola', 'WSOLA', 'Keeps drums punchy and voices natural; can double a little on dense mixes'],
+    ['pro', 'Pro', 'A finer phase vocoder that keeps the formants, so voices don\'t go chipmunk'],
+    ['mono', 'Mono', 'For one voice or instrument, formants kept. Not for full mixes'],
+    ['resynth', 'Resynth', 'Robot: the sound sung on one steady note'],
+  ];
+  let pitchEng = 'pv';
+  try { const v = localStorage.getItem('nabbit.sliderPitchEng'); if (PITCH_ENGS.some((x) => x[0] === v)) pitchEng = v; } catch { /* the usual one */ }
+  const engSel = $('lp-pitch-eng');
+  engSel.append(...PITCH_ENGS.map(([v, text, tip]) => { const o = new Option(text, v); o.title = tip; return o; }));
+  engSel.addEventListener('change', () => {
+    const v = engSel.value;
+    if (ptFor(current)) window.PlayerFx.setPitchAlgo(v);
+    else { pitchEng = v; try { localStorage.setItem('nabbit.sliderPitchEng', v); } catch { /* not kept */ } }
+    applySpeed();
+  });
+  function paintEng() {
+    const v = ptFor(current) && window.PlayerFx ? window.PlayerFx.pitchAlgo : pitchEng, known = PITCH_ENGS.find((x) => x[0] === v);
+    let extra = engSel.querySelector('[data-extra]'); // (Chord, set in Audio Tools)
+    if (known && extra) { extra.remove(); extra = null; } else if (!known && !extra) { extra = new Option('Chord', v); extra.dataset.extra = '1'; engSel.append(extra); }
+    if (engSel.value !== v) engSel.value = v;
+    engSel.title = `Pitch engine. ${known ? `${known[1]}: ${known[2]}` : 'Chord: set in Audio Tools'}`;
+  }
   const semisSet = () => ($('lp-speed-on').checked ? Math.max(-12, Math.min(12, Number($('lp-pitch').value) || 0)) : 0);
   const pitchK = () => 2 ** (semisSet() / 12);
   const sliderRate = () => ($('lp-speed-on').checked ? Math.max(0.5, Math.min(4, 1 + Number($('lp-speed').value) / 100)) : 1);
@@ -3825,6 +3851,7 @@
     if (lab) lab.classList.toggle('stretch', as === 'stretch');
     const box = $('lp-speed').parentElement;
     box.classList.toggle('as-pitch', pitchView);
+    paintEng();
     $('lp-speed').title = isSt ? 'Stretch: faster or slower, the pitch kept. Scroll in semitone steps; right-click: Pitch · double-click: 100%' : 'Speed: like a record (faster is higher). Scroll for one semitone; right-click: Stretch · double-click: 100%';
     $('lp-speed').disabled = !on || !!along; // (listening along: the host's)
     $('lp-pitch').disabled = !on || !!along;

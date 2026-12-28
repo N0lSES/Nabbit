@@ -424,3 +424,4 @@ body.vp-watching :is(.k-edge, .k-back, .k-lamp) { display: none; } body.vp-watch
 /* Another version of the song: under its title and artist. The tempo and key below are always whole. */
 .lp-np-djrow { flex-wrap: wrap; gap: 2px 16px; } .lp-np-djrow .lp-np-dj { flex: 0 1 auto; max-width: 100%; white-space: normal; overflow: visible; } .lp-np-vers { margin-top: 0; gap: 0 16px; }
 .lp-np-alt:not(#z) { height: 24px; padding: 0; border: 0 !important; background: none !important; color: var(--soft); font: 16px/24px var(--mono); letter-spacing: 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; } .lp-np-alt:not(#z):is(:hover, [aria-expanded="true"]) { color: var(--text); }
+.lp-speed-on .dd .pk-btn:not(#z) { height: 24px; min-height: 0; padding: 0 8px; gap: 8px; font: 16px/24px var(--mono) !important; color: var(--text) !important; }
