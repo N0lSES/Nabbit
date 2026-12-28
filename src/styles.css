@@ -5729,3 +5729,6 @@ body.vp-in-pip .vp-tip img { width: 128px; }
 #of-todo-list li.done::before { background: var(--red); border-color: var(--red); }
 #of-todo-list li b { flex: none; min-width: 46px; }
 #of-todo-list li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+
+/* What the new look adds (look.js, look-pages.js) isn't there without look.css: Classic, or a theme with styles of its own. */
+html:not(.k-on) :is(.k-tb, .k-back, .k-edge, .k-lamp, .k-logo, .k-name, .k-head, .k-glow, .k-i, .k-tools) { display: none; }

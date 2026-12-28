@@ -159,7 +159,10 @@ const downloadDir = () => resultDir('', 'mp4', 'download');
 const musicDownloadDir = () => resultDir('', 'mp3', 'download');
 const savedTheme = () => (THEMES.includes(readSettings().theme) ? readSettings().theme : 'dark'); // (dark until you pick another)
 try { nativeTheme.themeSource = savedTheme(); } catch { /* set again once ready */ }
-const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#1c1c1b' : '#ecece6');
+// Classic (Settings → Look → Theme preset): the look before this one, in the little windows too (src/look-off.js).
+const classicLook = () => readSettings().classic === true;
+const look = () => (classicLook() ? { query: { classic: '1' } } : {});
+const windowBackground = () => (classicLook() ? nativeTheme.shouldUseDarkColors ? '#0c0c0c' : '#e8e8e5' : nativeTheme.shouldUseDarkColors ? '#1c1c1b' : '#ecece6');
 // Window blur: Windows 11's acrylic material behind a see-through page (Settings → Appearance).
 // Needs Windows 11 22H2 (build 22621) or later. On by default there.
 const blurSupported = process.platform === 'win32' && Number(String(os.release()).split('.')[2] || 0) >= 22621;
@@ -630,7 +633,7 @@ function showSplash(patch) {
   splashWin.setMenuBarVisibility(false);
   splashWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   splashWin.webContents.on('will-navigate', (e) => e.preventDefault());
-  splashWin.loadFile(path.join(__dirname, 'src', 'splash.html'));
+  splashWin.loadFile(path.join(__dirname, 'src', 'splash.html'), look());
   splashWin.webContents.on('did-finish-load', () => {
     const a = readSettings().accent;
     if (/^#[0-9a-f]{6}$/i.test(a || '')) splashWin.webContents.insertCSS(`:root { --red: ${a} !important; }`).catch(() => {});
@@ -1036,6 +1039,10 @@ ipcMain.handle('settings-set', async (_e, patch = {}) => {
   if (p.videoDl && typeof p.videoDl === 'object') writeSettings({ videoDl: videoOpts.normalize({ ...readSettings().videoDl, ...p.videoDl }) });
   if ('shellMenu' in p && isWin && !!p.shellMenu !== !!readSettings().shellMenu) await setShellMenu(!!p.shellMenu);
   if ('theme' in p && THEMES.includes(p.theme)) { nativeTheme.themeSource = p.theme; writeSettings({ theme: p.theme }); }
+  if ('classic' in p && !!p.classic !== classicLook()) {
+    writeSettings({ classic: !!p.classic });
+    for (const w of BrowserWindow.getAllWindows()) if (w !== win && /[\\/]src[\\/][\w-]+\.html/.test(decodeURI(w.webContents.getURL()))) w.webContents.executeJavaScript(`window.nabbitClassic && window.nabbitClassic(${!!p.classic})`).catch(() => {});
+  }
   if ('accent' in p && (p.accent === '' || /^#[0-9a-f]{6}$/i.test(String(p.accent)))) { writeSettings({ accent: String(p.accent).toLowerCase() }); accentToJobs(); accentToSmall(); }
   settingsChanged();
   return settingsView();
@@ -6927,7 +6934,7 @@ function openMini() {
   miniWin.setAlwaysOnTop(true, 'floating');
   miniWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   miniWin.webContents.on('will-navigate', (e) => e.preventDefault());
-  miniWin.loadFile(path.join(__dirname, 'src', 'mini.html'));
+  miniWin.loadFile(path.join(__dirname, 'src', 'mini.html'), look());
   miniWin.webContents.on('did-finish-load', () => { accentToSmall(); if (nowState) miniWin.webContents.send('mini-state', nowState); });
   miniWin.once('ready-to-show', () => { miniWin.showInactive(); hidePopup(); updateTray(); });
   let moveTimer = null;
@@ -6954,7 +6961,7 @@ function showPopup(st) {
     popWin.setIgnoreMouseEvents(true);
     popWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     popWin.webContents.on('will-navigate', (e) => e.preventDefault());
-    popWin.loadFile(path.join(__dirname, 'src', 'song-popup.html'));
+    popWin.loadFile(path.join(__dirname, 'src', 'song-popup.html'), look());
     popWin.webContents.on('did-finish-load', () => { accentToSmall(); if (popWin.pending) { popWin.webContents.send('popup-show', popWin.pending); popWin.showInactive(); } });
     popWin.on('closed', () => { popWin = null; });
     popWin.pending = st;
@@ -7030,7 +7037,7 @@ function overlayShow() {
     overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     overlayWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     overlayWin.webContents.on('will-navigate', (e) => e.preventDefault());
-    overlayWin.loadFile(path.join(__dirname, 'src', 'overlay.html'));
+    overlayWin.loadFile(path.join(__dirname, 'src', 'overlay.html'), look());
     overlayWin.webContents.on('did-finish-load', async () => {
       const wc = overlayWin.webContents, a = readSettings().accent;
       if (/^#[0-9a-f]{6}$/i.test(a || '')) wc.insertCSS(`:root { --red: ${a} !important; }`).catch(() => {});
@@ -7095,7 +7102,7 @@ function showJobsPopup() {
   });
   jobsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   jobsWin.webContents.on('will-navigate', (e) => e.preventDefault());
-  jobsWin.loadFile(path.join(__dirname, 'src', 'jobs.html'));
+  jobsWin.loadFile(path.join(__dirname, 'src', 'jobs.html'), look());
   jobsWin.webContents.on('did-finish-load', accentToJobs);
   jobsWin.once('ready-to-show', () => {
     jobsWin.webContents.send('jobs-snapshot', [...jobInfo.values()].filter((j) => !j.dismissed));
@@ -7126,13 +7133,13 @@ function showConvWin() {
   convWin = new BrowserWindow({
     width: w, height: h, minWidth: 420, minHeight: 240,
     x: Math.round(area.x + (area.width - w) / 2), y: Math.round(area.y + (area.height - h) / 2),
-    frame: false, show: false, backgroundColor: '#292929', title: 'Nabbit · Converting',
+    frame: false, show: false, backgroundColor: classicLook() ? '#0c0c0c' : '#292929', title: 'Nabbit · Converting',
     icon: path.join(__dirname, 'src', 'assets', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   convWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   convWin.webContents.on('will-navigate', (e) => e.preventDefault());
-  convWin.loadFile(path.join(__dirname, 'src', 'convwin.html'));
+  convWin.loadFile(path.join(__dirname, 'src', 'convwin.html'), look());
   convWin.webContents.on('did-finish-load', () => {
     const a = readSettings().accent;
     if (/^#[0-9a-f]{6}$/i.test(a || '')) convWin.webContents.insertCSS(`:root { --red: ${a} !important; }`).catch(() => {});

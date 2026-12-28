@@ -182,6 +182,7 @@
     closeMenu(); $('tags').hidden = true;
     cur = { ...p, web: p.url, id: null, info: null, a: 0, tried: [], mode: '', ms: null, cues: [], sub: '' };
     wave = null; gone = 0; drag = false; // (a bar held as another file opened: let go)
+    if (window.nabbitClassic) window.nabbitClassic(!!p.classic);
     if (p.accent) { const [r, g, b] = hex(p.accent); root.style.setProperty('--red', p.accent); root.style.setProperty('--tint', p.accent === '#ebebe6' ? 'var(--text)' : p.accent); root.style.setProperty('--on-red', 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? '#0c0c0c' : '#fff'); } else { root.style.removeProperty('--red'); root.style.removeProperty('--tint'); root.style.removeProperty('--on-red'); }
     body.dataset.kind = p.kind;
     if (p.kind === 'video') { root.dataset.film = ''; if (side === 'lyr') setSide(''); } else { delete root.dataset.film; if (was === 'video' && side) setSide(''); }

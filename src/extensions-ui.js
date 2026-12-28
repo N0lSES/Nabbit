@@ -17,7 +17,7 @@
   function look(t) {
     const L = window.NabbitLook; if (!L) return;
     const css = String((t && (t.sheet != null ? t.sheet : t.css)) || '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import[^;]*;/g, '').replace(/(^|\})\s*(:root|html|body|:root\s*,\s*body)[^{}]*\{[^{}]*\}/g, '$1').replace(/@font-face\s*\{[^{}]*\}/g, '');
-    L.on = !css.replace(/[\s}]/g, '');
+    L.block('plugin', !!css.replace(/[\s}]/g, ''));
   }
   function applyTheme(t) {
     if (!('adoptedStyleSheets' in document)) return;

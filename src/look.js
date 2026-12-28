@@ -6,8 +6,8 @@
 //   background     grunge, the page's name very large and faint, and (fx.js) drifting points tied to the mouse
 //   mouse light    a dithered patch of light on the panel under the mouse
 //   strokes        the rough brush stroke under what's picked (drawn once per theme; look.css places it)
-// The styles are in look.css. A plug-in theme with styles of its own is made for Nabbit's older look, so both are
-// switched off while one is on.
+// The styles are in look.css. Classic (a theme preset) is Nabbit's older look, styles.css alone, and a plug-in theme with
+// styles of its own is made for that one: this and look.css are switched off for both.
 (() => {
   'use strict';
   const root = document.documentElement, link = document.getElementById('look-css');
@@ -18,6 +18,9 @@
   const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
   const probe = canvas(1, 1).getContext('2d', { willReadFrequently: true });
   const rgb = (c) => { probe.fillStyle = '#000'; probe.fillStyle = c; probe.fillRect(0, 0, 1, 1); return [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  // What has it switched off: 'plugin' (a theme with styles of its own), 'classic' (Settings → Look → Theme preset).
+  const off = new Set();
+  if (link) { let c = false; try { c = localStorage.getItem('nabbit.preset') === 'classic'; } catch { /* the usual */ } if (root.dataset.look === 'small') c = new URLSearchParams(location.search).get('classic') === '1'; if (c) { off.add('classic'); link.disabled = true; } }
   const on = () => !!link && !link.disabled;
   const themed = new Set(); // told when the colours change
   const tell = (f) => { themed.add(f); return f; };
@@ -279,7 +282,9 @@
 
   window.NabbitLook = {
     get on() { return on(); }, set on(v) { if (link && link.disabled === !!v) { link.disabled = !v; switched(); } },
+    block(why, yes) { if (yes) off.add(why); else off.delete(why); this.on = !off.size; },
     get ink() { return ink; }, get light() { return light; }, at, still, raise, rgb, onTheme: tell,
   };
+  if (small) window.nabbitClassic = (yes) => window.NabbitLook.block('classic', yes);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

@@ -180,3 +180,4 @@ body[data-kind="video"] #row > .tune { display: none; }
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--rest); border: 2px solid var(--bg); }
 ::-webkit-scrollbar-track { background: var(--bg); }
+html:not(.k-on) :is(.k-back, .k-edge, .k-lamp, .k-logo, .k-head) { display: none; } /* (look.js's, without open-look.css) */
