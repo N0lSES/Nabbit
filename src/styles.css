@@ -5734,7 +5734,7 @@ body.vp-in-pip .vp-tip img { width: 128px; }
 html:not(.k-on) :is(.k-tb, .k-back, .k-edge, .k-lamp, .k-logo, .k-name, .k-head, .k-glow, .k-i, .k-tools) { display: none; }
 
 /* ---------- You, at the bottom of the sidebar (me-chip.js): your name and your Nabbit's head; opens your profile ---------- */
-.me-chip:not(#z) { flex: 0 1 auto; min-width: 0; margin-left: auto; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 4px; border: 0 !important; background: none; color: var(--muted); font: 11px var(--mono); cursor: pointer; }
+.me-chip:not(#z) { flex: 0 1 auto; order: -1; min-width: 0; margin-right: auto; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 4px; border: 0 !important; background: none; color: var(--muted); font: 11px var(--mono); cursor: pointer; }
 .me-chip:not(#z):is(:hover, :focus-visible) { color: var(--text); } .me-chip:focus-visible { outline: 1px solid var(--text); outline-offset: 1px; }
 .me-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .me-chip canvas { flex: none; image-rendering: pixelated; }
 .set-ver { width: 100%; border-width: 1px 0 0; border-style: solid; background: none; font-family: var(--mono); text-align: left; cursor: pointer; } .set-ver:hover { color: var(--text); }
