@@ -5,7 +5,7 @@
 (() => {
   const KEY = 'nabbit.preset';
   const PRESETS = [
-    ['nabbit', 'Nabbit', null, ['#0c0c0c', '#e9e9e6', '#ff2a1f']],
+    ['nabbit', 'Nabbit', null, ['#141414', '#ebebe6', '#8a8a86']],
     ['midnight', 'Midnight', '#4cc9ff', ['#0a0e17', '#dfe6f5', '#4cc9ff']],
     ['synthwave', 'Synthwave', '#ff3ea5', ['#120a1f', '#f3e6ff', '#ff3ea5']],
     ['terminal', 'Terminal', '#39ff6a', ['#050805', '#a6f7a6', '#39ff6a']],
@@ -27,7 +27,7 @@
     apply();
     // Its accent: set through the accent picker, so it's kept like one you picked.
     const p = PRESETS.find((x) => x[0] === id), pick = document.getElementById('st-accent');
-    const accent = p && p[2] ? p[2] : '#ff2a1f';
+    const accent = p && p[2] ? p[2] : '#ebebe6';
     if (pick) { pick.value = accent; pick.dispatchEvent(new Event('input', { bubbles: true })); pick.dispatchEvent(new Event('change', { bubbles: true })); }
     if (window.nabbitGlitch) window.nabbitGlitch();
   }

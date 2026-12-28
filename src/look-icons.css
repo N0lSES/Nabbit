@@ -1,0 +1,98 @@
+/* Nabbit's pixel icons and dither tiles, as masks: a cell is on or off. Made by the design tools, used by look.css. */
+:root {
+  --i-repeat: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAOklEQVR4XlWO0QoAMAgCdez/f9lhFLN7CS6TKCEhcAGPptYnIhbaymkC3FX/ML3c1R2DVXcMfsLE6QMf/gsQ56U5gwAAAABJRU5ErkJggg==");
+  --i-prev: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAANElEQVR4XlXOwQ0AMAgCQOj+O9NorFB+nglKCQDxIvDsUKk1khqSBkwLJh+IrsWsH/yfaLy0+wcRgWqk+AAAAABJRU5ErkJggg==");
+  --i-next: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAANUlEQVR4XlXOWQoAMAwC0Unvf2cLbcySL3kIJgQi8AnOyyrCtPC3VrOpmpNypKlWTf1G0gC4umQHEDXoZUQAAAAASUVORK5CYII=");
+  --i-shuffle: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAPUlEQVR4XlWOwQ0AMQjDbPbfORXXVj3yAVnEwjASLMKjvaUQDwwCek56NABqqh7qyq4HzK+yndd18z0xIyzsCxIIMs6MygAAAABJRU5ErkJggg==");
+  --i-vis: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAJUlEQVR4XmP8z4AEQBxGJmQRCIAJ/QerQBFCAlg1ImkhTSMGAADVlAYNPU0lDQAAAABJRU5ErkJggg==");
+  --i-mini: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAALUlEQVR4XmP8/58BDbAwMDAwooj9Z0JXwwBWBQFwA7CoIk4IZBaaMxgxnMUAAHw4BhIZPqgaAAAAAElFTkSuQmCC");
+  --i-lyr: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAKUlEQVR4XmP8/58BDTBiiDCwMCCLMYI0EFQFVkRAFdgkrGYxobuKgQEA5qgJDjOVeTkAAAAASUVORK5CYII=");
+  --i-minilib: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAMklEQVR4Xm2OQQoAMAzC4uj/v+ygl1E7jzGIsoloEYrHBBhNq+u0YG0Zfazq0ZGTp+AC1xULE9J2sNQAAAAASUVORK5CYII=");
+  --i-fx: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAANElEQVR4XmP8z8Dwn4GBgZEBBMAsJjATBTCBZSDyUIBVFcQUCAkGyKqgRmDViABQI7CoAgBtkQcRl0ENGgAAAABJRU5ErkJggg==");
+  --i-mute: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAOklEQVR4XlWOwQ0AMAgCj+6/s01FU+UjQRQUJAKZwCmhFykFZQT0uF3Ds6X1a2EeVuZBP95V7OpOOS9kPQkRvdp+qgAAAABJRU5ErkJggg==");
+  --i-out: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAOElEQVR4XmP8z4AOmDBEsAmxMIB0MsLV/gepAnFhBoKlQWbBBKHqIcbDBMEGwGwEcaAmIhwBtwIA4BAIFq4Vz8UAAAAASUVORK5CYII=");
+  --i-close: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAO0lEQVR4Xm2MSQ4AMAgC0f//mUaRLkm9QBAmSAABH4FsX/HWnEaFekS1NJvAQ7Nav6xrIp+HYaaGD2sBhwUOEEiZAyoAAAAASUVORK5CYII=");
+  --i-play: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAANklEQVR4XmP8/5+BgYGRAQkwgdn/GUASUAARQhFGCMGFUYXAwphCjCzIdkFsRgjBHQIRQnEXAICFCRRRY+NIAAAAAElFTkSuQmCC");
+  --i-pause: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAGUlEQVR4XmP8/58BBBjBJJjNBGaigEEhBAD1cAMQTTefWgAAAABJRU5ErkJggg==");
+  --i-playall: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAcAAAAHCAQAAABuW59YAAAALUlEQVR4XmP8/5+BkQEOmBgYGP4z/IfxQVwQgAqxIBSC1CBzGRFcqHEgWSSTATAMBxN5vetgAAAAAElFTkSuQmCC");
+  --i-shuffleall: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAcAAAAHCAQAAABuW59YAAAAL0lEQVR4XlWMMRIAIAzCgv//M17UDmaCFkgLBCksQhTUY1Rj/H5ca/AU8k9N97EBILsOBLDo14sAAAAASUVORK5CYII=");
+  --i-sort: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAcAAAAHCAQAAABuW59YAAAAMElEQVR4Xk2MSQoAMAwCJ9L/f9lCTEo9CK5lMIvSJ8Cng2o2aHozWJmclN+Z1s/HBf8ABxB+vP3fAAAAAElFTkSuQmCC");
+  --i-grid: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAcAAAAHCAQAAABuW59YAAAAIUlEQVR4XmP8/58BBBgZwDQTmAMHaFxGiFoYYIHoIU4vALlEBguYnDTIAAAAAElFTkSuQmCC");
+  --i-rows: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAcAAAAHCAQAAABuW59YAAAAEUlEQVR4XmNk+M9ANGCkQDEArm8DAUNY8LYAAAAASUVORK5CYII=");
+  --i-src1: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAcAAAAHCAQAAABuW59YAAAAKklEQVR4XmP8zwAG/xkYQRQTlAMSgHKhCkA0E5wD1sIE0QMjIXrhAI0LAFzZCAqHbiGyAAAAAElFTkSuQmCC");
+  --i-src2: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAcAAAAHCAQAAABuW59YAAAALklEQVR4XmP8/58BBBjBJAMLhGKACIK5UBmQIIgLlQEBJqhiKEDjMiKpZGBgAACoDgYPzWDS4QAAAABJRU5ErkJggg==");
+  --i-src3: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAO0lEQVR4Xl2OUQoAMAhCtfvfuaGLZPMjwl4ZIbWrRKAew8Magsu1qF25iuU7vzUhoTZVcF7wG6KS5v4ATWYIEFKUpKIAAAAASUVORK5CYII=");
+  --i-src4: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAGCAQAAAC7znxOAAAAJklEQVR4XmNgQID/DP9BHCawCIgJ5oJIiBAy+M8ElUUCmKqwCQEAOJIHBAI+Sv8AAAAASUVORK5CYII=");
+  --i-src5: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAOklEQVR4XmNkAIH/YBIEGBkYmFAEwJKMYBWMcFVwIRTAAjMBYSZEIxZVMNPA0iCDUdUxghyBsA/MBgAVagoPVQ+l9AAAAABJRU5ErkJggg==");
+  --i-src6: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAcAAAAHCAQAAABuW59YAAAAHUlEQVR4XmNk+M+ABJgYGBgYEXwQF0UeBTCSohcA5i8ECe8/3KoAAAAASUVORK5CYII=");
+  --i-src7: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAFCAQAAAA9Wg7gAAAAKUlEQVR4XmNkAIH/YBIEGBkYmFAEwJKMSCqggAmkFAUwgjQiCzIyMAAAFZUECr9GTmYAAAAASUVORK5CYII=");
+  --i-vid1: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAN0lEQVR4XmNggIH/MAYTlAESgApChGAqwDRICK4FwmZEEQADJgZGuAUQwMgCYyDMhNmIBLAIAQAN/AkMGJsLeAAAAABJRU5ErkJggg==");
+  --i-vid2: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAALUlEQVR4XmNgAIH/YBJBwzlQCUa4CiQA0wQD/5mQZSGAOCGsxoNcg3DXfwYGAPhSC/1t2TfWAAAAAElFTkSuQmCC");
+  --i-vid3: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAALUlEQVR4XmNk+M+ABpjQBRjgQowIKYQquCCyRqggshDUIoQQ3GaYEJJTsDgCADy/BBFL2O/FAAAAAElFTkSuQmCC");
+  --i-vid4: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAPklEQVR4Xl2NQQ4AIAjDhvH/X8Z0KFE5kABrCVHpToU0noWPcSWcUc4bqRTgdhxFrQD6CaANLfhHAoCFtXMBAwoKE4jCflYAAAAASUVORK5CYII=");
+  --i-vid5: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAJklEQVR4XmNkYGD4z4AMGJlQuGBAGyFGmEUw40ECcEFUd/1nYAAAv88DEUgcGPMAAAAASUVORK5CYII=");
+  --i-vid6: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAOElEQVR4XmWOQRIAIAgCwf//2YbUstyDBwQGQvi+goAdgfW05ghcro8uRRQcwceVWNnvDHVlR+1aBlQGEhhqsC4AAAAASUVORK5CYII=");
+  --i-gplay: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAJCAQAAABQpC4VAAAAKklEQVR4XmNg+M8ABUwMDDAOiAnlQJhgDozJwPAfwWSEMRlhChjhGiAAAG5TBgyBzVBDAAAAAElFTkSuQmCC");
+  --i-tick: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAGCAQAAAC7znxOAAAAJElEQVR4XmNkQAX/0fgM/yFCUAqFBRWESzGC9UJMgLDhAMlYAP9BDPem7Jo1AAAAAElFTkSuQmCC");
+  --i-toolbox: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAMElEQVR42mP8z8DAwPCfAQYYGRhYEEyYFON/hAooYGLAAFg1YlH1H10VTON/vMYDAAJ8ChLUzCbYAAAAAElFTkSuQmCC");
+  --i-player: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAM0lEQVR42mXOsQ3AMBACwHvL+69MihQ2CR0nITEJxpUFIl8qXvfk5SbIn2Z3hd31UP16AICFCRQXs+VuAAAAAElFTkSuQmCC");
+  --i-video: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAKUlEQVR42mP8/58BDTAxMDAwIvEZIULI6v4jVDEyMEJpfKqQzGIk10YAew4KEuTJwVMAAAAASUVORK5CYII=");
+  --i-note: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAANElEQVR42nWNSQoAMAwCx5D/fzk9VFJoUy+KuKgAwAQQPMhWMteQ+hTPdO3UZYzF8JP6UwuwYwcUaTMNqQAAAABJRU5ErkJggg==");
+  --i-disc: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAANUlEQVR42l3MQQoAMAwCwdX//9keQqmppzCQVQDCncALIOAFAHG/zFygTXlNd/iSvrzc4bkPGM0JEXdmIekAAAAASUVORK5CYII=");
+  --i-list: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAJElEQVR42mP8/5+BgYGR4T8DHDAxYADG/xhCWFSxMJBpFnEaAaydCQ6j1r0BAAAAAElFTkSuQmCC");
+  --i-person: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAANklEQVR42m2NQQ4AIAjDyuL/vzwPaESRS5NlHWEASASASrAo2ukIm+HWGtcWRIq1aBCv6c/HCagaCg0A0fZYAAAAAElFTkSuQmCC");
+  --i-cloud: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAM0lEQVR42mWOMQ4AMAgCD+L/v2wHHUxhITkNoOZXrc9FAD5g3QcsdES1ifz8wtNyJOWuB64RCQ0xl+rcAAAAAElFTkSuQmCC");
+  --i-swap: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAALklEQVR42o2MMQ4AIBDCWv//Z1wcTlxkIqTUMBKExZ2ASY0PBVgu0JwyqV9XHTep/Q0E1J9LtwAAAABJRU5ErkJggg==");
+  --i-page: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAMElEQVR4XmP8/58BARhBTCYkAQYGsDSqEFgQXYiBgYEFrBFsBkwjRAjZCiJVYTEeADrkCBUNfrrPAAAAAElFTkSuQmCC");
+  --i-folder: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAALElEQVR4XmP8/58BAhihNAMTjMEAk2JggQvBBRGq4IARrh4OWBBmYBpPohAAB70GEGNQ+6oAAAAASUVORK5CYII=");
+  --i-waves: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAANUlEQVR4XmP8zwAGIIoRwmSCcpEASAgBwFqYIBSyMKoquFlogAlmDxwwomoEOwMkBHUPDAAALNcGEeFUyVEAAAAASUVORK5CYII=");
+  --i-knobs: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAANElEQVR4XmP8z8Dwn4GBgZEBBMAsJjATBTCBZSDyUIBVFcQUCAkGyKqgRmDViABQI7CoAgBtkQcRl0ENGgAAAABJRU5ErkJggg==");
+  --i-keys: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAH0lEQVR4XmP8/5+BkQEE4DQTmIsCKBL6DzYcjsk2CwCZjAgMrybjDQAAAABJRU5ErkJggg==");
+  --i-fork: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAN0lEQVR4XlWNQRIAIAgCoen/X6axFI2by6oURu6wDdwVCsBXL1sJAOo7FmEStdWLtstCo3k+HxwRegsNVzFHHAAAAABJRU5ErkJggg==");
+  --i-pitch: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAOUlEQVR4XmVOgQkAMAiy0f8vN9KK0YQIFS0LAAhYLuFQ0IzUZAxn5AsuZNeCD1dn6CLY12/YGyzjArFrChSRplc9AAAAAElFTkSuQmCC");
+  --burst: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACkAAAApCAQAAAACach9AAAAeUlEQVR42u2USw6AMAhEGdP7X3lc2mr6IdAoEfZ9ofMBFO855KNIhtgyApKtmuDKE8xNuYjFsB0aNDw/jhr4kj3sqhYtl8hCLiA5bMrPL9E9URTFlXlkcIakLeI1kr7t2bTlRi3HaGTUjUholUwtwyOh8zu11F/F/pzaKhhHLtz9WgAAAABJRU5ErkJggg==");
+  --fade48: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAICAQAAABJqPfoAAAAU0lEQVR4Xo1QAQoAMQiy/f/PHVIWcR07QVhR6jJ3bDD4QgBnTBuQ1DhrvqP/WqDbVFZdaIcf6tMh1EUGaXX1K1Lm+3Dpfi3oUvsfwjVxLurjQsQDOUsqF5r1r5oAAAAASUVORK5CYII=");
+  --fade28: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAA4AAAAICAQAAABjGAZHAAAAOUlEQVR4XmP8/58BGTAy/EdgJrAMIxzDpMBiEEmQbiQdYD4DTBKiG0UXqiRCN8wkqLHk2YlDFwgAAFMcHBUZ6X8EAAAAAElFTkSuQmCC");
+  --sparse: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAQAAABuBnYAAAAAKElEQVR42mP8/5+BkQEJM/5nQAVMDAwMDAww0f8MDFhUIMniUEHIDAAtzhAATj6fpwAAAABJRU5ErkJggg==");
+  --t-video: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill-rule='evenodd'%3E%3Cpath d='M5 4H22V17L19 20H2V7ZM10 8V16L16.500 12Z'/%3E%3C/svg%3E");
+  --t-music: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill-rule='evenodd'%3E%3Cpath d='M8 4L20 2V15.500L17.500 18H13V13.500L15.500 11H16.500V7L11.500 7.800V19.500L9 22H4.500V17.500L7 15H8Z'/%3E%3C/svg%3E");
+  --t-convert: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill-rule='evenodd'%3E%3Cpath d='M3 10V6H14V2L21 8L19.300 10ZM21 14V18H10V22L3 16L4.700 14Z'/%3E%3C/svg%3E");
+  --t-trim: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill-rule='evenodd'%3E%3Cpath d='M4 4H8.500V7H6V17H8.500V20H2V6ZM20 20H15.500V17H18V7H15.500V4H22V18ZM10 8H14V16H10Z'/%3E%3C/svg%3E");
+  --t-compress: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill-rule='evenodd'%3E%3Cpath d='M9.500 2H14.500V5H18.500L12 10L5.500 5H9.500ZM3 11H21V13H3ZM9.500 22H14.500V19H18.500L12 14L5.500 19H9.500Z'/%3E%3C/svg%3E");
+  --t-editor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill-rule='evenodd'%3E%3Cpath d='M5 9H7V21H3V11ZM12 3H14V21H10V5ZM17 13H21V19L19 21H17Z'/%3E%3C/svg%3E");
+  --t-apps: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill-rule='evenodd'%3E%3Cpath d='M5 3H11V11H3V5ZM13 3H21V11H13ZM3 13H11V21H3ZM13 13H21V19L19 21H13Z'/%3E%3C/svg%3E");
+  --i-moon: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAANUlEQVR42n2NQQoAIAzD0rH/f7keHBMd2EtpDqkMYHYEkA1UmHgBBCMf5G7LZ9Zr3GoE8nAtpScKDlRFyHUAAAAASUVORK5CYII=");
+  --i-sun: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJCAQAAABKmM6bAAAAOUlEQVR42k2NMRIAMAjCAv//Mx2wniwCelFhFFRjoK1mgfJvtvYpZnrjMv2hK/mgDyuAEKr3fV//ACc9DRC/ATUjAAAAAElFTkSuQmCC");
+}
+#lp-repeat > svg { visibility: hidden; } #lp-repeat::before { --i: var(--i-repeat); --z: 18px; }
+#lp-prev > svg { visibility: hidden; } #lp-prev::before { --i: var(--i-prev); --z: 18px; }
+#lp-next > svg { visibility: hidden; } #lp-next::before { --i: var(--i-next); --z: 18px; }
+#lp-shuffle > svg { visibility: hidden; } #lp-shuffle::before { --i: var(--i-shuffle); --z: 18px; }
+#lp-vis > svg { visibility: hidden; } #lp-vis::before { --i: var(--i-vis); --z: 18px; }
+#lp-mini > svg { visibility: hidden; } #lp-mini::before { --i: var(--i-mini); --z: 18px; }
+#lp-lyr > svg { visibility: hidden; } #lp-lyr::before { --i: var(--i-lyr); --z: 18px; }
+#lp-minilib > svg { visibility: hidden; } #lp-minilib::before { --i: var(--i-minilib); --z: 18px; }
+#lp-fx > svg { visibility: hidden; } #lp-fx::before { --i: var(--i-fx); --z: 18px; }
+#lp-mute > svg { visibility: hidden; } #lp-mute::before { --i: var(--i-mute); --z: 18px; }
+#lp-out > svg { visibility: hidden; } #lp-out::before { --i: var(--i-out); --z: 18px; }
+#lp-close > svg { visibility: hidden; } #lp-close::before { --i: var(--i-close); --z: 18px; }
+#lp-play > svg { visibility: hidden; } #lp-play::before { --i: var(--i-play); --z: 18px; }
+.lp-bar.playing #lp-play::before { --i: var(--i-pause); }
+#lp-playall > svg { visibility: hidden; } #lp-playall::before { --i: var(--i-playall); --z: 14px; }
+#lp-shuffleall > svg { visibility: hidden; } #lp-shuffleall::before { --i: var(--i-shuffleall); --z: 14px; }
+#lp-sort > svg { visibility: hidden; } #lp-sort::before { --i: var(--i-sort); --z: 14px; }
+#lp-layout > svg { visibility: hidden; } #lp-layout::before { --i: var(--i-grid); --z: 14px; }
+#lp-layout[aria-pressed=true]::before { --i: var(--i-rows); }
+.lp-prov-i:nth-child(1) > :is(svg, .lp-prov-m) { visibility: hidden; } .lp-prov-i:nth-child(1)::before { --i: var(--i-src1); --z: 14px 14px; }
+.lp-prov-i:nth-child(2) > :is(svg, .lp-prov-m) { visibility: hidden; } .lp-prov-i:nth-child(2)::before { --i: var(--i-src2); --z: 14px 14px; }
+.lp-prov-i:nth-child(3) > :is(svg, .lp-prov-m) { visibility: hidden; } .lp-prov-i:nth-child(3)::before { --i: var(--i-src3); --z: 18px 18px; }
+.lp-prov-i:nth-child(4) > :is(svg, .lp-prov-m) { visibility: hidden; } .lp-prov-i:nth-child(4)::before { --i: var(--i-src4); --z: 18px 12px; }
+.lp-prov-i:nth-child(5) > :is(svg, .lp-prov-m) { visibility: hidden; } .lp-prov-i:nth-child(5)::before { --i: var(--i-src5); --z: 18px 18px; }
+.lp-prov-i:nth-child(6) > :is(svg, .lp-prov-m) { visibility: hidden; } .lp-prov-i:nth-child(6)::before { --i: var(--i-src6); --z: 14px 14px; }
+.lp-prov-i:nth-child(7) > :is(svg, .lp-prov-m) { visibility: hidden; } .lp-prov-i:nth-child(7)::before { --i: var(--i-src7); --z: 18px 10px; }
+.vp-nav-b:nth-child(1) { --i: var(--i-vid1); }
+.vp-nav-b:nth-child(2) { --i: var(--i-vid2); }
+.vp-nav-b:nth-child(3) { --i: var(--i-vid3); }
+.vp-nav-b:nth-child(4) { --i: var(--i-vid4); }
+.vp-nav-b:nth-child(5) { --i: var(--i-vid5); }
+.vp-nav-b:nth-child(6) { --i: var(--i-vid6); }

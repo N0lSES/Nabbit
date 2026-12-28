@@ -219,6 +219,7 @@ function renderPresets() {
 
 // ---------- Preset picker: the presets with collapsible groups (the select underneath keeps the value) ----------
 let pkGroups = new Map();
+window.cvPickerShow = () => pickerShow(); // (look-pages.js: a quick choice picked)
 const pkOpen = new Set(); // groups opened by hand
 function pickerShow() {
   const sel = $('cv-preset');
@@ -2063,8 +2064,8 @@ window.api.onNav(openToolFile);
 // 'settings-changed' as well as its own changes.
 let settings = null;
 // ---------- Accent colour (Settings → Appearance): the red used for highlights, meters and the like ----------
-const ACCENT_DEFAULT = '#ff2a1f';
-const ACCENTS = [['#ff2a1f', 'Red'], ['#ff7a1a', 'Orange'], ['#ffc21a', 'Amber'], ['#2ee66b', 'Green'], ['#1ad9c4', 'Teal'], ['#3d8bff', 'Blue'], ['#9b5cff', 'Violet'], ['#ff3fa4', 'Pink']];
+const ACCENT_DEFAULT = '#ebebe6'; // none: the text's own colour
+const ACCENTS = [['#ebebe6', 'None'], ['#ff2a1f', 'Red'], ['#ff7a1a', 'Orange'], ['#ffc21a', 'Amber'], ['#2ee66b', 'Green'], ['#1ad9c4', 'Teal'], ['#3d8bff', 'Blue'], ['#9b5cff', 'Violet'], ['#ff3fa4', 'Pink']];
 function applyAccent(hex) {
   const v = /^#[0-9a-f]{6}$/i.test(hex || '') ? hex.toLowerCase() : ACCENT_DEFAULT;
   const root = document.documentElement.style;
@@ -2075,12 +2076,12 @@ function applyAccent(hex) {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
     root.setProperty('--on-red', 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? '#0c0c0c' : '#fff');
   }
-  try { localStorage.setItem('nabbit.accent', v); } catch { /* none */ }
+  try { localStorage.setItem('nabbit.accentPick', v); } catch { /* none */ }
   const pick = $('st-accent');
   if (pick && document.activeElement !== pick) pick.value = v;
   for (const s of document.querySelectorAll('#st-swatches .st-sw')) { const on = s.dataset.c === v; s.classList.toggle('on', on); s.setAttribute('aria-checked', String(on)); }
 }
-try { applyAccent(localStorage.getItem('nabbit.accent')); } catch { /* default */ }
+try { applyAccent(localStorage.getItem('nabbit.accentPick')); } catch { /* default */ }
 {
   const box = $('st-swatches');
   for (const [c, name] of ACCENTS) {

@@ -53,6 +53,7 @@
     if (!moving && t - lastDraw < 31) { schedule(); return; }
     const dt = Math.min(0.1, (t - (lastDraw || t)) / 1000) || 1 / 60;
     lastDraw = t;
+    if (window.NabbitLook && window.NabbitLook.on) { cells(dt); schedule(); return; }
     g.clearRect(0, 0, w, h);
     // The lines' end eases to the pointer by time, not by frame: it keeps up however often this draws.
     const k = 1 - Math.exp(-dt * 30);
@@ -79,6 +80,24 @@
       g.beginPath(); g.arc(n.x, n.y, r, 0, 6.2832); g.fill();
     }
     schedule();
+  }
+  // Nabbit's look (look.js): the same points on its grid of 2 px cells, and dithered lines to the ones near the mouse,
+  // exactly on the mouse (nothing trails).
+  const small = document.createElement('canvas'), s = small.getContext('2d');
+  function cells(dt) {
+    const L = window.NabbitLook, W = Math.ceil(w / 2), H = Math.ceil(h / 2), REACH = 92, mx = m.x / 2, my = m.y / 2, c = L.ink.join(',');
+    if (small.width !== W || small.height !== H) { small.width = W; small.height = H; }
+    s.clearRect(0, 0, W, H);
+    for (const n of nodes) {
+      n.x = (n.x + n.vx * dt * 60 + w) % w; n.y = (n.y + n.vy * dt * 60 + h) % h;
+      const x = Math.round(n.x / 2), y = Math.round(n.y / 2), d = m.on ? Math.hypot(mx - x, my - y) : 1e9;
+      if (d < REACH) {
+        const near = 1 - d / REACH, k = Math.ceil(Math.max(Math.abs(mx - x), Math.abs(my - y))) || 1; s.fillStyle = `rgba(${c},.62)`;
+        for (let i = 0; i <= k; i++) { const f = i / k, a = Math.round(mx + (x - mx) * f), b = Math.round(my + (y - my) * f); if (L.at(a, b) < Math.min(1, near * 1.15 + 0.12) * (1 - f * 0.35)) s.fillRect(a, b, 1, 1); }
+        const z = near > 0.5 ? 3 : 2; s.fillRect(x - (z >> 1), y - (z >> 1), z, z);
+      } else { s.fillStyle = `rgba(${c},.3)`; const z = n.r > 2 ? 2 : 1; s.fillRect(x, y, z, z); }
+    }
+    g.clearRect(0, 0, w, h); g.imageSmoothingEnabled = false; g.drawImage(small, 0, 0, W * 2, H * 2);
   }
   const active = () => enabled && !reduce.matches && !document.hidden && !(window.NabbitLite && window.NabbitLite.reduceFx);
   function schedule() { if (!raf && active()) raf = requestAnimationFrame(frame); }

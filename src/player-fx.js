@@ -930,6 +930,20 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   let drawing = false, lastT = 0;
   const DB_MIN = -48;
   const xOfDb = (db, w) => Math.max(0, Math.min(1, (db - DB_MIN) / -DB_MIN)) * w;
+  const volIn = $('lp-vol');
+  function drawVolume(g, w, h) {
+    const W = Math.floor(w / 2), y0 = Math.max(0, Math.round((h - 20) / 4)), at = Math.round((Number(volIn.value) / 100) * (W - 3)), px = (x, y, a, b) => { if (a > 0) g.fillRect(x * 2, (y0 + y) * 2, a * 2, b * 2); };
+    g.clearRect(0, 0, w, h); g.fillStyle = getComputedStyle(vm).getPropertyValue('--text').trim() || '#ebebe6';
+    [['L', 0], ['R', 6]].forEach(([ch, y]) => {
+      const n = Math.round((xOfDb(lvl[ch] > 1e-6 ? 20 * Math.log10(lvl[ch]) : -120, 1)) * Math.max(0, at - 1));
+      g.globalAlpha = 1; px(0, y, n, 3); g.globalAlpha = 0.45; px(n, y + 1, at - 1 - n, 1);
+    });
+    g.globalAlpha = 0.45; px(at + 3, 4, W - at - 3, 1); g.globalAlpha = 1; px(at, 0, 2, 10);
+  }
+  if (volIn) { // moved while nothing plays, or set from elsewhere
+    const again = () => { const v = window.NabbitLook && window.NabbitLook.on && fit(vm); if (v) drawVolume(v.g, v.w, v.h); };
+    volIn.addEventListener('input', again); new MutationObserver(again).observe(volIn, { attributes: true, attributeFilter: ['style'] }); new ResizeObserver(again).observe(vm); if (window.NabbitLook) window.NabbitLook.onTheme(again);
+  }
   function drawMeter(t, dt, live) {
     const v = fit(vm);
     if (!v) return;
@@ -942,6 +956,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
       if (pk >= 0.999) lvl[`clip${ch}`] = t; // reached full scale: clipping at the output
       if (lvl[ch] >= lvl[`hold${ch}`] || t - lvl[`hold${ch}At`] > 1200) { lvl[`hold${ch}`] = lvl[ch]; lvl[`hold${ch}At`] = t; }
     }
+    if (window.NabbitLook && window.NabbitLook.on) { drawVolume(g, w, h); return; }
     g.clearRect(0, 0, w, h);
     const bh = Math.floor((h - 2) / 2), red = css('--red'), text = css('--text'), line = css('--line');
     const m = 6; // the clip light at the right end

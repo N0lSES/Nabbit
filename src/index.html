@@ -5,6 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; connect-src 'self' blob: http://127.0.0.1:*; media-src 'self' file: blob: http://127.0.0.1:*; img-src 'self' https: data: nbcover: nbtheme: http://127.0.0.1:*; font-src 'self' data: nbtheme:" />
   <title>Nabbit</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="look.css" id="look-css" />
 </head>
 <body>
   <!-- Title bar drawn by the app (so it fades with the theme); Windows adds the window buttons on the right -->
@@ -12,6 +13,8 @@
     <label class="gs" title="Search everything (Ctrl+K)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
       <input id="gs-input" type="text" placeholder="Search songs, albums, artists, or paste a link" spellcheck="false" autocomplete="off" aria-label="Search everything" aria-expanded="false" aria-autocomplete="list" />
       <kbd>Ctrl K</kbd></label><span class="ticks run tb-ticks" aria-hidden="true"></span>
+    <button type="button" class="k-tb k-theme" id="k-theme" title="Light or dark" aria-label="Light or dark"></button>
+    <button type="button" class="k-tb k-jobs" id="k-jobs" aria-controls="recent" aria-expanded="false" title="Running jobs and recent downloads"><span>Jobs</span><b></b><i aria-hidden="true"></i></button>
     <div class="tb-ctrl hidden" id="tb-ctrl">
       <button type="button" id="tb-min" aria-label="Minimize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" stroke-width="1"/></svg></button>
       <button type="button" id="tb-max" aria-label="Maximize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path class="i-max" d="M.5.5h9v9h-9z" fill="none" stroke="currentColor" stroke-width="1"/><path class="i-restore" d="M2.5.5h7v7M.5 2.5h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1"/></svg></button>
@@ -23,9 +26,9 @@
     </div>
     <!-- Toolbox / Player / Video: the tools, a music player for your own files, a video player -->
     <div class="mode-switch" id="mode-switch" role="radiogroup" aria-label="Mode">
-      <button type="button" data-mode-sw="toolbox" role="radio" aria-checked="true" class="on">Toolbox</button>
-      <button type="button" data-mode-sw="player" role="radio" aria-checked="false">Player<span class="mode-eq" id="mode-eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
-      <button type="button" data-mode-sw="video" role="radio" aria-checked="false">Video</button>
+      <button type="button" data-mode-sw="toolbox" role="radio" aria-checked="true" class="on" title="Toolbox"><i class="k-i a" aria-hidden="true"></i><span class="k-w">Toolbox</span></button>
+      <button type="button" data-mode-sw="player" role="radio" aria-checked="false" title="Player"><i class="k-i b" aria-hidden="true"></i><span class="k-w">Player</span><span class="mode-eq" id="mode-eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
+      <button type="button" data-mode-sw="video" role="radio" aria-checked="false" title="Video"><i class="k-i c" aria-hidden="true"></i><span class="k-w">Video</span></button>
     </div>
     <div class="bars run brand-bars" aria-hidden="true"></div>
     <!-- Player mode's sidebar: the library -->
@@ -1671,6 +1674,7 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
 
   <script src="start-page.js"></script>
   <script src="lite.js"></script>
+  <script src="look.js"></script>
   <script src="audio-out.js"></script>
   <script src="lazy-list.js"></script>
   <script src="marquee.js"></script>
@@ -1803,5 +1807,6 @@ slsk://user/path/folder/   ·   a .csv or .txt list (drop it here)
   <script src="discord-bot-ui.js"></script>
   <script src="glow.js"></script>
   <script src="now-tabs.js"></script>
+  <script src="look-pages.js"></script>
 </body>
 </html>

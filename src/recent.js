@@ -15,21 +15,24 @@
   let hidden;
   try { hidden = localStorage.getItem('nabbit.recentHidden') === '1'; } catch { hidden = false; }
   let overlay = false;
+  const pop = () => !!(window.NabbitLook && window.NabbitLook.on); // Jobs in the title bar opens it (look.css)
   function layout() {
-    const show = wide.matches ? !hidden : overlay;
+    const side = wide.matches && !pop(), show = side ? !hidden : overlay;
     document.body.classList.toggle('recent-on', show);
-    document.body.classList.toggle('recent-over', show && !wide.matches);
+    document.body.classList.toggle('recent-over', show && !side);
     toggle.setAttribute('aria-expanded', String(show));
   }
   toggle.addEventListener('click', () => {
-    if (wide.matches) { hidden = !hidden; try { localStorage.setItem('nabbit.recentHidden', hidden ? '1' : '0'); } catch { /* none */ } }
+    if (wide.matches && !pop()) { hidden = !hidden; try { localStorage.setItem('nabbit.recentHidden', hidden ? '1' : '0'); } catch { /* none */ } }
     else overlay = !overlay;
     layout();
   });
   wide.addEventListener('change', () => { overlay = false; layout(); });
   document.addEventListener('mousedown', (e) => {
-    if (overlay && !wide.matches && !box.contains(e.target) && !toggle.contains(e.target) && !menu.contains(e.target)) { overlay = false; layout(); }
+    if (overlay && (pop() || !wide.matches) && !box.contains(e.target) && !toggle.contains(e.target) && !menu.contains(e.target)) { overlay = false; layout(); }
   });
+  if (window.NabbitLook) window.NabbitLook.onTheme(() => layout()); // (the look switched on or off: a column again, or a popout)
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && overlay && pop() && menu.classList.contains('hidden')) { overlay = false; layout(); } });
   layout();
 
   // ---------- The list ----------

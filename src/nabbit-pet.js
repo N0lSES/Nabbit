@@ -828,6 +828,7 @@
     const b = (now - live.at) / live.period;
     return { n: Math.floor(b), ph: b - Math.floor(b), period: live.period };
   }
+  window.NabbitBeat = () => beatNow(performance.now()); // (look.js: the pixel logo dances to it)
   // The logos (title bar, sidebar) dance too, to the same beat: a nod down on each beat and a sway
   // over two, a little bigger on the sidebar's. Still when nothing's playing.
   let logoStill = true;

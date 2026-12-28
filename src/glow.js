@@ -42,6 +42,22 @@
   }
   const on = () => level !== 'off' && !root.classList.contains('perf-mode') && document.body.classList.contains('mode-player');
 
+  // Nabbit's look (look.js): the glow thins out in dots on the 2 px grid instead of fading. The same colours,
+  // blurred at a quarter of the size, then each cell on or off.
+  const dots = document.createElement('canvas'), dg = dots.getContext('2d'), soft = document.createElement('canvas'), sg = soft.getContext('2d', { willReadFrequently: true });
+  dots.className = 'k-glow'; box.append(dots);
+  function dither(yes) {
+    const L = window.NabbitLook, use = !!(L && L.on);
+    cv.classList.toggle('k-off', use); dots.classList.toggle('on', use && yes); if (!use || !yes) return;
+    const W = Math.ceil(box.clientWidth / 2), H = Math.ceil(box.clientHeight / 2); if (!W || !H) return;
+    if (dots.width !== W || dots.height !== H) { dots.width = W; dots.height = H; soft.width = Math.ceil(W / 4); soft.height = Math.ceil(H / 4); }
+    const w = soft.width, h = soft.height, k = 8, x = parseFloat(cv.style.left) / k, y = parseFloat(cv.style.top) / k, cw = parseFloat(cv.style.width) / k, ch = parseFloat(cv.style.height) / k;
+    sg.clearRect(0, 0, w, h); sg.filter = 'blur(6px) saturate(1.6)'; sg.drawImage(cv, x - cw * 0.09, y - ch * 0.09, cw * 1.18, ch * 1.18); sg.filter = 'none';
+    dg.clearRect(0, 0, W, H); dg.imageSmoothingQuality = 'high'; dg.drawImage(soft, 0, 0, W, H);
+    const im = dg.getImageData(0, 0, W, H), d = im.data; // (its colours are kept, only how much of it shows is dithered)
+    for (let j = 0, i = 3; j < H; j++) for (let n = 0; n < W; n++, i += 4) d[i] = d[i] / 255 * 0.8 > L.at(n, j) ? 255 : 0;
+    dg.putImageData(im, 0, 0); dots.dataset.level = level;
+  }
   let shown = false;
   function place() {
     const w = cov.offsetWidth, h = cov.offsetHeight;
@@ -79,7 +95,7 @@
     const s = on() ? source() : null;
     const isLoop = !!s && s === $('lp-loop');
     const crop = isLoop ? placeLoop(s) : null;
-    if (!s || (isLoop ? !crop : !place())) { if (shown) { shown = false; cv.classList.remove('on'); } return null; }
+    if (!s || (isLoop ? !crop : !place())) { if (shown) { shown = false; cv.classList.remove('on'); dither(false); } return null; }
     try {
       ctx.clearRect(0, 0, cv.width, cv.height);
       if (crop) ctx.drawImage(s, crop[0], crop[1], crop[2], crop[3], 0, 0, cv.width, cv.height);
@@ -88,6 +104,7 @@
     if (!shown) { shown = true; cv.classList.add('on'); }
     cv.dataset.level = level;
     cv.classList.toggle('loop', s === $('lp-loop'));
+    try { dither(true); } catch { /* a picture from a site that doesn't allow reading it: no dots */ dots.classList.remove('on'); cv.classList.remove('k-off'); }
     return s;
   }
 
@@ -108,6 +125,7 @@
     for (const ev of ['play', 'playing', 'loadeddata', 'seeked', 'pause']) v.addEventListener(ev, soon);
   }
   document.addEventListener('visibilitychange', soon);
+  if (window.NabbitLook) window.NabbitLook.onTheme(soon);
   soon();
 
   // ---------- Settings → Appearance ----------

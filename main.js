@@ -157,7 +157,7 @@ function resultDir(input, result, purpose) {
 // Where downloads go: Videos\Nabbit\Videos and Music\Nabbit\Music, or <yours>\Nabbit\{Videos,Music}\Downloads.
 const downloadDir = () => resultDir('', 'mp4', 'download');
 const musicDownloadDir = () => resultDir('', 'mp3', 'download');
-const savedTheme = () => (THEMES.includes(readSettings().theme) ? readSettings().theme : 'system');
+const savedTheme = () => (THEMES.includes(readSettings().theme) ? readSettings().theme : 'dark'); // (dark until you pick another)
 try { nativeTheme.themeSource = savedTheme(); } catch { /* set again once ready */ }
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#0c0c0c' : '#e8e8e5');
 // Window blur: Windows 11's acrylic material behind a see-through page (Settings → Appearance).

@@ -12,9 +12,17 @@
 
   // ---------- Themes ----------
   let sheet = null;
+  // A theme that only sets colours and fonts goes on top of Nabbit's look. One with styles of its own is made
+  // for the look before 0.14 (styles.css alone), so that comes back while it's on.
+  function look(t) {
+    const L = window.NabbitLook; if (!L) return;
+    const css = String((t && (t.sheet != null ? t.sheet : t.css)) || '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import[^;]*;/g, '').replace(/(^|\})\s*(:root|html|body|:root\s*,\s*body)[^{}]*\{[^{}]*\}/g, '$1').replace(/@font-face\s*\{[^{}]*\}/g, '');
+    L.on = !css.replace(/[\s}]/g, '');
+  }
   function applyTheme(t) {
     if (!('adoptedStyleSheets' in document)) return;
     if (!sheet) { sheet = new CSSStyleSheet(); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; }
+    look(t);
     if (!t) { sheet.replaceSync(''); document.documentElement.removeAttribute('data-ext-theme'); return; }
     const vars = Object.entries(t.vars || {}).map(([k, v]) => `${k}: ${v} !important;`).join(' ');
     const text = t.sheet != null ? t.sheet : `:root, body { ${vars} }\n${t.css || ''}`;
