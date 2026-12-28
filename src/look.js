@@ -184,6 +184,17 @@
   // ---------- The background ----------
   let back = null, wall = null, word = '';
   const dust = new Image(); dust.src = 'assets/look/grunge.png';
+  // The grunge picture has edges. Each piece runs into the next through a band of scattered dots, and every other row starts elsewhere.
+  function grime(W, H) {
+    const w = dust.width, h = dust.height, B = 88, X = w - B, Y = h - B, t = canvas(w, h).getContext('2d', { willReadFrequently: true }), out = new Uint8Array(W * H); t.drawImage(dust, 0, 0); const a = t.getImageData(0, 0, w, h).data;
+    const chance = (x, y) => { const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return n - Math.floor(n); };
+    for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
+      const c = chance(x, y); let r = Math.floor(y / Y), v = y - r * Y; if (r && v < B && c > v / B) { r--; v += Y; }
+      let u = x + (r % 3) * 184, k = Math.floor(u / X); u -= k * X; if (k && u < B && chance(y, x) > u / B) u += X;
+      out[i] = a[(v * w + u) * 4 + 3];
+    }
+    return out;
+  }
   async function paintBack() {
     if (!wall || !on() || !wall.clientWidth) return;
     try { await dust.decode(); } catch { return; }
@@ -195,11 +206,9 @@
       g.drawImage(pic, cut, 0, pic.width - cut, pic.height, -12, H - h + 10, (pic.width - cut) * S, h);
     }
     n.filter = 'blur(9px)'; n.drawImage(g.canvas, 0, 0); n.drawImage(g.canvas, 0, 0);
-    const big = g.getImageData(0, 0, W, H).data, near = n.getImageData(0, 0, W, H).data, d = canvas(W, H).getContext('2d', { willReadFrequently: true });
-    for (let y = 0; y < H; y += dust.height) for (let x = 0; x < W; x += dust.width) d.drawImage(dust, x, y);
-    const im = d.getImageData(0, 0, W, H), o = im.data;
+    const big = g.getImageData(0, 0, W, H).data, near = n.getImageData(0, 0, W, H).data, dirt = grime(W, H), im = g.createImageData(W, H), o = im.data;
     for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i += 4) {
-      const inWord = big[i + 3] > 128, a = inWord ? (at(x, y) < 0.55 ? 23 : 0) : o[i + 3] && near[i + 3] / 255 * 0.9 < at(x, y) ? 26 : 0;
+      const inWord = big[i + 3] > 128, a = inWord ? (at(x, y) < 0.55 ? 23 : 0) : dirt[i >> 2] && near[i + 3] / 255 * 0.9 < at(x, y) ? 26 : 0;
       o[i] = ink[0]; o[i + 1] = ink[1]; o[i + 2] = ink[2]; o[i + 3] = a;
     }
     wall.width = W; wall.height = H; wall.getContext('2d').putImageData(im, 0, 0);
