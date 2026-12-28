@@ -2203,12 +2203,12 @@ body.mode-player .brand-bars { display: none; }
 .lp-np-djrow { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .lp-np-djrow .lp-np-dj { flex: 1 1 auto; min-width: 0; }
 /* The version buttons stay side by side on one line; the BPM / key text gives way (… with the rest on hover). */
-.lp-np-vers { display: flex; flex: none; gap: 4px; margin-left: auto; }
+.lp-np-vers { position: relative; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; } .lp-np-vers:not(:has(> button:not(.hidden))) { display: none; }
 .lp-np-vers.both .lp-v { display: none; }
 .lp-np-alt { margin-left: 0; flex: none; padding: 2px 6px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--panel) 70%, transparent); color: var(--text); font: 10px var(--mono); letter-spacing: .04em; cursor: pointer; white-space: nowrap; }
 .lp-np-alt:hover, .lp-np-alt[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
 .lp-np-alt.hidden { display: none; }
-.lp-alt-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; display: flex; flex-direction: column; min-width: 220px; max-width: 320px; max-height: 260px; overflow-y: auto; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+.lp-alt-menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 30; display: flex; flex-direction: column; min-width: 220px; max-width: 320px; max-height: 260px; overflow-y: auto; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
 .lp-alt-item { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: baseline; padding: 6px 8px; border: 0; border-radius: 5px; background: none; color: var(--text); font: 12px inherit; text-align: left; cursor: pointer; }
 .lp-alt-item:hover, .lp-alt-item:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .lp-alt-item b { color: var(--accent); font-weight: 600; font-size: 11px; }
