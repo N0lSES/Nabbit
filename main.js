@@ -159,7 +159,7 @@ const downloadDir = () => resultDir('', 'mp4', 'download');
 const musicDownloadDir = () => resultDir('', 'mp3', 'download');
 const savedTheme = () => (THEMES.includes(readSettings().theme) ? readSettings().theme : 'dark'); // (dark until you pick another)
 try { nativeTheme.themeSource = savedTheme(); } catch { /* set again once ready */ }
-const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#0c0c0c' : '#e8e8e5');
+const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#1c1c1b' : '#ecece6');
 // Window blur: Windows 11's acrylic material behind a see-through page (Settings → Appearance).
 // Needs Windows 11 22H2 (build 22621) or later. On by default there.
 const blurSupported = process.platform === 'win32' && Number(String(os.release()).split('.')[2] || 0) >= 22621;
@@ -7126,7 +7126,7 @@ function showConvWin() {
   convWin = new BrowserWindow({
     width: w, height: h, minWidth: 420, minHeight: 240,
     x: Math.round(area.x + (area.width - w) / 2), y: Math.round(area.y + (area.height - h) / 2),
-    frame: false, show: false, backgroundColor: '#0c0c0c', title: 'Nabbit · Converting',
+    frame: false, show: false, backgroundColor: '#292929', title: 'Nabbit · Converting',
     icon: path.join(__dirname, 'src', 'assets', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });

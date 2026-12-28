@@ -1,0 +1,28 @@
+/* Nabbit's look for its little windows (mini player, jobs, conversions, overlay, song popup, splash): on top of each
+   page's own styles. The main window's look is look.css. */
+@font-face { font-family: 'IBM VGA'; src: url(assets/fonts/IBMVGA-Nabbit.woff2) format('woff2'); }
+:root { --bg: #292929; --panel: #1f1f1f; --panel-2: #292929; --line: rgba(235,235,230,.13); --line-strong: #5a5a58; --text: #ebebe6; --muted: #bfbfba; --hover: rgba(235,235,230,.07); --err: #ebebe6; --red: #ebebe6; --shadow: transparent; --ink-filter: none;
+  --mono: 'IBM VGA', 'IBM Plex Mono', Consolas, monospace; --pixel: var(--mono); --display: 'Sui Generis', Michroma, Bahnschrift, sans-serif; --popline: #4a4a48; --btn: rgba(235,235,230,.1); }
+@media (prefers-color-scheme: light) { :root:not(.dark) { --bg: #dcdcd6; --panel: #ecece6; --panel-2: #dcdcd6; --line: rgba(34,34,34,.16); --line-strong: #8f8f89; --text: #222222; --muted: #4c4c4a; --hover: rgba(34,34,34,.07); --err: #222222; --red: #222222; --ink-filter: invert(1); --popline: #b0b0aa; --btn: rgba(34,34,34,.1); } }
+:where(body *:not(svg, svg *, .brand-title)) { font-family: var(--mono) !important; font-size: 16px !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none !important; box-shadow: none !important; }
+body { font: 16px/18px var(--mono); } button { cursor: pointer; } button:not(:disabled):active { transform: translateY(2px); } :focus-visible { outline: 2px solid var(--text) !important; outline-offset: -2px; }
+.card, body:has(> #total) { border: 2px solid var(--popline) !important; background: var(--bg) !important; }
+header { background: none !important; color: var(--text) !important; } header img, .bg-logo { image-rendering: pixelated; filter: var(--ink-filter); animation: none !important; } header img { width: 20px !important; height: 20px !important; }
+header button { border: 0 !important; background: none !important; color: var(--text) !important; } header button:hover { transform: none !important; filter: brightness(1.25); }
+header .open, .row button, button.act { white-space: nowrap; border: 0 !important; padding: 0 6px !important; background: none !important; color: var(--text) !important; text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 1px; }
+.bar { border: 0 !important; padding: 0 !important; height: 6px !important; background: var(--btn) !important; } .bar > div, .bar > i { height: 6px !important; background: var(--text) !important; } .bar > div::after { display: none !important; }
+.job { border-bottom: 1px solid var(--line) !important; } .title::before { display: none !important; } .ico { border: 0 !important; background: var(--btn); }
+.cover { border: 0 !important; background-color: var(--btn) !important; } .kicker { color: var(--muted) !important; } .kicker i { display: none; } .pet { image-rendering: pixelated; }
+#tip { background: var(--panel-2) !important; color: var(--text) !important; border: 1px solid var(--popline); } #tip::before { display: none; }
+.ctl button { color: var(--muted) !important; } .ctl button:hover, .ctl #pp, #like.on { color: var(--text) !important; }
+.vol input::-webkit-slider-runnable-track { height: 18px !important; border: 0 !important; background: linear-gradient(var(--text) 0 0) 0 50% / var(--v, 80%) 6px no-repeat, linear-gradient(color-mix(in srgb, var(--text) 45%, transparent) 0 0) 0 50% / 100% 2px no-repeat !important; }
+.vol input::-webkit-slider-thumb { width: 4px !important; height: 18px !important; margin: 0 !important; background: var(--text) !important; }
+input[type=checkbox] { flex: none; -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin: 0; background: color-mix(in srgb, var(--text) 62%, transparent); -webkit-mask: var(--box) 0 0 / 16px 16px; mask: var(--box) 0 0 / 16px 16px;
+  --box: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'><path d='M0 0h2v1h-2zM0 1h1v6h-1zM0 7h2v1h-2zM6 0h2v1h-2zM7 1h1v6h-1zM6 7h2v1h-2z'/></svg>"); }
+input[type=checkbox]:checked { background: var(--text); --box: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'><path d='M0 0h2v1h-2zM0 1h1v6h-1zM0 7h2v1h-2zM6 0h2v1h-2zM7 1h1v6h-1zM6 7h2v1h-2zM2 2h4v4h-4z'/></svg>"); }
+/* the overlay's clock, on the game */
+.head b { font-size: 32px !important; line-height: 34px; } .head { color: #bfbfba; } .shade ~ .card { width: 700px; }
+/* the splash */
+.titlebar, .foot, .bars, .hud-tag, .prog-foot #sp-stage, .ticks { display: none !important; } body:has(.brand-title) { border: 2px solid var(--popline); background: var(--panel); }
+.brand-title { font: 700 34px/40px var(--display) !important; letter-spacing: 0 !important; text-transform: none !important; } .ver-line { margin: 4px 0 26px; color: var(--muted); } .ver-pill { border: 0 !important; padding: 0 !important; color: var(--muted) !important; }
+.bg-logo { width: 440px; height: 440px; opacity: .07; } .prog-box { border: 0 !important; padding: 0 !important; background: none !important; max-width: none; } .prog-box .sub { color: var(--muted); }

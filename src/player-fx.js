@@ -930,7 +930,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   let drawing = false, lastT = 0;
   const DB_MIN = -48;
   const xOfDb = (db, w) => Math.max(0, Math.min(1, (db - DB_MIN) / -DB_MIN)) * w;
-  const volIn = $('lp-vol');
+  const volIn = $('lp-vol') || $('vol'); // (vol: the small window's)
   function drawVolume(g, w, h) {
     const W = Math.floor(w / 2), y0 = Math.max(0, Math.round((h - 20) / 4)), at = Math.round((Number(volIn.value) / 100) * (W - 3)), px = (x, y, a, b) => { if (a > 0) g.fillRect(x * 2, (y0 + y) * 2, a * 2, b * 2); };
     g.clearRect(0, 0, w, h); g.fillStyle = getComputedStyle(vm).getPropertyValue('--text').trim() || '#ebebe6';

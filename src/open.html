@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-look="small">
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob:; worker-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; media-src 'self' file: blob: http://127.0.0.1:*; connect-src http://127.0.0.1:*" />
   <title>Nabbit</title>
   <link rel="stylesheet" href="open.css" />
+  <link rel="stylesheet" href="open-look.css" id="look-css" />
 </head>
 <body>
   <header id="bar" class="over">
@@ -77,6 +78,7 @@
     <p id="tags-note" role="status"></p>
     <div class="acts"><button class="solid" type="submit">Save</button><button id="tags-no" type="button">Cancel</button></div>
   </form>
+  <script src="look.js"></script>
   <script src="open.js"></script>
 </body>
 </html>

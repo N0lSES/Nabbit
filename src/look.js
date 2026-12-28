@@ -49,7 +49,8 @@
   Object.defineProperty(CanvasRenderingContext2D.prototype, 'font', { configurable: true, enumerable: true, get() { return font.get.call(this); }, set(v) { font.set.call(this, on() && /Space Mono|Silkscreen|IBM VGA|Consolas|monospace/.test(v) && parseFloat(v.match(/([\d.]+)px/)?.[1] || 0) < 30 ? "16px 'IBM VGA', Consolas, monospace" : v); } });
 
   // ---------- Main buttons ----------
-  const MAIN = 'button.primary, .search-btn, #lp-playall', END = 28, FRAMES = 16;
+  const small = root.dataset.look === 'small'; // the small window (open.html): its own page, the same parts
+  const MAIN = 'button.primary, .search-btn, #lp-playall, button.solid', END = 28, FRAMES = 16;
   const made = new Map(); // size and colours → the picture
   function raise(b) {
     const w = b.offsetWidth, h = b.offsetHeight; if (w < 8 || h < 8 || !on()) return;
@@ -85,7 +86,7 @@
     return pics.get(text);
   }
   const FONT = "'Sui Generis', Michroma, sans-serif";
-  const HEADS = '.hud-title h1, .set-head h1, .nh-hello > :first-child, .lp-home .ap-name, .si-title, .ch-when, .hp-title, .hp-top1-t, .apn-name, .vh-hero h2, .vh-show-top h2, .vh-page-h h2, .mtv-bar h2, .mtv-page-h, .mtv-hero-t h2, .mtv-top-info h1';
+  const HEADS = small ? '#title, #tags h2' : '.hud-title h1, .set-head h1, .nh-hello > :first-child, .lp-home .ap-name, .si-title, .ch-when, .hp-title, .hp-top1-t, .apn-name, .vh-hero h2, .vh-show-top h2, .vh-page-h h2, .mtv-bar h2, .mtv-page-h, .mtv-hero-t h2, .mtv-top-info h1';
   const heads = new Map(); // element → its drawing
   function heading(el) {
     const words = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join('').trim(), had = heads.get(el);
@@ -204,14 +205,14 @@
     wall.width = W; wall.height = H; wall.getContext('2d').putImageData(im, 0, 0);
   }
   const page = () => {
-    const b = document.body; if (b.classList.contains('mode-player')) return 'Player'; if (b.classList.contains('mode-video')) return 'Video';
+    const b = document.body; if (small) return b.dataset.kind === 'video' ? '' : 'Song'; if (b.classList.contains('mode-player')) return 'Player'; if (b.classList.contains('mode-video')) return 'Video';
     const h = document.querySelector('.content > .panel.active h1'); return h ? [...h.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join('').trim() : '';
   };
   let later = 0; const backSoon = (ms = 60) => { clearTimeout(later); later = setTimeout(paintBack, ms); };
   tell(() => backSoon(0));
 
   // ---------- The light under the mouse ----------
-  const LIT = '.searchbar, .video-card, .mu-album, .mu-results, .na-list, .vf-picks, .vf-many, .dl-options, .drop, .file-list:not(:empty), .cp-queue, .cp-set, .tm-segs, .ed-tool, .bq, .pc-in, .pc-box, .st-group, .recent, .lp-now, .hm-card, .hp-card, .hp-hero, .si-card, .cu-group, .cu-miss, .lp-fxpop, .lp-dj-pop, .lp-ctx, .lp-minilib, .gs-panel, .pk-pop, .rc-menu, .vp-set, .vp-keys, .vp-upnext, .vp-eps, .vh-recs-note, .vh-follow, .settings-box', R = 44;
+  const LIT = small ? '#lyr, .lp-fxpop, .menu, #tags' : '.searchbar, .video-card, .mu-album, .mu-results, .na-list, .vf-picks, .vf-many, .dl-options, .drop, .file-list:not(:empty), .cp-queue, .cp-set, .tm-segs, .ed-tool, .bq, .pc-in, .pc-box, .st-group, .recent, .lp-now, .hm-card, .hp-card, .hp-hero, .si-card, .cu-group, .cu-miss, .lp-fxpop, .lp-dj-pop, .lp-ctx, .lp-minilib, .gs-panel, .pk-pop, .rc-menu, .vp-set, .vp-keys, .vp-upnext, .vp-eps, .vh-recs-note, .vh-follow, .settings-box', R = 44;
   let lamp = null, lit = null, box = null, boxAt = 0, mouse = null, lampRaf = 0;
   function shine() {
     lampRaf = 0; const p = mouse && on() && !still() ? mouse.target.closest && mouse.target.closest(LIT) : null;
@@ -255,12 +256,12 @@
   function start() {
     const el = (tag, cls) => { const e = document.createElement(tag); e.className = cls; e.setAttribute('aria-hidden', 'true'); return e; };
     back = el('div', 'k-back'); wall = el('canvas', 'k-wall'); back.append(wall); document.body.prepend(back); document.body.append(el('div', 'k-edge')); lamp = el('canvas', 'k-lamp'); lamp.width = lamp.height = R * 2; document.body.append(lamp);
-    const l = document.querySelector('.brand .logo'), nm = document.querySelector('.brand-name');
+    const l = document.querySelector(small ? '#bar > img' : '.brand .logo'), nm = document.querySelector('.brand-name');
     if (l) { logo = el('canvas', 'k-logo'); l.after(logo); } if (nm) { name = el('canvas', 'k-name'); nm.append(name); }
     new ResizeObserver(() => backSoon(120)).observe(wall);
     bar(); switched();
-    new MutationObserver(soon).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
-    new MutationObserver(colours).observe(root, { attributes: true, attributeFilter: ['data-preset', 'data-ext-theme'] });
+    new MutationObserver(soon).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-kind'] });
+    new MutationObserver(colours).observe(root, { attributes: true, attributeFilter: ['data-preset', 'data-ext-theme', 'data-film'] });
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', colours);
   }
   let c1 = 0; const recolour = () => { readInk(); made.clear(); document.querySelectorAll(MAIN).forEach((b) => { b.kKey = ''; raise(b); }); for (const f of themed) f(ink, light); };

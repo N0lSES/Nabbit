@@ -70,11 +70,12 @@
     @keyframes shimmer { 0% { background-position: -40px 0; } 100% { background-position: 340px 0; } }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
   </style>
+  <link rel="stylesheet" href="look-win.css" />
 </head>
 <body>
   <div class="card" id="card">
     <header>
-      <img src="assets/icon.png" alt="" />
+      <img src="assets/look/logo.png" alt="" />
       <b>Jobs ▸</b><span class="count" id="count"></span>
       <button class="open" id="open" title="Open Nabbit">Open app</button>
       <button id="close" title="Close" aria-label="Close">✕</button>
