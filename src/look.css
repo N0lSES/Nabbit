@@ -366,7 +366,7 @@ h2::before { display: none; } h2 { color: var(--text); }
 .lp-cols, .lp-col { color: var(--soft); }
 .lp-osc:not(#z) { border: 0 !important; background: color-mix(in srgb, var(--lo) 42%, transparent) !important; opacity: .84; }
 .lp-bar:not(#z), .lp-status:not(#z) { background: color-mix(in srgb, var(--side) 92%, transparent) !important; border: 0 !important; } .lp-now:not(#z) { background: var(--glass) !important; border: 0 !important; border-left: 8px solid transparent !important; background-clip: padding-box !important; }
-.lp-volwrap canvas:not(#z) { top: 1px; height: 20px; } .lp-volwrap #lp-vol:not(#z) { opacity: 0; }
+.lp-volwrap canvas:not(#z) { top: 1px; height: 20px; width: calc(100% + 10px); right: auto; } .lp-volwrap #lp-vol:not(#z) { opacity: 0; }
 .lp-star, .lp-heart, .lp-dislike { color: var(--soft); } .lp-star.on, .lp-heart.on { color: var(--text) !important; } :is(.lp-heart, .sm-heart).on:not(#z) { color: var(--tint) !important; } .lp-tr.now .n::before, .lp-upnext li.now .lp-un-i { color: var(--tint); }
 :is(.lp-acover, .lp-cover, .lp-mini, .lp-bar-art):not([style*="url"]) { background-image: none; background-color: var(--btn); } .lp-cover { border: 0 !important; }
 .lp-sec:not(#z) { background: var(--glass) !important; } .lp-sec > summary { border: 0 !important; } .ed-chev:not(#z) { width: 6px; height: 10px; border: 0 !important; background: var(--soft); clip-path: polygon(0 0, 2px 0, 2px 2px, 4px 2px, 4px 4px, 6px 4px, 6px 6px, 4px 6px, 4px 8px, 2px 8px, 2px 10px, 0 10px); } .lp-secs .lp-nolyr:not(#z) { color: var(--soft); opacity: 1; }

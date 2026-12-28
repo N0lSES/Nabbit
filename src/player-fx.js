@@ -931,16 +931,23 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   const DB_MIN = -48;
   const xOfDb = (db, w) => Math.max(0, Math.min(1, (db - DB_MIN) / -DB_MIN)) * w;
   const volIn = $('lp-vol') || $('vol'); // (vol: the small window's)
-  // The volume: two solid bars (left and right) up to the handle, brighter as far as the music is loud, and a thin line after it.
+  // The volume: two solid bars (left and right) up to the handle, brighter as far as the music is loud, and a thin line after
+  // it. The handle is 0 dB: what effects push over that goes on past it, in the accent colour (nothing is held back; the
+  // further it goes the closer it gets to the end). The canvas is a little longer than the slider, for that at full volume.
+  const OVER = 10;
   function drawVolume(g, w, h) {
-    const W = Math.floor(w / 2), y0 = Math.max(0, Math.round((h - 18) / 4)), at = Math.round((Number(volIn.value) / 100) * (W - 2)), px = (x, y, a, b) => { if (a > 0) g.fillRect(x * 2, (y0 + y) * 2, a * 2, b * 2); };
-    const cs = getComputedStyle(vm), text = cs.getPropertyValue('--text').trim() || '#ebebe6';
-    g.clearRect(0, 0, w, h); g.fillStyle = text;
+    const E = Math.floor(w / 2), W = E - OVER / 2, y0 = Math.max(0, Math.round((h - 18) / 4)), at = Math.round((Number(volIn.value) / 100) * (W - 2)), px = (x, y, a, b) => { if (a > 0) g.fillRect(x * 2, (y0 + y) * 2, a * 2, b * 2); };
+    const cs = getComputedStyle(vm), text = cs.getPropertyValue('--text').trim() || '#ebebe6', tint = cs.getPropertyValue('--tint').trim() || text;
+    const set = out ? out.gain.value : 0, room = E - at - 2;
+    let far = 0;
+    g.clearRect(0, 0, w, h);
     [['L', 1], ['R', 5]].forEach(([ch, y]) => {
-      const n = Math.round((xOfDb(lvl[ch] > 1e-6 ? 20 * Math.log10(lvl[ch]) : -120, 1)) * at);
-      g.globalAlpha = 1; px(0, y, n, 3); g.globalAlpha = 0.45; px(n, y, at - n, 3);
+      const db = lvl[ch] > 1e-6 && set > 1e-4 ? 20 * Math.log10(lvl[ch] / set) : -120, n = Math.round(xOfDb(db, 1) * at);
+      g.fillStyle = text; g.globalAlpha = 1; px(0, y, n, 3); g.globalAlpha = 0.45; px(n, y, at - n, 3);
+      if (db > 0.05) { g.globalAlpha = 1; g.fillStyle = tint; const past = Math.max(1, Math.round(room * (1 - Math.exp((-db * 1.6) / room)))); far = Math.max(far, past); px(at + 2, y, past, 3); }
     });
-    g.globalAlpha = 0.45; px(at + 2, 4, W - at - 2, 1); g.globalAlpha = 1; g.fillStyle = cs.getPropertyValue('--tint').trim() || text; px(at, 0, 2, 9);
+    g.fillStyle = text; g.globalAlpha = 0.45; px(at + 2 + far, 4, W - at - 2 - far, 1);
+    g.globalAlpha = 1; g.fillStyle = tint; px(at, 0, 2, 9);
   }
   if (volIn) { // moved while nothing plays, or set from elsewhere
     const again = () => { const v = window.NabbitLook && window.NabbitLook.on && fit(vm); if (v) drawVolume(v.g, v.w, v.h); };
