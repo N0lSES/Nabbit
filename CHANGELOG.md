@@ -2,6 +2,40 @@
 
 Each version's section is posted as its GitHub release notes (`build.bat release`, see `scripts/release.js`).
 
+## 0.20.0
+
+The whole app has a new look, and so do its browser extension and the other Nabbit apps.
+
+### 🎨 The new look
+- **Black and white:** color comes from your covers, videos and pictures, plus your accent color on small things like slider handles
+- A pixel font that's easy to read, big titles that move, and a grainy background with dots that link up to your mouse
+- New buttons, sliders, checkboxes, lists and panels everywhere, the small window and the mini player included
+- **Dark by default.** The light and dark switch is at the top, next to Jobs
+- Everything in the player and Video is where it was
+- **Like the old look better?** Pick Classic in Settings → Look
+
+### 🎵 Player
+- **Pick the pitch engine** right beside the Pitch slider: Phase vocoder, WSOLA, Pro, Mono, Resynth or Chord
+- **Chord** sings the chord of the song's key, and Resynth its key note
+- **Formant slider** beside it, for the engines that can do it
+- The volume meter goes past the handle when effects push the sound over 0 dB
+- The MV, AI and E tags each have their own shape
+
+### ⏩ Skipping through songs
+- Skip two songs in a row and lyrics, videos, keys and the rest wait until you're 3 seconds into one
+- The song you're on gets its key and BPM first
+
+### 🐰 Around the app
+- Your Nabbit and your name are at the bottom left. Click them to open Friends
+- The version moved to Settings. Click it to see what's new
+
+### 🧩 Browser extension
+- The same new look
+
+### 🔧 Fixed
+- The song's key was cut off when a song had other versions
+- Chord in Audio Tools could sing off-key when the note was far from the voice
+
 ## 0.13.0
 
 The Video Downloader, redone.

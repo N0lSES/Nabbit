@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nabbit",
-  "version": "0.9.3",
+  "version": "0.10.0",
   "description": "Download, play or queue the page you're on, or any link, in the Nabbit app, sign Nabbit in to YouTube Music / SoundCloud / Spotify from here, and like, repost and comment on SoundCloud from Nabbit.",
   "icons": {
     "16": "icons/icon-16.png",
