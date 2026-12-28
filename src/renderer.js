@@ -2064,14 +2064,14 @@ window.api.onNav(openToolFile);
 // 'settings-changed' as well as its own changes.
 let settings = null;
 // ---------- Accent colour (Settings → Appearance): the red used for highlights, meters and the like ----------
-const ACCENT_DEFAULT = '#ebebe6'; // none: the text's own colour
-const ACCENTS = [['#ebebe6', 'None'], ['#ff2a1f', 'Red'], ['#ff7a1a', 'Orange'], ['#ffc21a', 'Amber'], ['#2ee66b', 'Green'], ['#1ad9c4', 'Teal'], ['#3d8bff', 'Blue'], ['#9b5cff', 'Violet'], ['#ff3fa4', 'Pink']];
+const ACCENT_DEFAULT = '#c63a30'; // Nabbit's red. In Nabbit's own look it's only on very small things (look.css: --tint)
+const ACCENTS = [['#c63a30', 'Red'], ['#ebebe6', 'None'], ['#ff7a1a', 'Orange'], ['#ffc21a', 'Amber'], ['#2ee66b', 'Green'], ['#1ad9c4', 'Teal'], ['#3d8bff', 'Blue'], ['#9b5cff', 'Violet'], ['#ff3fa4', 'Pink']];
 function applyAccent(hex) {
   const v = /^#[0-9a-f]{6}$/i.test(hex || '') ? hex.toLowerCase() : ACCENT_DEFAULT;
   const root = document.documentElement.style;
-  if (v === ACCENT_DEFAULT) { root.removeProperty('--red'); root.removeProperty('--on-red'); }
+  if (v === ACCENT_DEFAULT) { for (const p of ['--red', '--on-red', '--tint']) root.removeProperty(p); }
   else {
-    root.setProperty('--red', v);
+    root.setProperty('--red', v); root.setProperty('--tint', v === '#ebebe6' ? 'var(--text)' : v);
     // Text on the accent: dark on light colours (amber, green …), white on dark ones.
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
     root.setProperty('--on-red', 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? '#0c0c0c' : '#fff');

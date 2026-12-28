@@ -3736,7 +3736,7 @@
       gap(at, d);
       g.globalAlpha = 1;
     }
-    if (current || guest) { g.fillStyle = text; g.fillRect(Math.min(w - 1, Math.max(0, Math.round(px))), 0, 1, h); }
+    if (current || guest) { const tint = cs.getPropertyValue('--tint').trim(), wide = tint ? 2 : 1; g.fillStyle = tint || text; g.fillRect(Math.min(w - wide, Math.max(0, Math.round(px))), 0, wide, h); }
   }
   // Smooth while playing: redrawn when the playhead moves a pixel.
   let waveRaf = 0;

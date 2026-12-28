@@ -67,7 +67,7 @@
     shown = hex;
     const root = document.documentElement.style;
     if (!hex) { if (own) { let v = ''; try { v = localStorage.getItem('nabbit.accentPick') || ''; } catch { /* default */ } own(v); } return; }
-    root.setProperty('--red', hex);
+    root.setProperty('--red', hex); root.setProperty('--tint', hex);
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
     root.setProperty('--on-red', 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? '#0c0c0c' : '#fff');
     document.dispatchEvent(new CustomEvent('nabbit-accent', { detail: hex }));

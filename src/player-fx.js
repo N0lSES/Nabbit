@@ -931,14 +931,16 @@ registerProcessor('nabbit-time', NabbitTimeNode);
   const DB_MIN = -48;
   const xOfDb = (db, w) => Math.max(0, Math.min(1, (db - DB_MIN) / -DB_MIN)) * w;
   const volIn = $('lp-vol') || $('vol'); // (vol: the small window's)
+  // The volume: two solid bars (left and right) up to the handle, brighter as far as the music is loud, and a thin line after it.
   function drawVolume(g, w, h) {
-    const W = Math.floor(w / 2), y0 = Math.max(0, Math.round((h - 20) / 4)), at = Math.round((Number(volIn.value) / 100) * (W - 3)), px = (x, y, a, b) => { if (a > 0) g.fillRect(x * 2, (y0 + y) * 2, a * 2, b * 2); };
-    g.clearRect(0, 0, w, h); g.fillStyle = getComputedStyle(vm).getPropertyValue('--text').trim() || '#ebebe6';
-    [['L', 0], ['R', 6]].forEach(([ch, y]) => {
-      const n = Math.round((xOfDb(lvl[ch] > 1e-6 ? 20 * Math.log10(lvl[ch]) : -120, 1)) * Math.max(0, at - 1));
-      g.globalAlpha = 1; px(0, y, n, 3); g.globalAlpha = 0.45; px(n, y + 1, at - 1 - n, 1);
+    const W = Math.floor(w / 2), y0 = Math.max(0, Math.round((h - 18) / 4)), at = Math.round((Number(volIn.value) / 100) * (W - 2)), px = (x, y, a, b) => { if (a > 0) g.fillRect(x * 2, (y0 + y) * 2, a * 2, b * 2); };
+    const cs = getComputedStyle(vm), text = cs.getPropertyValue('--text').trim() || '#ebebe6';
+    g.clearRect(0, 0, w, h); g.fillStyle = text;
+    [['L', 1], ['R', 5]].forEach(([ch, y]) => {
+      const n = Math.round((xOfDb(lvl[ch] > 1e-6 ? 20 * Math.log10(lvl[ch]) : -120, 1)) * at);
+      g.globalAlpha = 1; px(0, y, n, 3); g.globalAlpha = 0.45; px(n, y, at - n, 3);
     });
-    g.globalAlpha = 0.45; px(at + 3, 4, W - at - 3, 1); g.globalAlpha = 1; px(at, 0, 2, 10);
+    g.globalAlpha = 0.45; px(at + 2, 4, W - at - 2, 1); g.globalAlpha = 1; g.fillStyle = cs.getPropertyValue('--tint').trim() || text; px(at, 0, 2, 9);
   }
   if (volIn) { // moved while nothing plays, or set from elsewhere
     const again = () => { const v = window.NabbitLook && window.NabbitLook.on && fit(vm); if (v) drawVolume(v.g, v.w, v.h); };
