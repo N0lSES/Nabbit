@@ -297,7 +297,7 @@ h2::before { display: none; } h2 { color: var(--text); }
 /* Apps */
 .na-list:not(#z) { padding: 8px 12px; border: 0 !important; } .na-card:not(#z) { border: 0 !important; background: none; } .na-thumb, .na-pic { border: 0 !important; background: var(--btn); } .na-thumb { width: 32px; height: 32px; }
 .na-t:not(#z) { padding: 4px 8px; min-height: 40px; } .na-chev { display: none; } .na-row:hover { background: var(--hover); } .na-card:has(.na-in) .na-row { background: var(--pick) 100% 0 / 48px 16px repeat-y, linear-gradient(var(--btn), var(--btn)) 0 0 / calc(100% - 48px) 100% no-repeat; image-rendering: pixelated; }
-.na-w { display: flex; gap: 14px; } .na-name { flex: 0 0 96px; white-space: nowrap; } .na-tag { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); } .na-state { color: var(--soft); }
+.na-w { display: flex; gap: 14px; } .na-name { flex: 0 0 128px; white-space: nowrap; } .na-tag { flex: 1; min-width: 0; overflow: hidden; display: block; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); } .na-state { color: var(--soft); }
 .na-in { border: 0 !important; padding: 12px 8px 20px; } .na-more { border-top: 2px solid var(--btn) !important; } .na-desc { color: var(--text); } .na-link:not(#z) { color: var(--text) !important; text-decoration: underline; text-underline-offset: 5px; }
 .na-dot { border-radius: 0 !important; background: var(--soft); } .na-dot.na-live { background: var(--text); } .na-main .primary:not(#z) { min-height: 32px; }
 
