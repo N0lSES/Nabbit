@@ -2969,7 +2969,9 @@ ipcMain.handle('lib-rate', (_e, p, o = {}) => {
 // title); LRCLIB (online, matched on artist, title, album and length; results cached so each song is
 // looked up once; a miss is retried after a week). → { text, source: 'tags' | 'lrc' | 'lrclib' } | null
 const lyricsMem = new Map();
-ipcMain.handle('lib-lyrics', async (_e, p, { online = true } = {}) => {
+// saved (here and for the loops, waveforms and key below): only what's on this PC already, else { later: true }
+// (songs being skipped through: nothing is looked up or worked out for them).
+ipcMain.handle('lib-lyrics', async (_e, p, { online = true, saved = false } = {}) => {
   if (!libKnown(p)) return null;
   const t = libTrack(p);
   const j = await probeJson(p);
@@ -3000,6 +3002,7 @@ ipcMain.handle('lib-lyrics', async (_e, p, { online = true } = {}) => {
     if (c.text) return { text: c.text, source: 'lrclib' };
     if (Date.now() - c.at < 7 * 86400000) return null;
   } catch { /* not cached */ }
+  if (saved) return { later: true };
   if (lyricsMem.has(key)) return lyricsMem.get(key);
   const job = (async () => {
     try {
@@ -3316,8 +3319,12 @@ ipcMain.handle('lib-yt-loop', async (_e, p, o = {}) => {
     throw e;
   }
 });
-async function libYtLoop(p, { local = null, find = false } = {}) {
+async function libYtLoop(p, { local = null, find = false, saved = false } = {}) {
   if (!libKnown(p)) throw new Error('Not in the library.');
+  if (saved) {
+    const L = libLoad(), u = L.user[p], v = local && libKnown(local) ? L.tracks[local] : null;
+    return loopSaved(v ? `p34|f|${local}|${v.size}|${v.mtime}|${loopStart(v.duration)}` : u && u.yt && u.ytV === YT_PICK_V ? ytLoopJob(u.yt).key : null);
+  }
   if (find) { if (local && libKnown(local)) return { found: true }; const u = await findYtFor(p); return { found: !!u.yt }; }
   const L = libLoad();
   let key, make;
@@ -3372,6 +3379,7 @@ async function streamLoop(meta = {}) {
   const k = `${artist.toLowerCase()}|${title.toLowerCase()}`;
   const found = loopFoundGet();
   let yt = found[k] && found[k].yt;
+  if (meta.saved) return loopSaved(yt && found[k].v === YT_PICK_V ? ytLoopJob(yt).key : null);
   const fresh = found[k] && found[k].v === YT_PICK_V && (found[k].yt || Date.now() - found[k].at < 7 * 86400000); // a miss is tried again after a week
   if (!fresh) {
     if (!loopSearching.has(k)) {
@@ -3494,10 +3502,11 @@ function loopStill(out) {
   });
 }
 const loopResult = async (file) => ({ file, still: await loopStill(file).catch(() => false) });
+const loopFile = (key) => path.join(app.getPath('userData'), 'loops', `${crypto.createHash('sha1').update(key).digest('hex').slice(0, 20)}.mp4`);
+const loopSaved = (key) => (key && fs.existsSync(loopFile(key)) ? loopResult(loopFile(key)) : { later: true });
 async function loopMade(key, make) {
-  const dir = path.join(app.getPath('userData'), 'loops');
+  const out = loopFile(key), dir = path.dirname(out);
   fs.mkdirSync(dir, { recursive: true });
-  const out = path.join(dir, `${crypto.createHash('sha1').update(key).digest('hex').slice(0, 20)}.mp4`);
   if (fs.existsSync(out)) { const now = new Date(); fs.utimes(out, now, now, () => {}); return out; }
   if (!loopJobs.has(out)) {
     loopJobs.set(out, make(out).finally(() => {
@@ -4059,10 +4068,11 @@ ipcMain.handle('media-url', async (_e, p) => {
 // compressed master peaks near full scale everywhere, which draws a solid block.)
 const WAVE_N = 1200;
 const waveJobs = new Map();
-function wavePeaks(file, cacheKey) {
+function wavePeaks(file, cacheKey, saved = false) {
   const dir = path.join(app.getPath('userData'), 'waves');
   const out = path.join(dir, `${crypto.createHash('sha1').update(`rms|${cacheKey}`).digest('hex').slice(0, 20)}.json`);
   try { return Promise.resolve(JSON.parse(fs.readFileSync(out, 'utf8'))); } catch { /* not yet */ }
+  if (saved) return Promise.resolve(null);
   if (waveJobs.has(out)) return waveJobs.get(out);
   const job = new Promise((resolve, reject) => {
     const child = bgSpawn(FFMPEG, ['-v', 'error', '-nostdin', '-i', file, '-map', '0:a:0', '-ac', '1', '-c:a', 'pcm_s16le', '-f', 's16le', '-'], { windowsHide: true });
@@ -4093,10 +4103,10 @@ function wavePeaks(file, cacheKey) {
   waveJobs.set(out, job);
   return job;
 }
-ipcMain.handle('wave-peaks', async (_e, p) => {
+ipcMain.handle('wave-peaks', async (_e, p, saved) => {
   if (!libKnown(p) || !isFile(p)) throw new Error('Not a library file.');
   const st = fs.statSync(p);
-  return wavePeaks(p, `${p}|${st.size}|${st.mtimeMs}`);
+  return wavePeaks(p, `${p}|${st.size}|${st.mtimeMs}`, !!saved);
 });
 ipcMain.handle('wave-peaks-stream', async (_e, key) => {
   const f = stream ? stream.fileOf(String(key || '')) : null;
@@ -12855,7 +12865,16 @@ ipcMain.handle('ed-analyze', async (_e, file) => {
 // The whole song (up to 15 minutes) as mono 22,050 Hz float, through the same analyzer as the Audio
 // Tools, in a worker; one song at a time; kept in userData/dj by file, size and date.
 const DJ_VER = 3; // 3: the drops
-let djChain = Promise.resolve();
+// One at a time; the song playing (first) goes ahead of the ones waiting.
+const djQueue = []; // { out, run }
+let djBusy = false;
+async function djNext() {
+  if (djBusy || !djQueue.length) return;
+  djBusy = true;
+  try { await djQueue.shift().run(); } catch { /* (told to whoever asked) */ }
+  djBusy = false;
+  djNext();
+}
 const djJobs = new Map();
 function soundSpan(x, rate) {
   const hop = Math.round(rate * 0.05), n = Math.floor(x.length / hop);
@@ -12889,11 +12908,16 @@ function loudness(x, rate) {
   return { env, low };
 }
 const djCacheFile = (cacheKey) => path.join(app.getPath('userData'), 'dj', `${crypto.createHash('sha1').update(`dj${DJ_VER}|${cacheKey}`).digest('hex').slice(0, 20)}.json`);
-function djAnalyze(file, cacheKey) {
+function djAnalyze(file, cacheKey, { first = false, saved = false } = {}) {
   const out = djCacheFile(cacheKey);
   try { return Promise.resolve(JSON.parse(fs.readFileSync(out, 'utf8'))); } catch { /* not yet */ }
-  if (djJobs.has(out)) return djJobs.get(out);
-  const job = (djChain = djChain.catch(() => {}).then(async () => {
+  if (saved) return Promise.resolve({ later: true });
+  if (djJobs.has(out)) {
+    const i = first ? djQueue.findIndex((x) => x.out === out) : -1;
+    if (i > 0) djQueue.unshift(...djQueue.splice(i, 1));
+    return djJobs.get(out);
+  }
+  const work = async () => {
     const rate = 22050;
     const raw = await trimRun(`dj${out}`, FFMPEG, ['-hide_banner', '-nostdin', '-v', 'error', '-i', file, '-t', '900', '-map', '0:a:0', '-ac', '1', '-ar', String(rate), '-f', 'f32le', '-'], { binary: true });
     const x = new Float32Array(raw.length >> 2);
@@ -12905,8 +12929,10 @@ function djAnalyze(file, cacheKey) {
     const res = { v: DJ_VER, bpm: t.bpm || 0, offset: t.offset || 0, conf: t.confidence || 0, key: k.name || '', camelot: k.camelot || '', keyConf: k.confidence || 0, start: span.start, end: span.end, duration, env: loud.env, low: loud.low, drops: Array.isArray(r.drops) ? r.drops : [] };
     try { fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, JSON.stringify(res)); } catch { /* not kept */ }
     return res;
-  })).finally(() => djJobs.delete(out));
+  };
+  const job = new Promise((ok, no) => { djQueue[first ? 'unshift' : 'push']({ out, run: () => work().then(ok, no) }); }).finally(() => djJobs.delete(out));
   djJobs.set(out, job);
+  djNext();
   return job;
 }
 // A streamed song, once it's whole on this PC (cached, or downloaded first): kept by its stream key.
@@ -13363,16 +13389,16 @@ ipcMain.handle('vinyl-audio', async (_e, src = {}, start = 0, dur = 40) => {
     '-map', '0:a:0', '-ac', '2', '-ar', '44100', '-f', 's16le', '-'], { binary: true });
   return { rate: 44100, start: from, data };
 });
-ipcMain.handle('dj-analyze-stream', async (_e, key) => {
+ipcMain.handle('dj-analyze-stream', async (_e, key, o) => {
   const file = typeof key === 'string' ? getStreamer().fileOf(key) : null;
   if (!file) return { notReady: true }; // still arriving (an answer, not an error: Electron prints every refusal)
   const st = fs.statSync(file);
-  return djAnalyze(file, `stream|${key}|${st.size}`);
+  return djAnalyze(file, `stream|${key}|${st.size}`, o || {});
 });
-ipcMain.handle('dj-analyze', async (_e, p) => {
+ipcMain.handle('dj-analyze', async (_e, p, o) => {
   if (!libKnown(p) || !isFile(p)) throw new Error('Not a library file.');
   const st = fs.statSync(p);
-  return djAnalyze(p, `${p}|${st.size}|${st.mtimeMs}`);
+  return djAnalyze(p, `${p}|${st.size}|${st.mtimeMs}`, o || {});
 });
 // BPM and key into the file's tags (MP3: TBPM / TKEY; FLAC, Ogg, Opus: BPM / INITIALKEY). key: "Abm" style.
 ipcMain.handle('ed-tags', async (_e, file, t = {}) => {

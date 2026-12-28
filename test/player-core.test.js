@@ -244,3 +244,19 @@ test('playlists: your own cover is kept, and can be taken off', () => {
   assert.equal('cover' in PC.normalizePlaylists([PC.setCover(pl, '')])[0], false);
   assert.equal('cover' in PC.normalizePlaylists([{ ...pl, cover: '../x' }])[0], false);
 });
+
+test('skipping: two skips in a row start the cooldown, three seconds of a song end it', () => {
+  const PC = require('../lib/player/player-core');
+  const c = PC.skipCooldown();
+  assert.equal(c.begin(), false, 'the first song');
+  assert.equal(c.heard(2), false);
+  assert.equal(c.heard(3.1), true);
+  assert.equal(c.heard(4), false, 'said once');
+  assert.equal(c.begin(), false, 'one skip');
+  assert.equal(c.begin(), true, 'two in a row');
+  assert.equal(c.begin(), true, 'and on');
+  assert.equal(c.heard(3), true);
+  assert.equal(c.begin(), false, 'one skip again');
+  c.heard(200);
+  assert.equal(c.begin(), false, 'a song played through is no skip');
+});

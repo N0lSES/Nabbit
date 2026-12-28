@@ -1615,9 +1615,10 @@
   const loopKey = (t) => (t.stream ? `u:${t.url}` : t.path);
   // The artist to search by: a Music Downloader song's first credited artist.
   // find: only look the video up (remembered), so jumping to that song later needs just the clip.
-  const loopAsk = (t, find = false) => (t.stream
-    ? window.api.streamLoop({ title: t.title, artist: (t.artistLinks && t.artistLinks[0] && t.artistLinks[0].name) || t.artist || '', duration: t.duration, url: t.url, find })
-    : window.api.libYtLoop(t.path, { ...loopArgs(t), find }));
+  // saved: only one that's made already (else { later: true }).
+  const loopAsk = (t, find = false, saved = false) => (t.stream
+    ? window.api.streamLoop({ title: t.title, artist: (t.artistLinks && t.artistLinks[0] && t.artistLinks[0].name) || t.artist || '', duration: t.duration, url: t.url, find, saved })
+    : window.api.libYtLoop(t.path, { ...loopArgs(t), find, saved }));
   const loopV = $('lp-loop');
   loopV.muted = true;
   let loopBusy = false;
@@ -1629,7 +1630,12 @@
     if ((window.NabbitLite && window.NabbitLite.dataSaver) && (t.stream || !videoFor(t))) { loop = { forPath: loopKey(t), file: null }; paintVideo(); return; }
     loopBusy = true;
     paintLoop();
-    const r = await loopAsk(t).catch((e) => { console.error('Cover loop:', e && e.message); return null; });
+    let r = cooling(t) ? await loopAsk(t, false, true).catch(() => null) : { later: true };
+    if (current !== t) return;
+    if (r && r.later) {
+      if (cooling(t)) { loopBusy = false; paintLoop(); if (!(await settled(t))) return; if (loop && loop.forPath === loopKey(t)) return; loopBusy = true; paintLoop(); }
+      r = await loopAsk(t).catch((e) => { console.error('Cover loop:', e && e.message); return null; });
+    }
     if (current !== t) return;
     loopBusy = false;
     loop = { forPath: loopKey(t), file: r ? r.file : null, still: !!(r && r.still) };
@@ -2180,14 +2186,36 @@
     if (!(await setLocalSrc(curSrc, seq))) return;
     applySpeed();
     paintVideo();
-    if (videoOn && !videoFor(t) && !yt && !(window.NabbitLite && window.NabbitLite.dataSaver)) loadYt(t); // Data saver: the video waits for a click on Video
+    if (videoOn && !videoFor(t) && !yt && !(window.NabbitLite && window.NabbitLite.dataSaver)) settled(t).then((ok) => { if (ok && videoOn && !yt && !ytBusy) loadYt(t); }); // Data saver: the video waits for a click on Video
     loadLoop(t);
     try { await audio.play(); } catch { /* blocked or unplayable: the error handler skips */ }
     paintBar();
     preloadSoon();
   }
+  // ---------- Skipping through songs ----------
+  // Two skips in a row: from then on a song's lookups (lyrics, cover loop, music video, key and tempo,
+  // waveform, Last.fm, the songs after it) wait until 3 seconds of it have played. What's on this PC
+  // already still shows at once. (Paused or stuck before that: 10 seconds, so they never wait for good)
+  const cooldown = PC.skipCooldown();
+  let cool = null; // { t, p: a promise → whether the song's still on, end }
+  const cooling = (t) => !!cool && cool.t === t;
+  // → true once t's lookups may start; false when another song came first.
+  const settled = (t) => (cooling(t) ? cool.p : Promise.resolve(current === t));
+  function coolBegin(t) {
+    if (cool) cool.end(false);
+    if (!cooldown.begin()) return;
+    let ok;
+    const c = { t, p: new Promise((r) => { ok = r; }) };
+    const timer = setTimeout(() => c.end(true), 10000);
+    c.end = (v) => { clearTimeout(timer); if (cool === c) cool = null; ok(v && current === t); };
+    cool = c;
+    // (what's asked for by painting, rather than when the song starts)
+    c.p.then((on) => { if (on) { djPaint(); paintPlays(t); if (lf.t === t && lf.started && !lf.told && window.api.lastfmNow) { lf.told = true; window.api.lastfmNow(lfInfo(t)).catch(() => {}); } } });
+  }
+  function coolHeard() { if (cooldown.heard(lf.played) && cool) cool.end(true); }
   // What every new song needs on screen (whichever way it started).
   function songStarted(t) {
+    coolBegin(t);
     setTimeout(saveSession, 0);
     setTimeout(() => { dropHidden(); radioMaybe(); }, 0);
     if (!t.stream) setTimeout(() => { if (current === t) prefetchNext(); }, 0);
@@ -2206,7 +2234,7 @@
     else { const box = $('lp-lyrics'); box.textContent = ''; lrc = null; box.append(el('p', 'lp-nolyr', 'Lyrics once the song is here…')); }
     mediaMeta(t);
     dcPush();
-    if (t.stream && videoOn && !(yt && yt.forPath === vKey(t)) && !(window.NabbitLite && window.NabbitLite.dataSaver)) loadYt(t); // its music video, with Video on (not with Data saver)
+    if (t.stream && videoOn && !(yt && yt.forPath === vKey(t)) && !(window.NabbitLite && window.NabbitLite.dataSaver)) settled(t).then((ok) => { if (ok && videoOn && !(yt && yt.forPath === vKey(t)) && !ytBusy) loadYt(t); }); // its music video, with Video on (not with Data saver)
   }
 
   // ---------- Discord (main.js shows it, if Settings → Discord is on) ----------
@@ -2296,13 +2324,14 @@
   onMedia('playing', () => {
     if (!current || lf.t !== current) return;
     if (!lf.started) lf.started = Math.floor(Date.now() / 1000);
-    if (!lf.told && window.api.lastfmNow) { lf.told = true; window.api.lastfmNow(lfInfo(current)).catch(() => {}); }
+    if (!lf.told && window.api.lastfmNow && !cooling(current)) { lf.told = true; window.api.lastfmNow(lfInfo(current)).catch(() => {}); }
   });
   onMedia('timeupdate', () => {
     if (!current || lf.t !== current) return;
     const now = audio.currentTime;
     if (lf.last != null && !audio.paused) { const d = now - lf.last; if (d > 0 && d < 2) lf.played += d; }
     lf.last = now;
+    coolHeard();
     if (!lf.done && lf.started && PC.scrobbleDue(lf.played, audio.duration || current.duration)) {
       lf.done = true;
       logPlay(current);
@@ -2350,12 +2379,16 @@
     const id = djId(t);
     const v = djInfo.get(id);
     if (v === undefined) {
+      if (cool && t !== cool.t) return null; // (skipping through songs: asked again once one's settled on)
       const key = t.stream ? streamKeyOf(t) : null;
       if (t.stream && (!key || !window.api.djAnalyzeStream)) return null; // not fetched yet
       // Still arriving: asked again at most every 3 s (the waveform asks on every paint).
       if (t.stream && Date.now() - (djNotReady.get(id) || 0) < 3000) return null;
-      djInfo.set(id, (t.stream ? window.api.djAnalyzeStream(key) : window.api.djAnalyze(t.path))
+      const ask = (o) => (t.stream ? window.api.djAnalyzeStream(key, o) : window.api.djAnalyze(t.path, o));
+      // The song playing goes first; skipped to, only what's been worked out before until it's settled on.
+      djInfo.set(id, (cooling(t) ? ask({ saved: true }).then(async (r) => (!(r && r.later) ? r : (await settled(t)) ? ask({ first: true }) : { skipped: true })) : ask({ first: t === current }))
         .then((r) => {
+          if (r && r.skipped) { djInfo.delete(id); return null; }
           if (r && r.notReady) { djInfo.delete(id); djNotReady.set(id, Date.now()); return null; }
           djNotReady.delete(id);
           djInfo.set(id, r || false); if (t === current && !mix && KEYED.includes(pitchEng)) applySpeed(); if (t === current || t === queue[qi + 1]) djPaint(); if (t === current) drawWave(true); return r; })
@@ -3019,6 +3052,12 @@
         if (!t.thumbnail && f.row.thumbnail) t.thumbnail = f.row.thumbnail;
         if (!t.album && f.row.album) t.album = f.row.album;
       }
+      // Skipping through songs: one that isn't here yet is found once you stop on it for a moment.
+      if (cooling(t) && !fresh && !retry) {
+        const st = window.api.streamStatus ? await window.api.streamStatus([t.url]).catch(() => null) : null;
+        if (!(st && st[t.url])) await new Promise((ok) => setTimeout(ok, 700));
+        if (seq !== loadSeq) return;
+      }
       s = await window.api.streamOpen(t.url, null, { fresh, meta: { title: t.title, artist: t.artist, duration: t.duration } });
     } catch (e) {
       if (seq !== loadSeq) return;
@@ -3164,6 +3203,7 @@
     if (window.api.streamKeepAhead) window.api.streamKeepAhead(list.map((t) => t.url)).catch(() => {});
     if (!list.length) return;
     prefetchTimer = setTimeout(async () => {
+      if (cool && !(await settled(cool.t))) return;
       for (let i = 0; i < list.length; i++) {
         if (gen !== aheadGen) return;
         const t = list[i];
@@ -3446,7 +3486,7 @@
     const id = meta && meta.id && (!meta.provider || meta.provider === 'youtube') ? String(meta.id) : '';
     if (!id || !/^[\w-]{11}$/.test(id) || !sbOn() || !window.api.sponsorSegments || (window.NabbitLite && window.NabbitLite.dataSaver)) return;
     const mine = stream;
-    window.api.sponsorSegments(id).then((segs) => {
+    settled(t).then((ok) => (ok && stream === mine ? window.api.sponsorSegments(id) : null)).then((segs) => {
       if (stream !== mine || current !== t || !Array.isArray(segs) || !segs.length) return;
       mine.sb = { segs, done: new Set() };
       sbCheck();
@@ -3664,7 +3704,10 @@
     if (t.stream) {
       if (!stream || !stream.key) return;
       peaks = await window.api.wavePeaksStream(stream.key).catch(() => null);
-    } else if (t.path) peaks = await window.api.wavePeaks(t.path).catch(() => null);
+    } else if (t.path) {
+      if (cooling(t)) { peaks = await window.api.wavePeaks(t.path, true).catch(() => null); if (!peaks && !(await settled(t))) return; }
+      if (!peaks) peaks = await window.api.wavePeaks(t.path).catch(() => null);
+    }
     if (current !== t || !Array.isArray(peaks) || !peaks.length) return;
     // Scaled to the song's own loudest part and curved, so loud and quiet passages differ clearly.
     wave = PC.waveShape(peaks);
@@ -4188,7 +4231,7 @@
     if (!t) { box.textContent = ''; return; }
     if (!t.stream) { box.textContent = playsText(t.lfPlays, t.lfLast); return; }
     box.textContent = '';
-    if (window.api.lastfmPlaysOf) window.api.lastfmPlaysOf(t.artist || '', t.title || '').then((p) => { if (playsFor === t) box.textContent = p ? playsText(p.plays, p.last) : ''; }).catch(() => {});
+    if (window.api.lastfmPlaysOf && !cooling(t)) window.api.lastfmPlaysOf(t.artist || '', t.title || '').then((p) => { if (playsFor === t) box.textContent = p ? playsText(p.plays, p.last) : ''; }).catch(() => {});
   }
   function paintNow() {
     if (guest) { paintBar(); return; } // the guest has the bar
@@ -4577,8 +4620,12 @@
     const saver = !asked && (window.NabbitLite && window.NabbitLite.dataSaver);
     if (saver && t.stream) { $('lp-lyr-src').textContent = ''; window.NabbitLite.waitNote(box, 'lyrics', () => loadLyrics(t, true)); return; }
     box.append(el('p', 'lp-nolyr', 'Looking for lyrics…'));
-    let r;
-    if (t.stream) {
+    let r = null;
+    if (!asked && cooling(t)) {
+      if (!t.stream) r = await window.api.libLyrics(t.path, { online: lyricsOnline() && !saver, saved: true }).catch(() => null);
+      if (t.stream || (r && r.later)) { r = null; if (!(await settled(t)) || lyricsFor !== t) return; } else if (!r) r = { text: '' };
+    }
+    if (r) { /* on this PC already */ } else if (t.stream) {
       const f = await window.api.streamLyrics({ title: t.title, artist: t.artist, album: t.album, duration: t.duration }).catch(() => null);
       r = f ? { text: f.synced || f.plain || '', source: 'lrclib', instrumental: !!f.instrumental } : null;
     } else r = await window.api.libLyrics(t.path, { online: lyricsOnline() && !saver }).catch(() => null);
