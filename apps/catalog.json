@@ -2,7 +2,7 @@
   "apps": [
     {
       "id": "streamtap",
-      "name": "Nabbit Streamtap",
+      "name": "Streamtap",
       "tagline": "Lets Discord hear your DAW while it uses ASIO",
       "description": "Go Live gets silence from a DAW on ASIO, because the sound skips Windows. Put Streamtap last on your master: your audio passes through unchanged, and a copy plays through Windows so Discord or OBS can hear it.",
       "repo": "N0lSES/Nabbit-Streamtap",

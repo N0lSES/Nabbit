@@ -123,7 +123,7 @@ test('apps: nothing is installed when the DAW is open, you say no, or the checks
   const w = pc(t);
   const home = path.join(w.dir, 'common', 'VST3', BUNDLE);
   w.open = ['FL64.exe'];
-  await assert.rejects(w.call('apps-install', 'streamtap'), /FL64\.exe is using Nabbit Streamtap/);
+  await assert.rejects(w.call('apps-install', 'streamtap'), /FL64\.exe is using Streamtap/);
   w.open = []; w.refuse = true;
   await assert.rejects(w.call('apps-install', 'streamtap'), /needs your permission/);
   w.refuse = false; w.digest = `sha256:${'0'.repeat(64)}`;
