@@ -392,7 +392,7 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     for (const ev of ['play', 'playing', 'ratechange', 'timeupdate', 'pause', 'ended', 'waiting']) m.addEventListener(ev, () => timeClock(m));
     for (const ev of ['seeked', 'loadeddata']) m.addEventListener(ev, () => timeClock(m, true));
   }
-  const ALGO_LATENCY = { pv: 2048, wsola: 4096, pro: 4096, mono: 4096, resynth: 2048, chord: 2048 };
+  const ALGO_LATENCY = { pv: 2048, wsola: 4096, pro: 4096, mono: 4096, resynth: 2048, chord: 4096 };
   let pitchAlgo = 'pv';
   try { const a = localStorage.getItem('nabbit.pitchAlgo'); if (ALGO_LATENCY[a]) pitchAlgo = a; } catch { /* default */ }
   // A player's engine: its own (DJ mode / Speed: useAlgo) or Audio Tools' (pitchAlgo).
@@ -709,14 +709,16 @@ registerProcessor('nabbit-time', NabbitTimeNode);
     // Seconds a player's sound comes out later while its shifter is on (2048 samples).
     pitchLatency: (el) => (ctx && elPitch.get(el) && elPitch.get(el).on ? (ALGO_LATENCY[algoOf(elPitch.get(el))] || 2048) / ctx.sampleRate : 0),
     // A player's own engine (DJ mode's key shifts, Speed with Key lock), with plain settings (no formant
-    // move, no chord); null: back to Audio Tools' engine and settings.
-    useAlgo(el, a) {
+    // move, no chord) but for x's ({ targets, robotHz }: the song's key, for Chord and Resynth); null: back
+    // to Audio Tools' engine and settings.
+    useAlgo(el, a, x = null) {
       const p = elPitch.get(el);
       if (!p || !ctx) return false;
       const own = a && ALGO_LATENCY[a] ? a : null;
-      if (own === p.own) return true;
-      p.own = own;
-      p.node.port.postMessage({ extra: own ? NEUTRAL : pitchExtra });
+      const xk = own && x ? JSON.stringify(x) : '';
+      if (own === p.own && xk === (p.xk || '')) return true;
+      p.own = own; p.xk = xk;
+      p.node.port.postMessage({ extra: own ? { ...NEUTRAL, ...x } : pitchExtra });
       switchAlgo(el, p, algoOf(p));
       return true;
     },

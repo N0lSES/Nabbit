@@ -2358,7 +2358,7 @@
         .then((r) => {
           if (r && r.notReady) { djInfo.delete(id); djNotReady.set(id, Date.now()); return null; }
           djNotReady.delete(id);
-          djInfo.set(id, r || false); if (t === current || t === queue[qi + 1]) djPaint(); if (t === current) drawWave(true); return r; })
+          djInfo.set(id, r || false); if (t === current && !mix && KEYED.includes(pitchEng)) applySpeed(); if (t === current || t === queue[qi + 1]) djPaint(); if (t === current) drawWave(true); return r; })
         // A streamed song still arriving: asked again once it's cached.
         .catch((e) => { if (t.stream && /not-ready/.test(String(e && e.message))) djInfo.delete(id); else djInfo.set(id, false); if (t === current) djPaint(); }));
       return null;
@@ -2596,9 +2596,14 @@
       shift *= speed;
     } else { el.preservesPitch = !away(speed); el.playbackRate = speed * st; }
     // (once on it stays on while the slider is Pitch, at 0 too: no switching as you drag across it)
-    const want = away(shift) || (pitchOn && pitchView && $('lp-speed-on').checked);
+    // Chord and Resynth sing the song's key: heard at 0 too, and moved by Speed and Pitch like the song.
+    const fo = formantSet(), eng = pitchView || semisSet() || fo ? pitchEng : 'pv', keyed = can && KEYED.includes(eng) && $('lp-speed-on').checked ? songKey(current) : null;
+    const want = away(shift) || !!keyed || !!(can && fo) || (pitchOn && pitchView && $('lp-speed-on').checked);
     if (want) {
-      if (window.PlayerFx.useAlgo) window.PlayerFx.useAlgo(el, pitchView || semisSet() ? pitchEng : 'pv'); // (its own engine: not Audio Tools' settings)
+      if (window.PlayerFx.useAlgo) window.PlayerFx.useAlgo(el, eng, {
+        ...(fo ? { formantRatio: 2 ** (fo / 12) } : {}),
+        ...(!keyed ? {} : eng === 'chord' ? { targets: keyed.notes.map((n) => hz(n) * speed * pitchK()) } : { robotHz: (hz(keyed.notes[0] - (keyed.notes[0] >= 60 ? 12 : 0)) * speed * pitchK()) / shift }),
+      }); // (its own engine: not Audio Tools' settings)
       window.PlayerFx.pitch(el, shift, pitchOn ? {} : { dip: !el.paused && !mix });
     } else if (pitchOn) window.PlayerFx.pitch(el, null, { dip: !el.paused && !mix });
   }
@@ -3772,32 +3777,51 @@
   // right-click it to switch, keeping where it is. Each is 1 when off or when the slider is the other.
   // Or Pitch: higher or lower by semitones, the speed left as it is (a slider of its own, #lp-pitch,
   // shown in its place; it adds to Speed or Stretch).
-  let sliderMode = 'speed', pitchView = false;
-  // Pitch's engine, picked beside it (lib/audio's, as in Audio Tools; not Chord: that one needs notes). Kept for next time.
+  let sliderMode = 'speed', pitchView = false, formantShown = 0;
+  // Pitch's engine, picked beside it (lib/audio's, as in Audio Tools; Chord sings the chord of the song's key). Kept for next time.
   // A song open in Audio Tools → Change pitch and tempo has the engine picked there, so for it this is the same one.
   const PITCH_ENGS = [
     ['pv', 'Phase vocoder', 'Smooth: best on full mixes and held notes'],
     ['wsola', 'WSOLA', 'Keeps drums punchy and voices natural; can double a little on dense mixes'],
     ['pro', 'Pro', 'A finer phase vocoder that keeps the formants, so voices don\'t go chipmunk'],
     ['mono', 'Mono', 'For one voice or instrument, formants kept. Not for full mixes'],
-    ['resynth', 'Resynth', 'Robot: the sound sung on one steady note'],
+    ['resynth', 'Resynth', 'Robot: the sound sung on one steady note, the song\'s key note'],
+    ['chord', 'Chord', 'The voice sung as the chord of the song\'s key. Best on a vocal or one instrument'],
   ];
   let pitchEng = 'pv';
   try { const v = localStorage.getItem('nabbit.sliderPitchEng'); if (PITCH_ENGS.some((x) => x[0] === v)) pitchEng = v; } catch { /* the usual one */ }
+  // The engines that can move the formants (the voice's size) on their own: #lp-formant, beside the engine.
+  const FORMANT = ['pro', 'mono', 'resynth', 'chord'];
+  const formantSet = () => ($('lp-speed-on').checked && FORMANT.includes(pitchEng) ? Number($('lp-formant').value) || 0 : 0);
+  const KEYED = ['resynth', 'chord'], hz = (n) => 440 * 2 ** ((n - 69) / 12);
+  // The song's key, once it's found: { name, notes (its chord, MIDI, the key note from E3 to E♭4) }, or null.
+  function songKey(t) {
+    const x = djGet(t), name = (x && x.camelot && PC.CAMELOT_KEYS[x.camelot]) || '', m = /^([A-G])([♯♭]?) (major|minor)$/.exec(name);
+    if (!m) return null;
+    const pc = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1]] + (m[2] === '♯' ? 1 : m[2] === '♭' ? -1 : 0), root = 52 + ((pc - 4 + 12) % 12);
+    return { name, notes: [root, root + (m[3] === 'minor' ? 3 : 4), root + 7] };
+  }
   const engSel = $('lp-pitch-eng');
   engSel.append(...PITCH_ENGS.map(([v, text, tip]) => { const o = new Option(text, v); o.title = tip; return o; }));
   engSel.addEventListener('change', () => {
     const v = engSel.value;
     if (ptFor(current)) window.PlayerFx.setPitchAlgo(v);
-    else { pitchEng = v; try { localStorage.setItem('nabbit.sliderPitchEng', v); } catch { /* not kept */ } }
+    else {
+      pitchEng = v;
+      try { localStorage.setItem('nabbit.sliderPitchEng', v); } catch { /* not kept */ }
+      // (these are heard without moving the slider, so it's ticked, unless that would bring a speed with it)
+      if (KEYED.includes(v) && !$('lp-speed-on').checked && !Number($('lp-speed').value) && !along) $('lp-speed-on').checked = true;
+      if (KEYED.includes(v) && current && !songKey(current)) toast(djInfo.get(djId(current)) === false ? 'This song\'s key couldn\'t be found' : 'Finding the song\'s key…');
+    }
     applySpeed();
   });
   function paintEng() {
     const v = ptFor(current) && window.PlayerFx ? window.PlayerFx.pitchAlgo : pitchEng, known = PITCH_ENGS.find((x) => x[0] === v);
-    let extra = engSel.querySelector('[data-extra]'); // (Chord, set in Audio Tools)
-    if (known && extra) { extra.remove(); extra = null; } else if (!known && !extra) { extra = new Option('Chord', v); extra.dataset.extra = '1'; engSel.append(extra); }
     if (engSel.value !== v) engSel.value = v;
-    engSel.title = `Pitch engine. ${known ? `${known[1]}: ${known[2]}` : 'Chord: set in Audio Tools'}`;
+    // (a song open in Audio Tools has its Formant there)
+    $('lp-formant').classList.toggle('hidden', !FORMANT.includes(pitchEng) || !!ptFor(current));
+    $('lp-formant').disabled = !$('lp-speed-on').checked || !!along;
+    engSel.title = `Pitch engine. ${known ? `${known[1]}: ${known[2]}` : ''}`;
   }
   const semisSet = () => ($('lp-speed-on').checked ? Math.max(-12, Math.min(12, Number($('lp-pitch').value) || 0)) : 0);
   const pitchK = () => 2 ** (semisSet() / 12);
@@ -3841,8 +3865,9 @@
     const st = Math.abs(semis - Math.round(semis)) < 0.02 && Math.round(semis) ? ` · ${semis > 0 ? '+' : ''}${Math.round(semis)} st` : '';
     const as = sliderAs(), isSt = sliderMode === 'stretch', n = semisSet();
     const semi = n ? `${n > 0 ? '+' : '−'}${Math.abs(n)}` : '';
-    if (!$('lp-speed-v').querySelector('input')) $('lp-speed-v').textContent = pitchView ? `${semi ? `${semi} semitone${Math.abs(n) === 1 ? '' : 's'}` : 'as it is'}${on && pct ? ` · ${Math.round((100 + pct) * 10) / 10}%` : ''}`
+    if (!$('lp-speed-v').querySelector('input')) $('lp-speed-v').textContent = pitchView ? `${semi ? `${semi} ${FORMANT.includes(pitchEng) && !ptFor(current) ? 'st' : `semitone${Math.abs(n) === 1 ? '' : 's'}`}` : on && KEYED.includes(pitchEng) && !ptFor(current) && songKey(current) ? songKey(current).name : 'as it is'}${on && pct ? ` · ${Math.round((100 + pct) * 10) / 10}%` : ''}`
       : `${on ? Math.round((100 + pct) * 10) / 10 : 100}%${isSt ? '' : st}${semi ? ` · pitch ${semi}` : ''}`; // (and the other one's, when it's doing something)
+    if (formantShown && pitchView && !$('lp-speed-v').querySelector('input')) { const f = Number($('lp-formant').value); $('lp-speed-v').textContent = `${f > 0 ? '+' : f < 0 ? '−' : ''}${Math.abs(f)} st`; }
     $('lp-speed-v').title = pitchView ? 'Double-click to type it, in semitones' : 'Double-click to type the speed';
     // The label: what the slider sets.
     const lab = $('lp-speed-on').closest('label');
@@ -3926,13 +3951,25 @@
       new MutationObserver(place).observe(bar, { attributes: true, attributeFilter: ['class'] });
     }
   }
-  const saveSpeed = () => { try { localStorage.setItem(SPEED_KEY, JSON.stringify({ on: $('lp-speed-on').checked, v: Number($('lp-speed').value), mode: sliderMode, semis: Number($('lp-pitch').value), pitch: pitchView })); } catch { /* none */ } };
+  const saveSpeed = () => { try { localStorage.setItem(SPEED_KEY, JSON.stringify({ on: $('lp-speed-on').checked, v: Number($('lp-speed').value), mode: sliderMode, semis: Number($('lp-pitch').value), pitch: pitchView, formant: Number($('lp-formant').value) })); } catch { /* none */ } };
   try {
     const sv = JSON.parse(localStorage.getItem(SPEED_KEY) || 'null');
-    if (sv) { $('lp-speed-on').checked = !!sv.on; $('lp-speed').value = String(Number(sv.v) || 0); if (sv.mode === 'stretch') sliderMode = 'stretch'; $('lp-pitch').value = String(Number(sv.semis) || 0); pitchView = !!sv.pitch; }
+    if (sv) { $('lp-speed-on').checked = !!sv.on; $('lp-speed').value = String(Number(sv.v) || 0); if (sv.mode === 'stretch') sliderMode = 'stretch'; $('lp-pitch').value = String(Number(sv.semis) || 0); $('lp-formant').value = String(Number(sv.formant) || 0); pitchView = !!sv.pitch; }
   } catch { /* defaults */ }
   $('lp-pitch').addEventListener('input', () => { applySpeed(); saveSpeed(); });
   $('lp-pitch').addEventListener('dblclick', () => { if (!held()) setSemis(0); });
+  // Formant: its amount shows in the value's place while you move it.
+  function setFormant(v) {
+    $('lp-formant').value = String(v);
+    clearTimeout(formantShown);
+    formantShown = setTimeout(() => { formantShown = 0; paintSpeed(); }, 1200);
+    applySpeed();
+    saveSpeed();
+  }
+  $('lp-formant').addEventListener('input', () => setFormant($('lp-formant').value));
+  $('lp-formant').addEventListener('dblclick', (e) => { e.stopPropagation(); if (!held()) setFormant(0); });
+  $('lp-formant').addEventListener('click', (e) => e.stopPropagation());
+  $('lp-formant').addEventListener('wheel', (e) => { e.preventDefault(); e.stopPropagation(); if (!held() && !$('lp-formant').disabled) setFormant(Number($('lp-formant').value) + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
   // Right-click the slider (or the % above it): Speed → Stretch → Pitch.
   // (anywhere on it, off too)
   $('lp-speed').parentElement.addEventListener('contextmenu', (e) => { if (e.target.closest('.lp-speed-in')) return; e.preventDefault(); e.stopPropagation(); if (!held()) switchSlider(); });
