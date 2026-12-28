@@ -421,3 +421,6 @@ body.vp-watching :is(.k-edge, .k-back, .k-lamp) { display: none; } body.vp-watch
 .ai-tag:not(#z) { --h: linear-gradient(90deg, var(--tint) 50%, transparent 0); --v: linear-gradient(var(--tint) 50%, transparent 0); padding: 2px 6px 0; color: var(--text) !important; background: var(--h) 0 0 / 4px 2px repeat-x, var(--h) 0 100% / 4px 2px repeat-x, var(--v) 0 0 / 2px 4px repeat-y, var(--v) 100% 2px / 2px 4px repeat-y !important; }
 .exb:not(#z) { width: 16px; height: 16px; margin: 0 8px 0 0; padding: 0; line-height: 16px; color: var(--lo) !important; background: var(--soft) !important; opacity: 1; }
 .exb.exb-t:not(#z) { margin: 0 0 0 8px; }
+/* Under the song: the tempo and key are always whole. Another version sits beside them when there's room, else on the next line. */
+.lp-np-djrow { flex-wrap: wrap; gap: 2px 16px; } .lp-np-djrow .lp-np-dj { flex: 0 1 auto; max-width: 100%; white-space: normal; overflow: visible; } .lp-np-vers { margin-left: 0; gap: 16px; }
+.lp-np-alt:not(#z) { height: 24px; padding: 0; border: 0 !important; background: none !important; color: var(--soft); font: 16px/24px var(--mono); letter-spacing: 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; } .lp-np-alt:not(#z):is(:hover, [aria-expanded="true"]) { color: var(--text); }

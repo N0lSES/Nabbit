@@ -71,8 +71,10 @@
     document.body.append(modal);
     modal.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   }
+  let from = null; // (what opened it gets the focus back)
   function open(id, wantTab) {
     if (!modal) build();
+    if (modal.classList.contains('hidden')) from = document.activeElement;
     if (id) sel = id;
     if (wantTab) tab = wantTab;
     document.documentElement.classList.add('set-open');
@@ -87,7 +89,7 @@
     modal.classList.remove('in');
     modal.classList.add('hidden');
     if (!document.querySelector('.set-modal:not(.hidden)')) document.documentElement.classList.remove('set-open');
-    fb.focus({ preventScroll: true });
+    (from && from.isConnected && from !== document.body ? from : fb).focus({ preventScroll: true });
   }
   fb.addEventListener('click', () => open());
 
@@ -696,5 +698,5 @@
 
   api.onFriends((v) => { view = v; paint(); });
   api.friendsGet().then((v) => { view = v; paint(); }).catch(() => {});
-  window.Friends = { open, chat: (id) => open(id, 'chat') };
+  window.Friends = { open, me: () => open(ME), chat: (id) => open(id, 'chat') };
 })();

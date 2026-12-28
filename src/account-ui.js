@@ -193,6 +193,7 @@
   // ---------- Settings → Account ----------
   const sec = $('st-account');
   async function paintSettings() {
+    dispatchEvent(new Event('nabbit-account')); // (the name in the sidebar: me-chip.js)
     if (!sec) return;
     const st = await api.accountGet().catch(() => null);
     const out = sec.querySelector('.acct-set');

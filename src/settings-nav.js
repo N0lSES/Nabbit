@@ -122,7 +122,8 @@
     rail.append(b);
     return b;
   });
-  const ver = h('div', 'set-ver', '');
+  const ver = h('button', 'set-ver', ''); // (a click: what's new in it)
+  ver.type = 'button'; ver.title = "What's new in this version"; ver.addEventListener('click', () => { if (window.WhatsNew) window.WhatsNew.show(); });
   rail.append(ver);
   const appVer = document.getElementById('app-version');
   const paintVer = () => { ver.textContent = appVer ? `Nabbit ${appVer.textContent.trim().replace(/^v/i, '')}` : ''; };

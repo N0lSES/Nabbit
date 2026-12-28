@@ -48,16 +48,6 @@
   }
   // After an update: a moment after the app opens.
   setTimeout(() => api.whatsNew(false).then(show).catch(() => {}), 2500);
-  // The version number: these notes again.
-  const ver = document.getElementById('app-version');
-  if (ver) {
-    ver.style.cursor = 'pointer';
-    ver.title = "What's new in this version";
-    ver.setAttribute('role', 'button');
-    ver.tabIndex = 0;
-    const open = () => api.whatsNew(true).then((r) => { if (r) show(r); else if (window.Player && window.Player.toast) window.Player.toast('No notes for this version.'); }).catch(() => {});
-    ver.addEventListener('click', open);
-    ver.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
-  }
-  window.WhatsNew = { show: () => api.whatsNew(true).then(show) };
+  // The version number (Settings, at the bottom of its list): these notes again.
+  window.WhatsNew = { show: () => api.whatsNew(true).then((r) => { if (r) show(r); else if (window.Player && window.Player.toast) window.Player.toast('No notes for this version.'); }).catch(() => {}) };
 })();
